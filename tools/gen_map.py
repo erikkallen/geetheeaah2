@@ -14,7 +14,8 @@ ATLAS_TILES, TILE = 8, 128  # must match map::ATLAS_TILES
 # Atlas order = tile index. Append only, or existing maps get repainted.
 ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "road_ns", "road_ne", "road_nes", "road_nesw", "road_n", "crosswalk_ns",
-         "wall_concrete", "wall_concrete_door", "wall_brick", "wall_brick_door"]
+         "wall_concrete", "wall_concrete_door", "wall_brick", "wall_brick_door",
+         "tree_top", "tree_side", "pine_top", "pine_side"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 atlas = Image.new("RGBA", (ATLAS_TILES * TILE,) * 2, (255, 0, 255, 255))
@@ -45,7 +46,7 @@ def is_road(x, z):
     return 0 <= x < N and 0 <= z < N and (x % STEP == 0 or z % STEP == 0)
 
 
-blocks = {}  # (x, level, z) -> (shape, faces[top,n,e,s,w], collides)
+blocks = {}  # (x, level, z) -> (faces[top,n,e,s,w], collides); corners left out = full box
 
 
 def tile(index, rot=0):
@@ -53,7 +54,7 @@ def tile(index, rot=0):
 
 
 def ground(x, z, index, rot=0):
-    blocks[(x, 0, z)] = ("Cube", [tile(index, rot)] + ["None"] * 4, "true")
+    blocks[(x, 0, z)] = ([tile(index, rot)] + ["None"] * 4, "true")
 
 
 parks = {(1, 3), (3, 1)}  # city blocks (bx, bz) that become parks, one with a pond
@@ -95,11 +96,28 @@ for bx in range(N // STEP):
                     sides = [tile(IDX[door if lvl == 1 and d == door_side and middle[d] else wall]) if outward[d] else "None"
                              for d in "nesw"]
                     top = tile(IDX["roof"]) if lvl == height else "None"
-                    blocks[(x, lvl, z)] = ("Cube", [top] + sides, "true")
+                    blocks[(x, lvl, z)] = ([top] + sides, "true")
+
+# trees: one block above the ground, tree pictures on all four sides and the canopy on top
+def plant(x, z, kind):
+    side = tile(IDX[f"{kind}_side"])
+    blocks[(x, 1, z)] = ([tile(IDX[f"{kind}_top"], random.randrange(4))] + [side] * 4, "true")
+
+
+for x in range(N):
+    for z in range(N):
+        if is_road(x, z):
+            continue
+        bx, bz, lx, lz = x // STEP, z // STEP, x % STEP, z % STEP
+        if (bx, bz) in parks:
+            if blocks[(x, 0, z)][0][0] != tile(IDX["water"]) and random.random() < 0.45:
+                plant(x, z, random.choice(("tree", "tree", "pine")))
+        elif lx in (1, 5) and lz in (1, 5):  # street trees on the corners of each city block
+            plant(x, z, "tree")
 
 lines = ["(", "    blocks: {"]
-for (x, y, z), (shape, faces, collides) in sorted(blocks.items()):
-    lines.append(f"        ({x}, {y}, {z}): (shape: {shape}, faces: ({', '.join(faces)}), collides: {collides}),")
+for (x, y, z), (faces, collides) in sorted(blocks.items()):
+    lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}),")
 lines += ["    },", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
 print(f"{len(blocks)} blocks, {N}x{N} cells")
@@ -107,7 +125,7 @@ print(f"{len(blocks)} blocks, {N}x{N} cells")
 if len(sys.argv) > 1:  # optional top-down preview (ground + roofs) at 32px per cell
     p, cell = Image.new("RGBA", (N * 32, N * 32)), 32
     tops = {}
-    for (x, y, z), (_, faces, _) in blocks.items():
+    for (x, y, z), (faces, _) in blocks.items():
         if faces[0] != "None" and y >= tops.get((x, z), (-1,))[0]:
             tops[(x, z)] = (y, faces[0])
     for (x, z), (y, face) in tops.items():
