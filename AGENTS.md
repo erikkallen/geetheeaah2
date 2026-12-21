@@ -10,7 +10,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
 - `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
 - Features, each a plugin in its own file: `player.rs`, `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`.
-- Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
+- Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
 - Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`.
 - Map: `tools/gen_map.py` writes `assets/map.ron` and `assets/tiles.png`. One owner at a time.
@@ -32,7 +32,9 @@ Update this list when you start or finish something; one owner per file.
 - `feat/pickups`: `pickups.rs` (new), `weapons.rs`, `hud.rs`, `damage.rs`, `tools/textures/pickups_items.py`, `assets/defs/pickups.json`.
 - `fix/start-position`: `player.rs`.
 - `feat/decorations-map`: `tools/gen_map.py`, `assets/map.ron`.
-- (nobody): `parking.rs`, `vehicles.rs`, `world.rs`, `camera.rs`, `police.rs`, `melee.rs`, `pedestrians.rs`, `editor.rs`, `map.rs`.
+- `feat/police-on-foot`: `police.rs`, `tools/textures/police.py`.
+- `fix/editor-objects`: `editor.rs`.
+- (nobody): `parking.rs`, `vehicles.rs`, `world.rs`, `camera.rs`, `melee.rs`, `pedestrians.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
