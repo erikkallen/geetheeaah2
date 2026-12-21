@@ -9,6 +9,7 @@ mod editor;
 mod events;
 mod hud;
 mod map;
+mod parking;
 mod pedestrians;
 mod player;
 mod police;
@@ -57,6 +58,7 @@ fn main() -> AppExit {
             hud::HudPlugin,
             police::PolicePlugin,
             weapons::WeaponsPlugin,
+            parking::ParkingPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run()

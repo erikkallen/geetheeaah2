@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 8] = [
+const SCENARIOS: [&str; 9] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -42,6 +42,9 @@ const SCENARIOS: [&str; 8] = [
     "busted",
     // walk onto an SMG pickup, shoot a pedestrian dead, then shoot a car until it explodes
     "shooting",
+    // every parked car stands in a bay, bays are off the roads and don't overlap, and the AI
+    // traffic still moves (like smoke)
+    "parking",
 ];
 
 #[derive(Resource)]
@@ -93,6 +96,7 @@ impl Plugin for ScenarioPlugin {
                     police.run_if(is("police")),
                     busted.run_if(is("busted")),
                     shooting.run_if(is("shooting")),
+                    parking.run_if(is("parking")),
                     wrap_up,
                 )
                     .chain()
@@ -487,5 +491,44 @@ fn shooting(
             let message = format!("car wrecked (hp {:.0}/{:.0}) after {} shots in total; {} murder crime(s); {hidden} pickup hidden", health.hp, health.max, counts.0, counts.1);
             scenario.finish(&time, ok, message);
         }
+    }
+}
+
+/// The parking bays and parked cars as the map put them, checked on the first frame; then the
+/// traffic check of smoke.
+fn parking(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    player: Single<&Player>,
+    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    mut last: Local<Vec<(Entity, Vec2)>>,
+) {
+    use crate::parking::{bay_at, nearest_free_bay};
+    let map = &map.map;
+    if last.is_empty() {
+        let bays = &map.parking;
+        let parked: Vec<&Car> = cars.iter().filter(|(_, _, ai)| !ai).map(|(_, c, _)| c).collect();
+        // in a bay, and lined up with it (either way round)
+        let in_bay = parked.iter().filter(|c| bay_at(map, c.pos.xz()).is_some_and(|b| (c.heading - b.angle).sin().abs() < 0.05)).count();
+        let on_road = bays.iter().filter(|b| {
+            let mut spots = b.corners().to_vec();
+            spots.push(Vec2::new(b.pos[0], b.pos[2]));
+            spots.iter().any(|p| map.surface_at(p.x, b.pos[1], p.y, 0.3, 0.2).is_some_and(|s| s.drivable()))
+        }).count();
+        let overlapping = (0..bays.len()).filter(|&i| (0..bays.len()).any(|j| i != j && bays[i].overlaps(&bays[j]))).count();
+        let taken: Vec<Vec2> = cars.iter().map(|(_, c, _)| c.pos.xz()).collect();
+        let free = nearest_free_bay(map, &taken, player.pos.xz()).is_some();
+        let shown = format!("{in_bay}/{} parked cars in a bay; {} bays, {on_road} touching a road, {overlapping} overlapping; a free bay: {free}", parked.len(), bays.len());
+        scenario.log(&shown);
+        if parked.is_empty() || in_bay < parked.len() || bays.len() <= parked.len() || on_road > 0 || overlapping > 0 || !free {
+            return scenario.finish(&time, false, shown);
+        }
+        moved(&cars, &mut last);
+        return;
+    }
+    if scenario.clock(&time) > 10.0 {
+        let (m, n) = moved(&cars, &mut last);
+        scenario.finish(&time, n > 0 && m * 10 >= n * 8, format!("bays fine; {m}/{n} AI cars moved more than a cell in 10 s"));
     }
 }
