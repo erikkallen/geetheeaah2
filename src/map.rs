@@ -16,6 +16,10 @@ pub const ATLAS_TILES: u32 = 8;
 
 /// Corner heights are in steps of 1/FULL of a level; FULL = a full box.
 pub const FULL: u8 = 8;
+/// How many levels a corner can reach above its block's floor.
+// ponytail: 4 levels is plenty for hills; raise it if you need cliffs
+pub const MAX_LEVELS: u8 = 4;
+pub const MAX_CORNER: u8 = FULL * MAX_LEVELS;
 
 /// Corner indices into `Block::corners`, with their (x, z) position in the cell.
 pub const NW: usize = 0;
@@ -107,6 +111,33 @@ impl Block {
         self
     }
 
+    /// Height of the top surface at (fx, fz) within the cell (0..1 each), matching the mesh.
+    pub fn top_height(&self, fx: f32, fz: f32) -> f32 {
+        let h = |i: usize| self.height(i);
+        let (nw, ne, se, sw) = (h(NW), h(NE), h(SE), h(SW));
+        if self.corners[NW].abs_diff(self.corners[SE]) <= self.corners[NE].abs_diff(self.corners[SW]) {
+            // folded along NW-SE
+            if fz >= fx { nw + (se - sw) * fx + (sw - nw) * fz } else { nw + (ne - nw) * fx + (se - ne) * fz }
+        } else if fx + fz <= 1.0 {
+            nw + (ne - nw) * fx + (sw - nw) * fz
+        } else {
+            se + (se - sw) * (fx - 1.0) + (se - ne) * (fz - 1.0)
+        }
+    }
+
+    /// Texture "right" and "up" directions on a face for an unrotated tile.
+    pub fn face_axes(face: usize) -> (Vec3, Vec3) {
+        match face {
+            TOP => (Vec3::X, Vec3::NEG_Z),
+            f => {
+                let d = Dir::ALL[f - 1];
+                let (l, r) = d.corners();
+                let p = |i: usize| Vec3::new(CORNER_POS[i].0 as f32, 0.0, CORNER_POS[i].1 as f32);
+                (p(r) - p(l), Vec3::Y)
+            }
+        }
+    }
+
     /// Corners for a ramp that rises a full level towards `dir`.
     pub fn ramp(dir: Dir) -> [u8; 4] {
         let (l, r) = dir.corners();
@@ -116,10 +147,21 @@ impl Block {
     }
 }
 
+/// A car placed in the map. `angle`: heading in radians, 0 = north, clockwise seen from above.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CarSpawn {
+    pub pos: [f32; 3],
+    pub angle: f32,
+    /// Image name in assets/textures, e.g. "car_red".
+    pub sprite: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 pub struct Map {
     /// Key: [x, level, z]. One level is one block (1 unit) high.
     pub blocks: BTreeMap<[i32; 3], Block>,
+    #[serde(default)]
+    pub cars: Vec<CarSpawn>,
 }
 
 impl Map {
@@ -141,7 +183,7 @@ impl Map {
         let Some(b) = self.blocks.get(&cell.to_array()) else { return false };
         let Some(i) = corner_of(cell) else { return false };
         let old = b.corners[i];
-        let new = (old as i16 + delta as i16).clamp(0, FULL as i16) as u8;
+        let new = (old as i16 + delta as i16).clamp(0, MAX_CORNER as i16) as u8;
         if new == old {
             return false;
         }
@@ -159,6 +201,30 @@ impl Map {
             }
         }
         true
+    }
+
+    /// Floor height under something at (x, y, z) that is `body` tall and can step up `step`:
+    /// the highest colliding block top it can stand on. `None` when a block is in the way
+    /// (a wall, or a slope too steep to step up) or there is nothing within 8 levels below.
+    // ponytail: one point per call; movers test a few points around their outline
+    pub fn ground_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<f32> {
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        let (fx, fz) = (x - cx as f32, z - cz as f32);
+        let top_level = (y + body).floor() as i32;
+        for level in (top_level - 8 - MAX_LEVELS as i32..=top_level).rev() {
+            let Some(b) = self.blocks.get(&[cx, level, cz]) else { continue };
+            if !b.collides {
+                continue;
+            }
+            let top = level as f32 + b.top_height(fx, fz);
+            if top <= y + step {
+                return Some(top);
+            }
+            if (level as f32) < y + body {
+                return None; // overlaps the body: in the way
+            }
+        }
+        None
     }
 
     /// The grid point (x, z) of a corner of `cell`.
@@ -235,13 +301,18 @@ pub fn raycast(map: &Map, origin: Vec3, dir: Vec3, max_level: Option<i32>) -> Op
     let (mut ty, dy) = axis(origin.y, dir.y, cell.y);
     let (mut tz, dz) = axis(origin.z, dir.z, cell.z);
     for _ in 0..1024 {
-        if max_level.is_none_or(|m| cell.y <= m)
-            && let Some(b) = map.blocks.get(&cell.to_array())
-        {
-            let min = cell.as_vec3();
-            let max = min + Vec3::new(1.0, b.max_height(), 1.0);
-            if let Some((t, normal)) = ray_box(origin, dir, min, max) {
-                return Some(Hit { cell, normal, point: origin + dir * t });
+        // this cell's block, and blocks below tall enough to reach up into this cell
+        for k in 0..MAX_LEVELS as i32 {
+            let below = cell - IVec3::Y * k;
+            if max_level.is_none_or(|m| below.y <= m)
+                && let Some(b) = map.blocks.get(&below.to_array())
+                && b.max_height() > k as f32
+            {
+                let min = below.as_vec3();
+                let max = min + Vec3::new(1.0, b.max_height(), 1.0);
+                if let Some((t, normal)) = ray_box(origin, dir, min, max) {
+                    return Some(Hit { cell: below, normal, point: origin + dir * t });
+                }
             }
         }
         if tx < ty && tx < tz {
@@ -323,14 +394,39 @@ fn add_block(m: &mut MeshData, at: Vec3, b: &Block) {
         if hl == 0.0 && hr == 0.0 {
             continue;
         }
-        let (tl, _) = corner(l);
-        let (tr, _) = corner(r);
-        let (bl, br) = (tl.with_y(0.0), tr.with_y(0.0));
-        // texture keeps its scale: a lower wall shows the bottom part of the tile
-        let n = d.normal();
-        m.tri([at + bl, at + br, at + tr], [(0.0, 1.0), (1.0, 1.0), (1.0, 1.0 - hr)], n, t);
-        m.tri([at + bl, at + tr, at + tl], [(0.0, 1.0), (1.0, 1.0 - hr), (0.0, 1.0 - hl)], n, t);
+        let (left, _) = corner(l);
+        let (right, _) = corner(r);
+        let (left, right, n) = (left.with_y(0.0), right.with_y(0.0), d.normal());
+        // one tile per level, so tall walls repeat the texture instead of stretching it and a
+        // low wall shows the bottom part of the tile. Wall outline in (along the side, height):
+        let wall = [(0.0, 0.0), (1.0, 0.0), (1.0, hr), (0.0, hl)];
+        for k in 0..hl.max(hr).ceil() as i32 {
+            let (lo, hi) = (k as f32, k as f32 + 1.0);
+            let band = clip_y(&clip_y(&wall, lo, true), hi, false);
+            let pt = |(s, y): (f32, f32)| (at + left + (right - left) * s + Vec3::Y * y, (s, hi - y));
+            for i in 1..band.len().saturating_sub(1) {
+                let [(a, ua), (b, ub), (c, uc)] = [band[0], band[i], band[i + 1]].map(pt);
+                m.tri([a, b, c], [ua, ub, uc], n, t);
+            }
+        }
     }
+}
+
+/// Keep the part of a convex polygon (points are (s, y)) above (`keep_above`) or below `limit`.
+fn clip_y(poly: &[(f32, f32)], limit: f32, keep_above: bool) -> Vec<(f32, f32)> {
+    let inside = |p: (f32, f32)| if keep_above { p.1 >= limit } else { p.1 <= limit };
+    let mut out = Vec::new();
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        if inside(a) {
+            out.push(a);
+        }
+        if inside(a) != inside(b) {
+            let t = (limit - a.1) / (b.1 - a.1);
+            out.push((a.0 + (b.0 - a.0) * t, limit));
+        }
+    }
+    out
 }
 
 /// One mesh for the whole map. `max_level` hides everything above it (editor "see inside").
@@ -442,6 +538,69 @@ mod tests {
     }
 
     #[test]
+    fn tall_walls_repeat_texture() {
+        let m = mesh(block([2 * FULL; 4]));
+        // top 2 triangles + 4 sides x 2 levels x 2 triangles
+        assert_eq!(m.idx.len() / 3, 2 + 16);
+        let tile = 1.0 / ATLAS_TILES as f32; // tile 0 covers 0..tile in both directions
+        assert!(m.uv.iter().all(|&[u, v]| (0.0..=tile).contains(&u) && (0.0..=tile).contains(&v)));
+        // a sloped wall from 0.5 to 1.5 levels: still inside the tile, highest point 1.5
+        let m = mesh(block([FULL / 2, FULL / 2 * 3, FULL / 2 * 3, FULL / 2]));
+        assert!(m.uv.iter().all(|&[u, v]| (0.0..=tile).contains(&u) && (0.0..=tile).contains(&v)));
+        assert_eq!(m.pos.iter().map(|p| p[1]).fold(0.0, f32::max), 1.5);
+    }
+
+    #[test]
+    fn raycast_finds_tall_block_from_above() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block([2 * FULL; 4]));
+        // enters the upper cell from the west at y=1.3 and leaves it east at y=1.2, never
+        // visiting the block's own cell: only hits because tall blocks are checked from above
+        let hit = raycast(&map, Vec3::new(-3.0, 1.6, 0.5), Vec3::new(1.0, -0.1, 0.0).normalize(), None).unwrap();
+        assert_eq!((hit.cell, hit.face()), (IVec3::ZERO, Some(Dir::West.face())));
+        assert!((hit.point.y - 1.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn top_height_matches_mesh() {
+        for corners in [full(), [0, FULL, 0, 0], [3, 5, 1, 0], [FULL, 0, FULL, 0], [0, FULL, 0, FULL], [12, 4, 0, 30]] {
+            let b = block(corners);
+            let m = mesh(Block { faces: [Some(Tile::default()), None, None, None, None], ..b });
+            // every top vertex and every triangle centre lies on the surface
+            for tri in m.pos.chunks(3) {
+                let c = tri.iter().fold(Vec3::ZERO, |s, &p| s + Vec3::from(p)) / 3.0;
+                for p in tri.iter().map(|&p| Vec3::from(p)).chain([c]) {
+                    assert!((b.top_height(p.x, p.z) - p.y).abs() < 1e-5, "{corners:?} at {p}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ground_blocks_walls_and_follows_ramps() {
+        let mut map = Map::default();
+        for x in 0..4 {
+            map.blocks.insert([x, 0, 0], block(full())); // floor, top at 1
+        }
+        map.blocks.insert([1, 1, 0], block(Block::ramp(Dir::East))); // ramp up to 2
+        map.blocks.insert([2, 1, 0], block(full())); // platform at 2
+        map.blocks.insert([3, 1, 0], block(full()));
+        map.blocks.insert([3, 2, 0], block(full())); // wall on the platform
+        let g = |x, y| map.ground_at(x, y, 0.5, 0.4, 0.3);
+        assert_eq!(g(0.5, 1.0), Some(1.0));
+        assert!((g(1.5, 1.4).unwrap() - 1.5).abs() < 1e-5, "half way up the ramp");
+        assert_eq!(g(1.5, 1.0), None, "too big a step at once");
+        assert!((g(1.1, 1.0).unwrap() - 1.1).abs() < 1e-5, "foot of the ramp: small step");
+        assert_eq!(g(2.5, 2.0), Some(2.0), "on the platform");
+        assert_eq!(g(2.5, 1.0), None, "platform side from the floor is a wall");
+        assert_eq!(g(3.5, 2.0), None, "wall on the platform");
+        assert_eq!(g(9.5, 1.0), None, "nothing to stand on");
+        // non-colliding blocks are ignored
+        map.blocks.get_mut(&[3, 2, 0]).unwrap().collides = false;
+        assert_eq!(map.ground_at(3.5, 2.0, 0.5, 0.4, 0.3), Some(2.0));
+    }
+
+    #[test]
     fn rotate_block() {
         let mut b = block(Block::ramp(Dir::North));
         b.faces[Dir::West.face()] = None;
@@ -469,15 +628,15 @@ mod tests {
         assert_eq!(at(&map, 1, 1), [3, 0, 0, 0]);
         assert_eq!(at(&map, 2, 0 + 1), [0; 4], "not touching that point");
 
-        // unshared: only the clicked block; clamped at FULL
+        // unshared: only the clicked block; can go above a full level, up to MAX_CORNER
         assert!(map.move_corner(IVec3::ZERO, (1, 1), 100, false));
-        assert_eq!(at(&map, 0, 0)[SE], FULL);
+        assert_eq!(at(&map, 0, 0)[SE], MAX_CORNER);
         assert_eq!(at(&map, 1, 1)[NW], 3);
-        assert!(!map.move_corner(IVec3::ZERO, (1, 1), 1, false), "already full");
+        assert!(!map.move_corner(IVec3::ZERO, (1, 1), 1, false), "already at the maximum");
 
         // shared only moves neighbours at the same height as the clicked corner
         assert!(map.move_corner(IVec3::ZERO, (1, 1), -1, true));
-        assert_eq!(at(&map, 0, 0)[SE], FULL - 1);
+        assert_eq!(at(&map, 0, 0)[SE], MAX_CORNER - 1);
         assert_eq!(at(&map, 1, 1)[NW], 3);
     }
 
@@ -487,8 +646,9 @@ mod tests {
         assert!(!map.blocks.is_empty());
         let max = map.blocks.values().flat_map(|b| b.faces).flatten().map(|t| t.index).max().unwrap();
         assert!((max as u32) < ATLAS_TILES * ATLAS_TILES);
-        // old files have no corners: they load as full boxes
+        // the generator leaves corners out: they load as full boxes
         assert!(map.blocks.values().all(|b| b.corners == full()));
+        assert!(!map.cars.is_empty());
     }
 
     #[test]

@@ -77,7 +77,9 @@ for x in range(N):
         else:
             ground(x, z, IDX["sidewalk"])
 
-# buildings: 3x3 footprint in the middle of each city block, ring of sidewalk around it
+# buildings: 3x3 footprint in the middle of each city block, ring of sidewalk around it.
+# Ground floor is a room: hollow centre cell and an open doorway in the middle of one side.
+# Every block gets all faces (inner walls and wall tops show when the game hides the floors above).
 for bx in range(N // STEP):
     for bz in range(N // STEP):
         if (bx, bz) in parks:
@@ -90,13 +92,13 @@ for bx in range(N // STEP):
         for x in range(x0, x0 + 3):
             for z in range(z0, z0 + 3):
                 for lvl in range(1, height + 1):
-                    # only outward faces of the footprint; door in the middle of one side, ground floor
                     outward = {"n": z == z0, "e": x == x0 + 2, "s": z == z0 + 2, "w": x == x0}
                     middle = {"n": x == x0 + 1, "e": z == z0 + 1, "s": x == x0 + 1, "w": z == z0 + 1}
-                    sides = [tile(IDX[door if lvl == 1 and d == door_side and middle[d] else wall]) if outward[d] else "None"
-                             for d in "nesw"]
-                    top = tile(IDX["roof"]) if lvl == height else "None"
-                    blocks[(x, lvl, z)] = ([top] + sides, "true")
+                    centre = x == x0 + 1 and z == z0 + 1
+                    doorway = any(outward[d] and middle[d] for d in door_side)
+                    if lvl == 1 and (centre or doorway):
+                        continue  # the room and its doorway
+                    blocks[(x, lvl, z)] = ([tile(IDX["roof"])] + [tile(IDX[wall])] * 4, "true")
 
 # trees: one block above the ground, tree pictures on all four sides and the canopy on top
 def plant(x, z, kind):
@@ -115,12 +117,28 @@ for x in range(N):
         elif lx in (1, 5) and lz in (1, 5):  # street trees on the corners of each city block
             plant(x, z, "tree")
 
+# parked cars in the right-hand lane of straight roads (lanes are 0.375 cells wide)
+cars = []
+CAR_SPRITES = ["car_red", "car_blue", "car_yellow", "car_white", "car_black"]
+for x in range(N):
+    for z in range(N):
+        if not is_road(x, z) or (x % STEP == 0 and z % STEP == 0) or random.random() > 0.08:
+            continue
+        north_south = x % STEP == 0
+        heading = random.choice((0, 1))  # 0: north/east, 1: south/west
+        lane = 0.19 if heading == 0 else -0.19
+        if north_south:
+            px, pz, angle = x + 0.5 + lane, z + 0.5, (0.0 if heading == 0 else 3.14159)
+        else:
+            px, pz, angle = x + 0.5, z + 0.5 + lane, (1.5708 if heading == 0 else -1.5708)
+        cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}"),')
+
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}),")
-lines += ["    },", ")", ""]
+lines += ["    },", "    cars: ["] + cars + ["    ],", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
-print(f"{len(blocks)} blocks, {N}x{N} cells")
+print(f"{len(blocks)} blocks, {len(cars)} cars, {N}x{N} cells")
 
 if len(sys.argv) > 1:  # optional top-down preview (ground + roofs) at 32px per cell
     p, cell = Image.new("RGBA", (N * 32, N * 32)), 32

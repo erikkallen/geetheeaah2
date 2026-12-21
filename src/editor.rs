@@ -1,7 +1,8 @@
 //! In-game level editor. Build mode: stack and remove boxes and ramps. Paint mode: paint the face
 //! under the mouse, with rotate/flip. Save/load to RON.
 
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, Map, Tile, build_mesh, raycast};
+use crate::AppState;
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Tile, build_mesh, raycast};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -14,15 +15,20 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup)
-            .add_systems(EguiPrimaryContextPass, ui)
+        app.init_resource::<MeshCutoff>()
+            .add_systems(Startup, setup)
+            .add_systems(EguiPrimaryContextPass, ui.run_if(in_state(AppState::Editor)))
             .add_systems(
                 Update,
                 (
-                    keys.run_if(not(egui_wants_any_keyboard_input)),
-                    (view, click).run_if(not(egui_wants_any_pointer_input)),
-                    camera_follow,
-                    draw_cursor,
+                    (
+                        keys.run_if(not(egui_wants_any_keyboard_input)),
+                        (view, click).run_if(not(egui_wants_any_pointer_input)),
+                        camera_follow,
+                        draw_cursor,
+                        editor_cutoff,
+                    )
+                        .run_if(in_state(AppState::Editor)),
                     rebuild_mesh,
                     show_textures,
                 )
@@ -30,6 +36,11 @@ impl Plugin for EditorPlugin {
             );
     }
 }
+
+/// Levels above this are not drawn: the editor's "hide above", or the game when the player
+/// is indoors or under a bridge.
+#[derive(Resource, Default, PartialEq)]
+pub struct MeshCutoff(pub Option<i32>);
 
 /// The map being edited. Bump `generation` on every change so the mesh gets rebuilt.
 #[derive(Resource, Default)]
@@ -79,10 +90,10 @@ impl Apply {
 }
 
 #[derive(Resource)]
-struct Editor {
+pub struct Editor {
     mode: Mode,
-    /// Floor used when clicking empty space, and the cut-off for `hide_above`.
-    level: i32,
+    /// Floor used when clicking empty space, and the cut-off for `hide_above`. The game starts on it.
+    pub level: i32,
     tool: BuildTool,
     shape: ShapeKind,
     ramp_dir: Dir,
@@ -99,7 +110,8 @@ struct Editor {
     collides: bool,
     hide_above: bool,
     textures: bool,
-    focus: Vec3,
+    /// Where the camera looks; the game starts here.
+    pub focus: Vec3,
     distance: f32,
     /// Camera turn around the vertical axis, radians (0 = north up).
     yaw: f32,
@@ -238,11 +250,19 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
                 }
             }
             (Mode::Build, None) => {}
-            (Mode::Paint, _) => ed.tile.rot = (ed.tile.rot + if shift { 3 } else { 1 }) % 4,
+            // paint: turn the brush and the texture on the face(s) under the mouse
+            (Mode::Paint, hover) => {
+                let turns = if shift { 3 } else { 1 };
+                ed.tile.rot = (ed.tile.rot + turns) % 4;
+                edit_hovered_tiles(&mut map, hover, ed.apply, |t| t.rot = (t.rot + turns) % 4);
+            }
         }
     }
     if input.just_pressed(KeyCode::KeyF) {
         ed.tile.flip = !ed.tile.flip;
+        if ed.mode == Mode::Paint {
+            edit_hovered_tiles(&mut map, ed.hover, ed.apply, |t| t.flip = !t.flip);
+        }
     }
     if input.just_pressed(KeyCode::KeyT) {
         ed.ramp_dir = ed.ramp_dir.rotated(if shift { 3 } else { 1 });
@@ -259,6 +279,18 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     if input.just_pressed(KeyCode::KeyX) {
         ed.textures = !ed.textures;
     }
+}
+
+/// Change the tiles on the painted faces of the hovered block (per `apply`).
+fn edit_hovered_tiles(map: &mut MapRes, hover: Option<Hit>, apply: Apply, f: impl Fn(&mut Tile)) {
+    let Some(h) = hover else { return };
+    let Some(b) = map.map.blocks.get_mut(&h.cell.to_array()) else { return };
+    for i in apply.faces(&h) {
+        if let Some(t) = &mut b.faces[i] {
+            f(t);
+        }
+    }
+    map.generation += 1;
 }
 
 /// Scroll zooms; middle-drag or Alt + left-drag turns and tilts the view.
@@ -308,6 +340,11 @@ fn click(
     let hover = raycast(&map.map, ray.origin, *ray.direction, max_level);
     // build against the face under the mouse; over empty space, on the floor of the edit level
     let place = match hover {
+        // on top of a tall block: the first free level above it
+        Some(h) if h.normal == IVec3::Y => {
+            let height = map.map.blocks.get(&h.cell.to_array()).map_or(1.0, |b| b.max_height());
+            Some(h.cell + IVec3::Y * (height.ceil() as i32).max(1))
+        }
         Some(h) if h.normal != IVec3::ZERO => Some(h.cell + h.normal),
         Some(_) => None,
         None => {
@@ -430,6 +467,13 @@ fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
                     t.with_translation(t.translation + n * 0.51).with_scale(Vec3::ONE - n.abs() * 0.99),
                     Color::srgb(0.3, 0.9, 1.0),
                 );
+                // which way "up" the brush texture will point on this face
+                if let Some(face) = h.face() {
+                    let (right, up) = Block::face_axes(face);
+                    let up = [up, right, -up, -right][ed.tile.rot as usize % 4] * 0.35;
+                    let c = h.point + n * 0.03;
+                    gizmos.arrow(c - up, c + up, Color::srgb(0.3, 0.9, 1.0));
+                }
             }
         }
     }
@@ -451,14 +495,18 @@ fn show_textures(
     }
 }
 
+fn editor_cutoff(ed: Res<Editor>, mut cutoff: ResMut<MeshCutoff>) {
+    cutoff.set_if_neq(MeshCutoff(ed.hide_above.then_some(ed.level)));
+}
+
 fn rebuild_mesh(
     map: Res<MapRes>,
-    ed: Res<Editor>,
+    cutoff: Res<MeshCutoff>,
     mut built: Local<Option<(u64, Option<i32>)>>,
     mesh: Single<&Mesh3d, With<MapMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let max_level = ed.hide_above.then_some(ed.level);
+    let max_level = cutoff.0;
     let key = (map.generation, max_level);
     if *built == Some(key) {
         return;
@@ -469,7 +517,12 @@ fn rebuild_mesh(
     }
 }
 
-fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes>) -> Result {
+fn ui(
+    mut contexts: EguiContexts,
+    mut ed: ResMut<Editor>,
+    mut map: ResMut<MapRes>,
+    mut next: ResMut<NextState<AppState>>,
+) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
         ed.atlas_tex = Some(contexts.add_image(EguiTextureHandle::Strong(handle)));
@@ -479,6 +532,9 @@ fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes
     let ed = &mut *ed;
 
     egui::Window::new("Editor").default_pos([10.0, 10.0]).show(ctx, |ui| {
+        if ui.button("▶ Play (F5)").on_hover_text("Starts where the camera is looking").clicked() {
+            next.set(AppState::Play);
+        }
         ui.horizontal(|ui| {
             ui.selectable_value(&mut ed.mode, Mode::Build, "Build");
             ui.selectable_value(&mut ed.mode, Mode::Paint, "Paint");
@@ -525,7 +581,9 @@ fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes
                     }
                     BuildTool::Corners => {
                         ui.checkbox(&mut ed.shared, "move joined neighbours too");
-                        ui.small(format!("Left/right click: raise/lower the nearest corner by 1/{FULL} level."));
+                        ui.small(format!(
+                            "Left/right click: raise/lower the nearest corner by 1/{FULL} level, up to {MAX_LEVELS} levels."
+                        ));
                         ui.small("Shift+click: the whole top of the block.");
                     }
                 }
@@ -569,6 +627,8 @@ fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes
                     }
                 });
                 ui.small("Left click/drag: paint the face under the mouse. Right click: pick its tile.");
+                ui.small("R / Shift+R, F: turn or flip the brush and the texture under the mouse.");
+                ui.small("The arrow shows which way up the texture will point.");
             }
         }
 
