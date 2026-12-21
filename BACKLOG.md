@@ -18,6 +18,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Runtime car properties: what changes during play lives on the car as its own component, for example `CarUpgrades { engine, brakes, grip, armour, paint }`. The base numbers stay in `assets/defs`, and the effective handling and damage are base plus upgrades, worked out in one place so driving and damage don't need to know about upgrades. This stays on the car entity for as long as the car exists. A save game (later) stores it per car.
   - Prices and upgrade steps live in `assets/defs/garage.json`.
 
+- `feat/8bit` (no dependencies; touches every texture group's output only): an 8-bit look, switchable with the normal look.
+  - Texture tool: `python3 tools/gen_textures.py --8bit` also writes a pixelated set to `assets/textures_8bit/` (and an 8-bit `tiles_8bit.png` atlas, keeping the atlas gutters). Per image: scale down hard (tiles 128 px → 16-32 px, sprites by the same factor), reduce to a small fixed palette (about 32 colours; optional ordered dithering; transparency stays on/off), then either keep the small image (the game draws textures nearest-neighbour) or scale it back up nearest-neighbour. Try both; pick what looks best in the game.
+  - Game: a graphics setting for which set to load (normal / 8-bit), switchable while playing with a key (F8) and in the editor with a checkbox; textures reload without restarting. One place resolves texture paths (`textures/` or `textures_8bit/`), so features don't care.
+  - Later, if wanted: render the frame at low resolution and scale it up (pixelates the 3D walls and shadows too).
+  - Check: a scenario that takes a screenshot in each mode.
+
 ## In progress
 
 - `feat/traffic-lanes`: lane-following traffic AI.
