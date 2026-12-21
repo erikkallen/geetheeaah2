@@ -146,6 +146,27 @@ pub enum PickupKind {
     Money,
 }
 
+/// One thing a garage sells; see garage.rs and assets/defs/garage.json. Upgrades have a price per
+/// level (their count is the top level) and add their numbers once per level to the vehicle's
+/// own; repair and respray have one price and can be bought again and again.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct GarageItem {
+    pub prices: Vec<u32>,
+    pub max_speed: f32,
+    pub accel: f32,
+    pub brake: f32,
+    pub grip: f32,
+    /// Added to the vehicle's health (its maximum).
+    pub health: f32,
+    /// Added to `Damage::crash_damage` (negative: crashes hurt less).
+    pub crash_damage: f32,
+    /// Respray: wanted levels it takes off.
+    pub wanted: u32,
+    /// Respray: the colours it cycles through, as tints of the car's texture (rgb 0..1).
+    pub colours: Vec<[f32; 3]>,
+}
+
 fn one() -> u32 {
     1
 }
@@ -156,6 +177,7 @@ pub struct Defs {
     pub objects: BTreeMap<String, ObjectDef>,
     pub weapons: BTreeMap<String, WeaponDef>,
     pub pickups: BTreeMap<String, PickupDef>,
+    pub garage: BTreeMap<String, GarageItem>,
 }
 
 impl Defs {
@@ -206,7 +228,10 @@ impl Defs {
             }
         }
         let root = Value::Object(root);
-        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")?, pickups: section(&root, "pickups")? })
+        Ok(Defs {
+            vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")?, pickups: section(&root, "pickups")?,
+            garage: section(&root, "garage")?,
+        })
     }
 
     /// The vehicle kind using this sprite; "car" when none lists it.
