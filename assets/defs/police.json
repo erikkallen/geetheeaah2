@@ -1,0 +1,16 @@
+{
+  "vehicles": {
+    "police": {
+      "extends": "car",
+      "sprites": ["police_car"],
+      "damage": { "health": 140 },
+      "handling": {
+        "max_speed": 8.5,
+        "accel": 5.5,
+        "brake": 10.0,
+        "grip": 10.0,
+        "steer_speed": 10.0
+      }
+    }
+  }
+}
