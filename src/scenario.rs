@@ -11,21 +11,24 @@
 //! `SCENARIOS` and register it in `ScenarioPlugin::build`.
 
 use crate::AppState;
-use crate::common::{Car, Health, Player};
+use crate::common::{Car, Health, Player, Wanted, Weapon};
 use crate::damage::Wreck;
 use crate::editor::MapRes;
+use crate::hud::{HudHealth, HudMessage, HudStars, HudWeapon};
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 3] = [
+const SCENARIOS: [&str; 4] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
     "traffic",
     // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
     "burning",
+    // half health, wanted 3 and a pistol show on the HUD; then a death shows "WASTED"
+    "hud",
 ];
 
 #[derive(Resource)]
@@ -68,7 +71,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(
                 Update,
-                (smoke.run_if(is("smoke")), traffic.run_if(is("traffic")), burning.run_if(is("burning")), wrap_up)
+                (smoke.run_if(is("smoke")), traffic.run_if(is("traffic")), burning.run_if(is("burning")), hud.run_if(is("hud")), wrap_up)
                     .chain()
                     .after(Stage::Presentation)
                     .run_if(in_state(AppState::Play)),
@@ -175,3 +178,47 @@ fn burning(
         scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out"));
     }
 }
+
+fn hud(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut player: Single<(Entity, &mut Health), With<Player>>,
+    bar: Single<&Node, With<HudHealth>>,
+    stars: Single<(&Text, &Children), With<HudStars>>,
+    spans: Query<&TextSpan>,
+    weapon: Single<(&Text, &Visibility), With<HudWeapon>>,
+    message: Single<(&Text, &Visibility), With<HudMessage>>,
+    mut step: Local<u32>,
+) {
+    let (e, h) = &mut *player;
+    match *step {
+        0 => {
+            h.hp = h.max / 2.0;
+            wanted.level = 3;
+            commands.entity(*e).insert(Weapon { kind: "pistol".into(), ammo: 12 });
+            *step = 1;
+        }
+        1 if scenario.clock(&time) > SETTLE => {
+            let unlit = stars.1.first().and_then(|&c| spans.get(c).ok()).map_or("", |s| s.0.as_str());
+            let shown = format!("health {:?}, stars '{}'+'{unlit}', weapon '{}' {:?}", bar.width, stars.0.0, weapon.0.0, weapon.1);
+            scenario.log(&shown);
+            let ok = bar.width == percent(50.0) && stars.0.0 == "***" && unlit == "**" && weapon.0.0 == "PISTOL 12" && *weapon.1 != Visibility::Hidden;
+            if !ok {
+                scenario.finish(&time, false, shown);
+            }
+            h.hp = 0.0;
+            *step = 2;
+        }
+        2 if scenario.clock(&time) > SETTLE + 0.5 => {
+            let ok = message.0.0 == "WASTED" && *message.1 != Visibility::Hidden;
+            scenario.finish(&time, ok, format!("HUD values right; after dying the message is '{}' {:?}", message.0.0, message.1));
+        }
+        _ => {}
+    }
+}
+
+/// Seconds before the hud scenario checks: the HUD needs a frame, the map's textures (for a
+/// screenshot worth looking at) a few seconds.
+const SETTLE: f32 = 4.0;
