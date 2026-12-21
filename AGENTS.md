@@ -28,17 +28,16 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `feat/shooting`: `weapons.rs`, `assets/defs/weapons.json`, `tools/textures/weapons.py`.
-- `feat/police`: `police.rs`, `assets/defs/police.json`, `tools/textures/police.py`.
-- `feat/hud`: `hud.rs`.
-- `feat/pedestrian-panic`: `pedestrians.rs`.
 - `feat/traffic-lanes`: `traffic.rs`.
-- (nobody): `player.rs`, `vehicles.rs`, `damage.rs`, `world.rs`, `camera.rs`, `editor.rs`, `map.rs`, `tools/gen_map.py`.
-- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
+- `feat/hud-icons`: `hud.rs`, `tools/textures/hud_icons.py`.
+- `fix/start-position`: `player.rs`.
+- `feat/punching`: `melee.rs` (new), `pedestrians.rs`, `tools/textures/melee.py`.
+- (nobody): `vehicles.rs`, `damage.rs`, `world.rs`, `camera.rs`, `weapons.rs`, `police.rs`, `editor.rs`, `map.rs`, `tools/gen_map.py`.
+- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
 
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
-- Before you merge: `cargo build` without warnings, `cargo test`, and `SCENARIO=smoke cargo run` must PASS. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). Available now: `smoke`, `traffic` (60 s), `burning`.
+- Before you merge: `cargo build` without warnings, `cargo test`, and `SCENARIO=smoke cargo run` must PASS. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
 - Unit-test pure logic next to it (`#[cfg(test)]`); `common::tests::car_at` builds a test car.

@@ -8,18 +8,27 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/pickups` (after `feat/shooting` and `feat/hud`): items lying around to pick up by walking over them, as map objects placed in the editor and by the map generator. Health (heals), armor (a new `Armor` that takes damage before `Health`, shown in the HUD), and more guns and ammo. Pickups come back after a while. Move the gun pickup code from `weapons.rs` into a general `pickups.rs`; new textures in their own group; item data in `assets/defs/pickups.json`.
-- `feat/hud-icons` (textures: no dependencies; showing them: after `feat/hud`): HUD icons for items, drawn as clear silhouettes that read at small size. One per gun (pistol, shotgun, SMG), ammo, health, armor, and later items. A new texture group `tools/textures/hud_icons.py` (own random seed), 64x64 with transparent backgrounds. The HUD shows the current weapon's icon next to its ammo count, and health and armor icons by their bars. Icon names come from the item data (`weapons.json` / `pickups.json`), so new items only need a new icon.
-- `fix/start-position` (no dependencies): play starts outdoors in front of a building, on the sidewalk by a doorway, facing the street, instead of inside the building nearest the camera. Same for the respawn point. In `player.rs` (`start_spot`); `SCENARIO=smoke` checks that nothing is overhead at the start.
+- `feat/pickups` (after `feat/hud-icons`): items lying around to pick up by walking over them, as map objects placed in the editor and by the map generator. Health (heals), armor (a new `Armor` that takes damage before `Health`, shown in the HUD), and more guns and ammo. Pickups come back after a while. Move the gun pickup code from `weapons.rs` into a general `pickups.rs`; new textures in their own group; item data in `assets/defs/pickups.json`.
+  - Money: dead pedestrians drop money (random amount, as a pickup at the body, which stays a while). The player picks it up by walking over it; the total is a `Money` resource and the HUD shows it.
 
 ## In progress
 
-- `feat/shooting`: guns, pickups, bullets.
-- `feat/police`: wanted level, police cars, busted.
-- `feat/hud`: health, wanted stars, weapon and ammo, speed, WASTED.
-- `feat/pedestrian-panic`: pedestrians flee from danger.
 - `feat/traffic-lanes`: lane-following traffic AI.
+- `feat/hud-icons`: HUD icons for guns, ammo, health, armor (textures, and shown in the HUD).
+- `fix/start-position`: play starts outdoors in front of a building, facing the street.
+- `feat/punching`: punch pedestrians (not cars). They fall and get up after a while; 3-5 punches kill them, with a beaten-to-death sprite different from being run over.
 
 ## Done
 
 - Restructure for parallel work (`a255776`).
+- `feat/hud`: health, wanted stars, weapon and ammo, speed, WASTED and BUSTED (`daf5247`).
+- `feat/pedestrian-panic`: pedestrians flee from shots, explosions and deaths (`3336061`).
+- `feat/police`: wanted level, police cars that chase, busted (`700ef88`).
+- `feat/shooting`: gun and ammo pickups, firing with Left Ctrl, bullets hurt people and cars (`2eace67`).
+
+## Known issues (small, for whoever passes by)
+
+- `SCENARIO=busted` failed once in six runs on main (not busted within 40 s).
+- The wanted level stays after dying; the weapon stays after respawning.
+- Player deaths don't scare pedestrians: `Died` carries no position.
+- Bullets pass through tree trunks and lamp posts.
