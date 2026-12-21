@@ -1,9 +1,12 @@
 //! The player: walking (A/D turn, W/S walk, Shift run, Space jump), getting in and out of
 //! vehicles (E), riding on motorbikes, dying and respawning. Also animates every walker.
+//! E at a car with a `Driver`: a carjacking (`Jacking`): step to the driver's door, pull them
+//! out (pedestrians::throw_out), get in. A police car's crew isn't pulled out: they get out
+//! themselves and arrest you (police.rs), the attempt is a crime.
 
 use crate::AppState;
 use crate::common::{
-    Car, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, WALK_SPEED, Walk,
+    Car, Driver, Driving, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, WALK_SPEED, Walk,
     blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
@@ -26,13 +29,31 @@ const GRAVITY: f32 = 14.0;
 /// Jump (Space): reaches about 0.45 of a level, enough to get onto or over a car.
 const JUMP_SPEED: f32 = 3.6;
 const PLAYER_HEALTH: f32 = 100.0;
+/// Carjacking: seconds to step to the driver's door (then the driver is pulled out)...
+const JACK_STEP: f32 = 0.25;
+/// ...and until the player sits in the car and drives.
+const JACK_TIME: f32 = 0.7;
+/// Where the pulled-out driver lands: this far out from the door, and this far forward.
+const THROW_OUT: f32 = 0.35;
+const THROW_FORWARD: f32 = 0.25;
+
+/// Taking `car` from its driver: `t` seconds in, from where the player stood (`from`) to its
+/// door. Walking, punching and E wait meanwhile.
+#[derive(Component)]
+pub struct Jacking {
+    car: Entity,
+    from: Vec3,
+    door: Vec3,
+    t: f32,
+    pulled: bool,
+}
 
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_player)
-            .add_systems(Update, (enter_exit, walk).chain().in_set(Stage::Input))
+            .add_systems(Update, (enter_exit, walk, jack).chain().in_set(Stage::Input))
             .add_systems(Update, player_death.in_set(Stage::Deaths))
             .add_systems(Update, (ride, animate_walks).in_set(Stage::Effects));
     }
@@ -128,11 +149,11 @@ fn walk(
     map: Res<MapRes>,
     driving: Res<Driving>,
     cars: Query<&Car>,
-    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, Has<Sinking>)>,
+    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, Has<Sinking>, Has<Jacking>)>,
 ) {
-    let (e, p, w, t, sinking) = &mut *player;
+    let (e, p, w, t, sinking, jacking) = &mut *player;
     w.moving = false;
-    if driving.0.is_some() || *sinking {
+    if driving.0.is_some() || *sinking || *jacking {
         return;
     }
     let dt = time.delta_secs();
@@ -176,15 +197,39 @@ fn walk(
     }
 }
 
-/// E: get into the nearest car in reach, or out of the one you're driving.
+/// Spots to stand beside a car, on the ground: the driver's door first (left), then the other
+/// side, then front and back.
+fn doors(map: &Map, c: &Car) -> impl Iterator<Item = Vec3> {
+    let (s, f) = (right(c.heading) * (c.half.y + 0.15), forward(c.heading) * (c.half.x + 0.15));
+    [-s, s, f, -f].into_iter().filter_map(|o| {
+        let spot = c.pos + Vec3::new(o.x, 0.0, o.y);
+        Some(spot.with_y(map.ground_at(spot.x, spot.y, spot.z, PERSON_HEIGHT, PERSON_STEP)?))
+    })
+}
+
+/// Where a driver pulled out of `c` by its door `door` lands: a bit further out and forward,
+/// or by the door if that's a wall.
+fn landing(map: &Map, c: &Car, door: Vec3) -> Vec3 {
+    let out = (door - c.pos).with_y(0.0).normalize_or_zero();
+    let fwd = forward(c.heading);
+    let fwd = Vec3::new(fwd.x, 0.0, fwd.y);
+    [door + out * THROW_OUT + fwd * THROW_FORWARD, door + out * THROW_OUT, door + fwd * THROW_FORWARD]
+        .into_iter()
+        .find_map(|p| Some(p.with_y(map.ground_at(p.x, door.y, p.z, PERSON_HEIGHT, PERSON_STEP)?)))
+        .unwrap_or(door)
+}
+
+/// E: get into the nearest car in reach (pulling its driver out first), or out of the one
+/// you're driving.
+#[allow(clippy::too_many_arguments)]
 fn enter_exit(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<MapRes>,
     mut driving: ResMut<Driving>,
     mut crimes: MessageWriter<Crime>,
-    player: Single<(Entity, &mut Player, &mut Visibility), Without<Sinking>>,
-    cars: Query<(Entity, &Car), (Without<Sinking>, Without<crate::damage::Wreck>)>,
+    player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>)>,
+    cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>), (Without<Sinking>, Without<crate::damage::Wreck>)>,
 ) {
     if !keys.just_pressed(KeyCode::KeyE) {
         return;
@@ -192,35 +237,77 @@ fn enter_exit(
     let (pe, mut p, mut vis) = player.into_inner();
     match driving.0 {
         Some(e) => {
-            let Ok((_, c)) = cars.get(e) else { return };
-            // driver's door first (left), then the other side, then front and back
-            let (s, f) = (right(c.heading) * (c.half.y + 0.15), forward(c.heading) * (c.half.x + 0.15));
-            for o in [-s, s, f, -f] {
-                let spot = c.pos + Vec3::new(o.x, 0.0, o.y);
-                if let Some(floor) = map.map.ground_at(spot.x, spot.y, spot.z, PERSON_HEIGHT, PERSON_STEP) {
-                    p.pos = spot.with_y(floor);
-                    p.heading = c.heading;
-                    p.vy = 0.0;
-                    *vis = Visibility::Inherited;
-                    driving.0 = None;
-                    return;
-                }
+            let Ok((_, c, _, _)) = cars.get(e) else { return };
+            if let Some(spot) = doors(&map.map, c).next() {
+                p.pos = spot;
+                p.heading = c.heading;
+                p.vy = 0.0;
+                *vis = Visibility::Inherited;
+                driving.0 = None;
             }
         }
         None => {
             let near = cars
                 .iter()
-                .filter(|(_, c)| c.covers(p.pos.xz(), ENTER_RANGE))
-                .map(|(e, c)| (e, c.pos.distance(p.pos)))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((e, _)) = near {
-                // taking over a car that was driving around: its AI driver is out
-                commands.entity(e).remove::<crate::traffic::CarAi>();
+                .filter(|(_, c, _, _)| c.covers(p.pos.xz(), ENTER_RANGE))
+                .min_by(|a, b| a.1.pos.distance(p.pos).total_cmp(&b.1.pos.distance(p.pos)));
+            let Some((e, c, driver, police)) = near else { return };
+            crimes.write(Crime { by: pe, kind: CrimeKind::CarTheft, at: p.pos });
+            if driver && police {
+                // the crew stays in charge: the crime gets them out of the car and after you
+            } else if driver {
+                let door = doors(&map.map, c).next().unwrap_or(p.pos);
+                commands.entity(e).remove::<(crate::traffic::CarAi, Driver)>();
+                commands.entity(pe).insert(Jacking { car: e, from: p.pos, door, t: 0.0, pulled: false });
+            } else {
                 driving.0 = Some(e);
                 *vis = Visibility::Hidden;
-                crimes.write(Crime { by: pe, kind: CrimeKind::CarTheft, at: p.pos });
             }
         }
+    }
+}
+
+/// A carjacking under way: to the door, the driver out, in.
+#[allow(clippy::too_many_arguments)]
+fn jack(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut driving: ResMut<Driving>,
+    mut crimes: MessageWriter<Crime>,
+    player: Single<(Entity, &mut Player, &mut Walk, &mut Visibility, &mut Transform, &mut Jacking)>,
+    mut cars: Query<&mut Car, (Without<Sinking>, Without<crate::damage::Wreck>)>,
+) {
+    let (pe, mut p, mut w, mut vis, mut t, mut j) = player.into_inner();
+    let Ok(mut c) = cars.get_mut(j.car) else {
+        // burnt out or sunk meanwhile
+        commands.entity(pe).remove::<Jacking>();
+        return;
+    };
+    // the car waits
+    (c.vel, c.input) = (Vec2::ZERO, Pedals::default());
+    j.t += time.delta_secs();
+    let k = (j.t / JACK_STEP).min(1.0);
+    let next = j.from.lerp(j.door, k);
+    w.walked += next.distance(p.pos);
+    w.moving = k < 1.0;
+    p.pos = next;
+    let to_car = c.pos.xz() - p.pos.xz();
+    if to_car.length_squared() > 1e-6 {
+        p.heading = to_car.x.atan2(-to_car.y);
+    }
+    *t = sprite::transform(p.pos, p.heading, 0.03);
+    if k >= 1.0 && !j.pulled {
+        j.pulled = true;
+        // from the driver's seat, out past the player
+        let seat = c.pos.lerp(j.door, 0.3).with_y(j.door.y);
+        crate::pedestrians::throw_out(&mut commands, seat, landing(&map.map, &c, j.door), pe);
+        crimes.write(Crime { by: pe, kind: CrimeKind::Assault, at: p.pos });
+    }
+    if j.t >= JACK_TIME {
+        driving.0 = Some(j.car);
+        *vis = Visibility::Hidden;
+        commands.entity(pe).remove::<Jacking>();
     }
 }
 
@@ -241,7 +328,7 @@ fn player_death(
     p.vy = 0.0;
     h.hp = h.max;
     *vis = Visibility::Inherited;
-    commands.entity(e).remove::<Sinking>();
+    commands.entity(e).remove::<(Sinking, Jacking)>();
     died.write(Died { entity: e, source: None });
 }
 

@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 20] = [
+const SCENARIOS: [&str; 21] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -87,6 +87,11 @@ const SCENARIOS: [&str; 20] = [
     // nearly every texture shows other pixels; back to normal: all exactly as before; then
     // 8-bit again for the screenshot
     "8bit",
+    // an AI car driving past; the player at its driver's door presses E: the driver tumbles out
+    // and lies knocked down beside the car while the player drives off in it (no Driver, no
+    // CarAi); later the driver gets up and runs. Then E at a patrol car's door: no getting in, the
+    // player is wanted and the crew gets out
+    "carjacking",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -101,6 +106,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("punching", "plain"),
     ("pickups", "plain"),
     ("decorations", "plain"),
+    ("carjacking", "plain"),
 ];
 
 #[derive(Resource)]
@@ -148,6 +154,7 @@ impl Plugin for ScenarioPlugin {
         }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
+            .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
             .add_systems(
                 Update,
                 (
@@ -289,7 +296,7 @@ fn burning(
             // one of each kind in a row north of the player, 2.5 cells apart
             for (i, def) in defs.vehicles.values().enumerate() {
                 let pos = player.pos + Vec3::new(i as f32 * 2.5 - 5.0, 0.0, -3.0);
-                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true });
+                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true, driver: false });
             }
         }
         1 => {
@@ -576,7 +583,7 @@ fn shooting(
             // a target of each kind, out of the way for now (moved into the line of fire later)
             let aside = p.pos + Vec3::new(0.0, 0.0, -6.0);
             spawn_pedestrian(&mut commands, aside, 0.0);
-            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true });
+            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false });
             let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
                 scenario.finish(&time, false, "no gun_smg pickup on the map".into());
                 return;
@@ -695,7 +702,7 @@ fn punching(
     match test.step {
         Punch::Settle if test.car.is_none() => {
             // a parked car and a pedestrian a few cells away; the steps below move them into place
-            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true };
+            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false };
             test.car = Some(spawn_car(&mut commands, car));
             test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
         }
@@ -1527,6 +1534,111 @@ fn eight_bit(
             }
             graphics.eight_bit = true;
             *step = 4;
+        }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct JackTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// Where the car was when the player took it.
+    taken_at: Vec3,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn carjacking(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    driving: Res<crate::common::Driving>,
+    mut player: Single<&mut Player>,
+    cars: Query<(&Car, Has<crate::common::Driver>, Has<CarAi>)>,
+    people: Query<(&Pedestrian, Has<crate::pedestrians::Down>, Has<Panic>), Without<Officer>>,
+    police: Query<&Car, (With<Police>, With<crate::common::Driver>)>,
+    officers: Query<(), With<Officer>>,
+    wanted: Res<Wanted>,
+    mut settings: ResMut<SpawnSettings>,
+    mut test: Local<JackTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 40.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    let next = |test: &mut JackTest| (test.step, test.since) = (test.step + 1, t);
+    match test.step {
+        0 => {
+            // on the road beside the player, heading east, with its AI driver
+            let pos = Vec3::new(player.pos.x.floor() + 0.5, 1.0, 16.5);
+            let spawn = CarSpawn { pos: pos.into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: false, driver: false };
+            test.car = Some(spawn_car(&mut commands, spawn));
+            next(&mut test);
+        }
+        1 if since > 1.0 => {
+            let Some((c, driver, ai)) = test.car.and_then(|e| cars.get(e).ok()) else { return scenario.finish(&time, false, "no car".into()) };
+            if !driver || !ai {
+                return scenario.finish(&time, false, format!("the AI car has Driver {driver}, CarAi {ai}"));
+            }
+            scenario.log(&format!("AI car going {:.1}; E at its driver's door", c.speed()));
+            let side = right(c.heading) * (c.half.y + 0.1);
+            player.pos = c.pos - Vec3::new(side.x, 0.0, side.y);
+            keys.press(KeyCode::KeyE);
+            next(&mut test);
+        }
+        2 => {
+            keys.release(KeyCode::KeyE);
+            let Some(car) = test.car else { return };
+            if driving.0 != Some(car) {
+                return;
+            }
+            let (c, driver, ai) = cars.get(car).unwrap();
+            let thrown: Vec<_> = people.iter().collect();
+            let near = thrown.iter().filter(|(p, down, _)| *down && p.pos.xz().distance(c.pos.xz()) < 1.0).count();
+            scenario.log(&format!("driving after {since:.2} s; {} pedestrians, {near} knocked down beside the car", thrown.len()));
+            if driver || ai || thrown.len() != 1 || near != 1 || !(0.4..1.2).contains(&since) {
+                return scenario.finish(&time, false, format!("in after {since:.2} s: Driver {driver}, CarAi {ai}, {} pedestrians, {near} down beside the car", thrown.len()));
+            }
+            test.taken_at = c.pos;
+            keys.press(KeyCode::KeyW);
+            next(&mut test);
+        }
+        3 if since > 1.0 => {
+            keys.release(KeyCode::KeyW);
+            let (c, _, _) = cars.get(test.car.unwrap()).unwrap();
+            let moved = c.pos.distance(test.taken_at);
+            scenario.log(&format!("drove {moved:.1} cells"));
+            if moved < 0.5 {
+                return scenario.finish(&time, false, format!("the car only moved {moved:.2} cells"));
+            }
+            next(&mut test);
+        }
+        4 => {
+            let Some((_, down, panic)) = people.iter().next() else { return scenario.finish(&time, false, "the driver is gone".into()) };
+            if !down && panic {
+                scenario.log(&format!("the driver got up and runs, {since:.1} s after the drive; out, waiting for a patrol"));
+                keys.press(KeyCode::KeyE);
+                settings.police_patrols = true;
+                next(&mut test);
+            }
+        }
+        5 => {
+            keys.release(KeyCode::KeyE);
+            let Some(c) = police.iter().next().filter(|_| driving.0.is_none()) else { return };
+            let side = right(c.heading) * (c.half.y + 0.1);
+            player.pos = c.pos - Vec3::new(side.x, 0.0, side.y);
+            keys.press(KeyCode::KeyE);
+            next(&mut test);
+        }
+        6 => {
+            keys.release(KeyCode::KeyE);
+            if !officers.is_empty() {
+                let ok = driving.0.is_none() && wanted.level >= 1;
+                scenario.finish(&time, ok, format!("E at a patrol car: in a car {}, wanted {}, the crew got out after {since:.2} s", driving.0.is_some(), wanted.level));
+            }
         }
         _ => {}
     }

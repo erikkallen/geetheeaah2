@@ -43,7 +43,7 @@ Play mode (F5 from the editor, Esc or F5 to go back):
 | ← / → (or A / D) | turn | steer |
 | Shift | run | |
 | Space | jump | handbrake |
-| E | get into the nearest vehicle | get out |
+| E | get into the nearest vehicle (pulling its driver out; a police crew gets out and arrests you) | get out |
 | Left Ctrl | shoot (with a gun), punch (without) | |
 
 F8 (here and in the editor, or the editor's "8-bit" checkbox) switches between the normal look and an 8-bit one.

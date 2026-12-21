@@ -17,7 +17,7 @@
 
 use crate::AppState;
 use crate::common::{
-    Car, Dead, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedals, Pedestrian, Player, RespawnPoint, Rng, Sinking,
+    Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedals, Pedestrian, Player, RespawnPoint, Rng, Sinking,
     WALK_SPEED, Walk, Wanted, Weapon, blocking_cars, focus, forward, person_outline, right, settle, walk_frames, walker_floor,
 };
 use crate::damage::{VehicleDamage, Wreck};
@@ -399,14 +399,14 @@ fn dispatch(
     mut materials: ResMut<Assets<StandardMaterial>>,
     player: Single<&Player>,
     cars: Query<&Car>,
-    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Has<CarAi>)>,
+    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Has<CarAi>, Has<Driver>)>,
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
     let patrols = if settings.police_patrols { PATROL_CARS } else { 0 };
     let needed = if wanted.level == 0 { patrols } else { wanted_cars(wanted.level) };
     let mut active = 0;
-    for (e, c, mut p, wreck, sinking, patrolling) in &mut police {
+    for (e, c, mut p, wreck, sinking, patrolling, manned) in &mut police {
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
         p.out = officers.iter().any(|(o, _)| o.car == e);
         let crew_on_foot = officers.iter().any(|(o, dead)| o.car == e && !dead);
@@ -414,7 +414,17 @@ fn dispatch(
         if driving.0 == Some(e) {
             // the player took it: it's just a car now
             commands.entity(e).remove::<Police>();
-        } else if dist > DESPAWN_FAR && !crew_on_foot {
+            continue;
+        }
+        // someone at the wheel while the crew is in (player.rs: no pulling them out)
+        if p.out == manned {
+            if p.out {
+                commands.entity(e).remove::<Driver>();
+            } else {
+                commands.entity(e).insert(Driver);
+            }
+        }
+        if dist > DESPAWN_FAR && !crew_on_foot {
             commands.entity(e).despawn();
         } else if wreck || sinking {
         } else if active >= needed && !p.out && dist > SPAWN_NEAR {
@@ -459,6 +469,7 @@ fn dispatch(
         Health::new(def.damage.health),
         VehicleDamage::new(&def),
         Police::default(),
+        Driver,
     ));
     if patrol {
         car.insert(CarAi::new(pos, heading));
@@ -748,7 +759,7 @@ fn bust(
     p.vy = 0.0;
     *vis = Visibility::Inherited;
     wanted.level = 0;
-    commands.entity(pe).remove::<Weapon>();
+    commands.entity(pe).remove::<(Weapon, crate::player::Jacking)>();
     busted.write(Busted { player: pe });
 }
 
