@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 10] = [
+const SCENARIOS: [&str; 11] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -49,6 +49,9 @@ const SCENARIOS: [&str; 10] = [
     // every parked car stands in a bay, bays are off the roads and don't overlap, and the AI
     // traffic still moves (like smoke)
     "parking",
+    // one of each preset in assets/defs/decorations.json on open ground around the player: each
+    // has a texture file that loads and gets drawn
+    "decorations",
 ];
 
 #[derive(Resource)]
@@ -102,6 +105,7 @@ impl Plugin for ScenarioPlugin {
                     shooting.run_if(is("shooting")),
                     punching.run_if(is("punching")),
                     parking.run_if(is("parking")),
+                    decorations.run_if(is("decorations")),
                     wrap_up,
                 )
                     .chain()
@@ -673,5 +677,76 @@ fn parking(
     if scenario.clock(&time) > 10.0 {
         let (m, n) = moved(&cars, &mut last);
         scenario.finish(&time, n > 0 && m * 10 >= n * 8, format!("bays fine; {m}/{n} AI cars moved more than a cell in 10 s"));
+    }
+}
+
+/// What the decorations scenario placed, and the textures it waits for.
+#[derive(Default)]
+struct DecorationTest {
+    /// Preset names and their index in `Map::objects`.
+    placed: Vec<(String, usize)>,
+    textures: Vec<Handle<Image>>,
+}
+
+fn decorations(
+    time: Res<Time>,
+    mut map: ResMut<MapRes>,
+    assets: Res<AssetServer>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    drawn: Query<&crate::editor::ObjectSprite>,
+    images: Res<Assets<Image>>,
+    mut test: Local<DecorationTest>,
+    mut stretched: Local<bool>,
+) {
+    if test.placed.is_empty() {
+        let text = std::fs::read_to_string("assets/defs/decorations.json").unwrap_or_default();
+        let defs = match crate::defs::Defs::parse_all([("decorations.json", text.as_str())]) {
+            Ok(d) if !d.objects.is_empty() => d,
+            other => return scenario.finish(&time, false, format!("decorations.json: {:?}", other.err())),
+        };
+        let missing: Vec<_> = defs.objects.values().filter(|o| !std::path::Path::new(&format!("assets/textures/{}.png", o.sprite)).exists()).map(|o| o.sprite.clone()).collect();
+        if !missing.is_empty() {
+            return scenario.finish(&time, false, format!("no texture for {missing:?}"));
+        }
+        // the most open ground cell near the player; the player stands at its south edge
+        let ground = |x: f32, y: f32, z: f32| map.map.surface_at(x, y, z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground);
+        let open = |c: Vec3| (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))).filter(|&(dx, dz)| ground(c.x + dx as f32, c.y, c.z + dz as f32)).count();
+        let cells = (-15..=15).flat_map(|dx| (-15..=15).map(move |dz| (dx, dz)));
+        let Some(at) = cells.map(|(dx, dz)| player.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(|&c| open(c)) else {
+            return scenario.finish(&time, false, "no open ground near the player".into());
+        };
+        player.pos = at + Vec3::Z * 0.2;
+        for (i, (name, def)) in defs.objects.iter().enumerate() {
+            let pos = at + Vec3::new((i % 6) as f32 * 0.6 - 1.5, 0.0, (i / 6) as f32 * 0.6 - 1.0);
+            let image = assets.load(format!("textures/{}.png", def.sprite));
+            test.textures.push(image);
+            test.placed.push((name.clone(), map.map.objects.len()));
+            // square until the image is loaded, then stretched to its aspect like the editor does
+            map.map.objects.push(crate::map::Object { pos: pos.into(), angle: 0.0, sprite: def.sprite.clone(), size: [def.size, def.size], lift: def.lift, radius: def.radius, trunk: def.trunk });
+        }
+        map.generation += 1;
+        scenario.log(&format!("placed {} decorations around {at}", test.placed.len()));
+        return;
+    }
+    if !test.textures.iter().all(|h| assets.is_loaded(h)) {
+        if scenario.clock(&time) > 10.0 {
+            return scenario.finish(&time, false, "textures not loaded after 10 s".into());
+        }
+        return;
+    }
+    if !*stretched {
+        *stretched = true;
+        for ((_, i), h) in test.placed.iter().zip(&test.textures) {
+            let Some(img) = images.get(h) else { continue };
+            let o = &mut map.map.objects[*i];
+            o.size[1] = o.size[0] * img.height() as f32 / img.width() as f32;
+        }
+        map.generation += 1;
+    }
+    let undrawn: Vec<_> = test.placed.iter().filter(|(_, i)| !drawn.iter().any(|d| d.0 == *i)).map(|(n, _)| n.as_str()).collect();
+    if scenario.clock(&time) > 3.0 {
+        let ok = undrawn.is_empty();
+        scenario.finish(&time, ok, format!("{}/{} decorations drawn, textures loaded; not drawn: {undrawn:?}", test.placed.len() - undrawn.len(), test.placed.len()));
     }
 }
