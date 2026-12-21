@@ -8,7 +8,7 @@ import random, sys
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent.parent / "assets/textures"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent.parent.parent / "assets/textures"  # the repo's assets/textures
 OUT.mkdir(parents=True, exist_ok=True)
 S = 4  # supersample factor for smooth edges
 random.seed(7)
