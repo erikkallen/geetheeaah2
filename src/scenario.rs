@@ -11,7 +11,7 @@
 //! `SCENARIOS` and register it in `ScenarioPlugin::build`.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon, forward};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon, forward, right};
 use crate::damage::Wreck;
 use crate::editor::MapRes;
 use crate::events::{Busted, ShotFired};
@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 12] = [
+const SCENARIOS: [&str; 13] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -56,6 +56,10 @@ const SCENARIOS: [&str; 12] = [
     // still works and comes back after its respawn time, a dead pedestrian drops money that
     // adds to Money and shows on the HUD
     "pickups",
+    // the generated map has rooftop and street decorations; none stands on a road, crossing,
+    // doorway or parking bay, overlaps another object or cuts off a bit of sidewalk; the camera
+    // looks at a busy roof while the AI traffic still moves (like smoke)
+    "decorations-map",
 ];
 
 #[derive(Resource)]
@@ -111,6 +115,7 @@ impl Plugin for ScenarioPlugin {
                     parking.run_if(is("parking")),
                     decorations.run_if(is("decorations")),
                     pickups.run_if(is("pickups")),
+                    decorations_map.run_if(is("decorations-map")),
                     wrap_up,
                 )
                     .chain()
@@ -880,5 +885,170 @@ fn pickups(
             scenario.finish(&time, ok, format!("money {} (dropped {}), HUD shows '{shown}', armor row {:?}", money.0, test.dropped, hud_armor.display));
         }
         _ => {}
+    }
+}
+
+/// What's wrong with the map's decorations (objects drawn with a sprite in `decorations.json`):
+/// counts by kind, rooftop and street, and a list of problems.
+fn decoration_problems(map: &crate::map::Map, sprites: &std::collections::BTreeSet<String>) -> (std::collections::BTreeMap<String, usize>, usize, usize, Vec<String>) {
+    use crate::common::{floor_for, person_outline};
+    use crate::parking::bay_at;
+    let deco = |o: &crate::map::Object| sprites.contains(&o.sprite);
+    let block = |x: i32, y: i32, z: i32| map.blocks.get(&[x, y, z]);
+    // the doorway into a ground-floor room, and the sidewalk cell in front of it
+    let doorway = |x: i32, z: i32| {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+            let gap = |x: i32, z: i32| block(x, 1, z).is_none() && block(x + dz, 1, z + dx).is_some() && block(x - dz, 1, z - dx).is_some() && block(x + dx, 1, z + dz).is_none();
+            gap(x, z) || gap(x + dx, z + dz)
+        }) && block(x, 1, z).is_none()
+    };
+    let fp = |o: &crate::map::Object| if o.radius > 0.0 { o.radius } else { o.size[0].max(o.size[1]) / 2.0 };
+    let (mut counts, mut roof, mut street, mut problems) = (std::collections::BTreeMap::new(), 0, 0, Vec::new());
+    let mut local = map.clone();
+    for (i, o) in map.objects.iter().enumerate().filter(|(_, o)| deco(o)) {
+        *counts.entry(o.sprite.clone()).or_insert(0) += 1;
+        let at = Vec3::from(o.pos);
+        let level = o.pos[1].round() as i32 - 1;
+        if level > 0 { roof += 1 } else { street += 1 }
+        let (f, r) = (forward(o.angle) * o.size[1] / 2.0, right(o.angle) * o.size[0] / 2.0);
+        let corners = [Vec2::ZERO, f + r, f - r, -f - r, -f + r].map(|c| at.xz() + c);
+        for c in corners {
+            let (x, z) = (c.x.floor() as i32, c.y.floor() as i32);
+            let what = match block(x, level, z) {
+                None => Some("off the ground or roof"),
+                Some(b) if b.surface != Surface::Ground => Some("on a road, crossing or water"),
+                _ if block(x, level + 1, z).is_some() => Some("inside a wall"),
+                _ if level == 0 && doorway(x, z) => Some("in a doorway"),
+                _ if bay_at(map, c).is_some() => Some("on a parking bay"),
+                _ => None,
+            };
+            if let Some(what) = what {
+                problems.push(format!("{} at {at}: {what}", o.sprite));
+                break;
+            }
+        }
+        if let Some(other) = map.objects.iter().enumerate().find(|&(j, p)| j != i && (p.pos[1] - o.pos[1]).abs() < 0.5 && Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < fp(o) + fp(p)) {
+            problems.push(format!("{} at {at} overlaps {} at {:?}", o.sprite, other.1.sprite, other.1.pos));
+        }
+        // the walkable sidewalk around it, on a 0.05 grid over the 3x3 cells around it: no more
+        // separate pieces with it than without it (bays count as taken: a parked car may be there).
+        // Slivers left between it and the curb or a wall don't count: pieces under 1/4 cell.
+        if level == 0 && o.radius > 0.0 {
+            let pieces = |local: &crate::map::Map| {
+                const N: usize = 60;
+                let origin = at.floor().xz() - Vec2::ONE;
+                let free: Vec<bool> = (0..N * N)
+                    .map(|k| {
+                        let p = origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.05;
+                        let p3 = Vec3::new(p.x, at.y, p.y);
+                        floor_for(local, p3, &person_outline(), PERSON_HEIGHT, PERSON_STEP).is_some_and(|y| (y - at.y).abs() < 0.1)
+                            && local.surface_at(p.x, at.y, p.y, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground)
+                            && bay_at(local, p).is_none()
+                    })
+                    .collect();
+                let (mut seen, mut count) = (vec![false; N * N], 0);
+                for start in 0..N * N {
+                    if !free[start] || seen[start] {
+                        continue;
+                    }
+                    let (mut todo, mut size) = (vec![start], 0);
+                    seen[start] = true;
+                    while let Some(k) = todo.pop() {
+                        size += 1;
+                        let (x, z) = (k % N, k / N);
+                        for (nx, nz) in [(x.wrapping_sub(1), z), (x + 1, z), (x, z.wrapping_sub(1)), (x, z + 1)] {
+                            if nx < N && nz < N && free[nz * N + nx] && !seen[nz * N + nx] {
+                                seen[nz * N + nx] = true;
+                                todo.push(nz * N + nx);
+                            }
+                        }
+                    }
+                    count += (size >= N * N / 36) as usize;
+                }
+                count
+            };
+            local.objects = map.objects.iter().filter(|p| Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < 3.0).cloned().collect();
+            let with = pieces(&local);
+            local.objects.retain(|p| !deco(p));
+            let without = pieces(&local);
+            if with > without {
+                problems.push(format!("{} at {at} cuts the sidewalk into {with} pieces (was {without})", o.sprite));
+            }
+        }
+    }
+    (counts, roof, street, problems)
+}
+
+fn decorations_map(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    mut last: Local<Vec<(Entity, Vec2)>>,
+) {
+    let map = &map.map;
+    if last.is_empty() {
+        let text = std::fs::read_to_string("assets/defs/decorations.json").unwrap_or_default();
+        let sprites = match crate::defs::Defs::parse_all([("decorations.json", text.as_str())]) {
+            Ok(d) => d.objects.values().map(|o| o.sprite.clone()).collect(),
+            Err(e) => return scenario.finish(&time, false, format!("decorations.json: {e}")),
+        };
+        let (counts, roof, street, problems) = decoration_problems(map, &sprites);
+        scenario.log(&format!("{roof} on roofs, {street} in the streets: {counts:?}"));
+        for p in problems.iter().take(10) {
+            scenario.log(p);
+        }
+        if roof < 50 || street < 100 || counts.len() < sprites.len() || !problems.is_empty() {
+            return scenario.finish(&time, false, format!("{roof} roof and {street} street decorations, {}/{} kinds, {} problems", counts.len(), sprites.len(), problems.len()));
+        }
+        // stand on the corner of the roof with the most decorations, for the screenshot
+        let busiest = map.objects.iter().filter(|o| sprites.contains(&o.sprite) && o.pos[1] > 1.5).max_by_key(|o| {
+            map.objects.iter().filter(|p| p.pos[1] == o.pos[1] && Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < 1.5).count()
+        });
+        if let Some(o) = busiest {
+            let (mut x, mut z, level) = (o.pos[0].floor() as i32, o.pos[2].floor() as i32, o.pos[1] as i32 - 1);
+            while map.blocks.contains_key(&[x - 1, level, z]) {
+                x -= 1;
+            }
+            while map.blocks.contains_key(&[x, level, z - 1]) {
+                z -= 1;
+            }
+            player.pos = Vec3::new(x as f32 + 0.15, o.pos[1], z as f32 + 0.15);
+        }
+        moved(&cars, &mut last);
+        return;
+    }
+    if scenario.clock(&time) > 10.0 {
+        let (m, n) = moved(&cars, &mut last);
+        scenario.finish(&time, n > 0 && m * 10 >= n * 8, format!("decorations fine; {m}/{n} AI cars moved more than a cell in 10 s"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decoration_problems;
+    use crate::map::{Block, FULL, Map, Object, Surface};
+
+    #[test]
+    fn a_decoration_across_a_corridor_cuts_it() {
+        // a corridor 2 cells wide (z = 1..3) between walls
+        let mut map = Map::default();
+        let block = Block { corners: [FULL; 4], faces: [None; 5], collides: true, surface: Surface::Ground, flow: 0 };
+        for x in -1..4 {
+            for z in 0..4 {
+                map.blocks.insert([x, 0, z], block);
+            }
+            map.blocks.insert([x, 1, 0], block);
+            map.blocks.insert([x, 1, 3], block);
+        }
+        let bin = |radius| Object { pos: [1.5, 1.0, 2.0], angle: 0.0, sprite: "bin".into(), size: [0.1, 0.1], lift: 0.1, radius, trunk: 0.0 };
+        let sprites = ["bin".to_string()].into();
+        map.objects.push(bin(0.05));
+        let problems = decoration_problems(&map, &sprites).3;
+        assert!(problems.is_empty(), "a small bin leaves room: {problems:?}");
+        map.objects[0] = bin(0.95);
+        let problems = decoration_problems(&map, &sprites).3;
+        assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
     }
 }
