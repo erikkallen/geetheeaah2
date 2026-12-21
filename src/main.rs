@@ -1,6 +1,7 @@
 mod editor;
 mod map;
 mod play;
+mod sprite;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;

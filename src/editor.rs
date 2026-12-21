@@ -2,7 +2,9 @@
 //! under the mouse, with rotate/flip. Save/load to RON.
 
 use crate::AppState;
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Tile, build_mesh, raycast};
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, Tile, build_mesh, raycast};
+use crate::sprite;
+use std::collections::HashMap;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -30,6 +32,7 @@ impl Plugin for EditorPlugin {
                     )
                         .run_if(in_state(AppState::Editor)),
                     rebuild_mesh,
+                    sync_objects,
                     show_textures,
                 )
                     .chain(),
@@ -69,6 +72,18 @@ enum BuildTool {
     Place,
     /// Left/right: raise/lower the top corner nearest the mouse. Shift: all four.
     Corners,
+    /// Left: put the chosen sprite where the mouse is. Right: remove the nearest one.
+    Objects,
+}
+
+/// Settings for new objects.
+struct ObjectBrush {
+    sprite: String,
+    size: f32,
+    lift: f32,
+    radius: f32,
+    angle: f32,
+    random_turn: bool,
 }
 
 /// Which faces of the clicked block a paint click changes.
@@ -103,6 +118,10 @@ pub struct Editor {
     shared: bool,
     /// Corner tool: the grid point under the mouse, for the marker.
     corner_marker: Option<Vec3>,
+    brush: ObjectBrush,
+    /// Every image in assets/textures (except walk sheets), for the object palette.
+    sprites: Vec<(String, Handle<Image>)>,
+    sprite_tex: Vec<egui::TextureId>,
     tile: Tile,
     apply: Apply,
     /// Paint mode: clear faces instead of painting them.
@@ -157,6 +176,15 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let atlas = assets.load("tiles.png");
+    let mut names: Vec<String> = std::fs::read_dir("assets/textures")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".png").map(String::from))
+        .filter(|n| !n.ends_with("_walk"))
+        .collect();
+    names.sort();
+    let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
     let (map, status) = match Map::load(MAP_FILE) {
         Ok(m) => (m, format!("loaded {MAP_FILE}")),
         Err(_) => (Map::default(), "new map".into()),
@@ -174,6 +202,16 @@ fn setup(
         walls: true,
         shared: true,
         corner_marker: None,
+        brush: ObjectBrush {
+            sprite: "tree_top".into(),
+            size: 0.55,
+            lift: 0.5,
+            radius: 0.07,
+            angle: 0.0,
+            random_turn: true,
+        },
+        sprites,
+        sprite_tex: Vec::new(),
         tile: Tile::default(),
         apply: Apply::Face,
         clear: false,
@@ -240,6 +278,12 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     let shift = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if input.just_pressed(KeyCode::KeyR) {
         match (ed.mode, ed.hover) {
+            // objects: turn the next object by 45 degrees
+            (Mode::Build, _) if ed.tool == BuildTool::Objects => {
+                let turn = std::f32::consts::FRAC_PI_4 * if shift { -1.0 } else { 1.0 };
+                ed.brush.angle = (ed.brush.angle + turn).rem_euclid(std::f32::consts::TAU);
+                ed.brush.random_turn = false;
+            }
             // build: turn the block under the mouse (Shift: the other way)
             (Mode::Build, Some(h)) => {
                 if let Some(b) = map.map.blocks.get_mut(&h.cell.to_array()) {
@@ -272,6 +316,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     }
     if input.just_pressed(KeyCode::Digit2) {
         ed.tool = BuildTool::Corners;
+    }
+    if input.just_pressed(KeyCode::Digit3) {
+        ed.tool = BuildTool::Objects;
     }
     if input.just_pressed(KeyCode::Tab) {
         ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
@@ -323,7 +370,15 @@ fn camera_follow(ed: Res<Editor>, mut cam: Single<&mut Transform, With<Camera3d>
     **cam = Transform::from_translation(eye).looking_at(ed.focus, rot * Vec3::NEG_Z);
 }
 
+/// The exact ground point under a top-face hit (sloped tops included).
+fn ground_point(map: &Map, h: &Hit) -> Vec3 {
+    let b = map.blocks.get(&h.cell.to_array());
+    let (fx, fz) = (h.point.x - h.cell.x as f32, h.point.z - h.cell.z as f32);
+    h.point.with_y(h.cell.y as f32 + b.map_or(1.0, |b| b.top_height(fx.clamp(0.0, 1.0), fz.clamp(0.0, 1.0))))
+}
+
 fn click(
+    images: Res<Assets<Image>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -368,6 +423,35 @@ fn click(
     }
 
     let changed = match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Objects => match hover {
+            Some(h) if h.face() == Some(crate::map::TOP) => {
+                let at = ground_point(&map.map, &h);
+                if mouse.just_pressed(MouseButton::Left) {
+                    let b = &ed.brush;
+                    // cheap scatter: a turn derived from the spot, so trees don't all line up
+                    let angle = if b.random_turn { ((at.x * 12.9898 + at.z * 78.233).sin() * 43758.545).fract().abs() * std::f32::consts::TAU } else { b.angle };
+                    let aspect = ed.sprites.iter().find(|(n, _)| *n == b.sprite).and_then(|(_, img)| images.get(img)).map_or(1.0, |i| i.height() as f32 / i.width() as f32);
+                    map.map.objects.push(Object {
+                        pos: at.to_array(),
+                        angle,
+                        sprite: b.sprite.clone(),
+                        size: [b.size, b.size * aspect],
+                        lift: b.lift,
+                        radius: b.radius,
+                    });
+                    true
+                } else if mouse.just_pressed(MouseButton::Right) {
+                    let near = map.map.objects.iter().enumerate()
+                        .map(|(i, o)| (i, Vec3::from(o.pos).distance(at), o.size[0].max(o.size[1]) / 2.0))
+                        .filter(|&(_, d, reach)| d < reach.max(0.2))
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    near.map(|(i, _, _)| map.map.objects.remove(i)).is_some()
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        },
         Mode::Build if ed.tool == BuildTool::Corners => {
             let delta = if mouse.just_pressed(MouseButton::Left) {
                 1
@@ -439,6 +523,20 @@ fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
     );
     let cell = |c: IVec3| Transform::from_translation(c.as_vec3() + Vec3::splat(0.5));
     match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Objects => {
+            if let Some(h) = ed.hover.filter(|h| h.face() == Some(crate::map::TOP)) {
+                let p = h.point + Vec3::Y * 0.02;
+                let flat = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+                gizmos.circle(Isometry3d::new(p, flat), ed.brush.size / 2.0, Color::srgb(0.4, 1.0, 0.4));
+                if ed.brush.radius > 0.0 {
+                    gizmos.circle(Isometry3d::new(p, flat), ed.brush.radius, Color::srgb(1.0, 0.4, 0.3));
+                }
+                if !ed.brush.random_turn {
+                    let up = Vec3::new(ed.brush.angle.sin(), 0.0, -ed.brush.angle.cos()) * ed.brush.size / 2.0;
+                    gizmos.arrow(p, p + up, Color::srgb(0.4, 1.0, 0.4));
+                }
+            }
+        }
         Mode::Build if ed.tool == BuildTool::Corners => {
             if let Some(p) = ed.corner_marker {
                 gizmos.sphere(Isometry3d::from_translation(p), 0.12, Color::srgb(1.0, 0.6, 0.1));
@@ -476,6 +574,48 @@ fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
                 }
             }
         }
+    }
+}
+
+#[derive(Component)]
+struct ObjectSprite;
+
+/// Draw the map's objects as sprites, in the editor and the game alike. Rebuilt when the map
+/// or the visible levels change.
+// ponytail: respawns every object on any map edit; update in place if maps get busy
+fn sync_objects(
+    mut commands: Commands,
+    map: Res<MapRes>,
+    cutoff: Res<MeshCutoff>,
+    assets: Res<AssetServer>,
+    existing: Query<Entity, With<ObjectSprite>>,
+    mut built: Local<Option<(u64, Option<i32>)>>,
+    mut mats: Local<HashMap<String, Handle<StandardMaterial>>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let key = (map.generation, cutoff.0);
+    if *built == Some(key) {
+        return;
+    }
+    *built = Some(key);
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    for o in &map.map.objects {
+        if cutoff.0.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) {
+            continue;
+        }
+        let mat = mats
+            .entry(o.sprite.clone())
+            .or_insert_with(|| materials.add(sprite::material(assets.load(format!("textures/{}.png", o.sprite)))))
+            .clone();
+        commands.spawn((
+            ObjectSprite,
+            Mesh3d(meshes.add(sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
+            MeshMaterial3d(mat),
+            sprite::transform(Vec3::from(o.pos), o.angle, o.lift + 0.02),
+        ));
     }
 }
 
@@ -528,6 +668,10 @@ fn ui(
         ed.atlas_tex = Some(contexts.add_image(EguiTextureHandle::Strong(handle)));
     }
     let atlas = ed.atlas_tex.unwrap();
+    if ed.sprite_tex.is_empty() {
+        let handles: Vec<_> = ed.sprites.iter().map(|(_, h)| h.clone()).collect();
+        ed.sprite_tex = handles.into_iter().map(|h| contexts.add_image(EguiTextureHandle::Strong(h))).collect();
+    }
     let ctx = contexts.ctx_mut()?;
     let ed = &mut *ed;
 
@@ -553,6 +697,7 @@ fn ui(
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut ed.tool, BuildTool::Place, "1 Place");
                     ui.selectable_value(&mut ed.tool, BuildTool::Corners, "2 Corners");
+                    ui.selectable_value(&mut ed.tool, BuildTool::Objects, "3 Objects");
                 });
                 match ed.tool {
                     BuildTool::Place => {
@@ -578,6 +723,32 @@ fn ui(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index
                         ));
+                    }
+                    BuildTool::Objects => {
+                        let b = &mut ed.brush;
+                        ui.add(egui::Slider::new(&mut b.size, 0.05..=2.0).text("size (cells)"));
+                        ui.add(egui::Slider::new(&mut b.lift, 0.0..=1.5).text("lift (draw above ground)"));
+                        ui.add(egui::Slider::new(&mut b.radius, 0.0..=0.5).text("blocking radius"));
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut b.random_turn, "random turn");
+                            ui.add_enabled(!b.random_turn, egui::Label::new(format!("angle {:.0}° (R)", b.angle.to_degrees())));
+                        });
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            egui::Grid::new("sprites").spacing([2.0, 2.0]).show(ui, |ui| {
+                                for (i, (name, _)) in ed.sprites.iter().enumerate() {
+                                    let Some(&tex) = ed.sprite_tex.get(i) else { continue };
+                                    let img = egui::Image::new(egui::load::SizedTexture::new(tex, [40.0, 40.0]));
+                                    let button = egui::Button::image(img).selected(ed.brush.sprite == *name);
+                                    if ui.add(button).on_hover_text(name).clicked() {
+                                        ed.brush.sprite = name.clone();
+                                    }
+                                    if (i + 1) % 6 == 0 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        });
+                        ui.small("Left click: place. Right click: remove the nearest. Any number per block.");
                     }
                     BuildTool::Corners => {
                         ui.checkbox(&mut ed.shared, "move joined neighbours too");

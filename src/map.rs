@@ -156,12 +156,35 @@ pub struct CarSpawn {
     pub sprite: String,
 }
 
+/// A flat sprite placed freely in the map (trees, items, phones...), not tied to the grid,
+/// so any number can share a block.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Object {
+    /// On the ground, at the centre of the sprite.
+    pub pos: [f32; 3],
+    /// Radians, 0 = image top points north, clockwise seen from above.
+    #[serde(default)]
+    pub angle: f32,
+    /// Image name in assets/textures, e.g. "tree_top".
+    pub sprite: String,
+    /// Width and length on the ground, in cells.
+    pub size: [f32; 2],
+    /// Drawn this far above the ground: a tree canopy above people's heads.
+    #[serde(default)]
+    pub lift: f32,
+    /// Blocks movement within this distance of `pos` (a trunk); 0 = walk through.
+    #[serde(default)]
+    pub radius: f32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 pub struct Map {
     /// Key: [x, level, z]. One level is one block (1 unit) high.
     pub blocks: BTreeMap<[i32; 3], Block>,
     #[serde(default)]
     pub cars: Vec<CarSpawn>,
+    #[serde(default)]
+    pub objects: Vec<Object>,
 }
 
 impl Map {
@@ -208,6 +231,15 @@ impl Map {
     /// (a wall, or a slope too steep to step up) or there is nothing within 8 levels below.
     // ponytail: one point per call; movers test a few points around their outline
     pub fn ground_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<f32> {
+        // ponytail: every object checked for every point; bucket them by cell if maps get busy
+        let in_object = self.objects.iter().any(|o| {
+            o.radius > 0.0
+                && (o.pos[1] - y).abs() < body
+                && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius
+        });
+        if in_object {
+            return None;
+        }
         let (cx, cz) = (x.floor() as i32, z.floor() as i32);
         let (fx, fz) = (x - cx as f32, z - cz as f32);
         let top_level = (y + body).floor() as i32;
@@ -598,6 +630,18 @@ mod tests {
         // non-colliding blocks are ignored
         map.blocks.get_mut(&[3, 2, 0]).unwrap().collides = false;
         assert_eq!(map.ground_at(3.5, 2.0, 0.5, 0.4, 0.3), Some(2.0));
+    }
+
+    #[test]
+    fn objects_block_within_radius() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block(full()));
+        let tree = |radius| Object { pos: [0.5, 1.0, 0.5], angle: 0.0, sprite: "tree_top".into(), size: [0.5, 0.5], lift: 0.5, radius };
+        map.objects.push(tree(0.1));
+        assert_eq!(map.ground_at(0.55, 1.0, 0.5, 0.4, 0.3), None, "trunk");
+        assert_eq!(map.ground_at(0.75, 1.0, 0.5, 0.4, 0.3), Some(1.0), "under the canopy");
+        map.objects[0] = tree(0.0);
+        assert_eq!(map.ground_at(0.5, 1.0, 0.5, 0.4, 0.3), Some(1.0), "radius 0: walk through");
     }
 
     #[test]

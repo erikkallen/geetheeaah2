@@ -100,10 +100,15 @@ for bx in range(N // STEP):
                         continue  # the room and its doorway
                     blocks[(x, lvl, z)] = ([tile(IDX["roof"])] + [tile(IDX[wall])] * 4, "true")
 
-# trees: one block above the ground, tree pictures on all four sides and the canopy on top
-def plant(x, z, kind):
-    side = tile(IDX[f"{kind}_side"])
-    blocks[(x, 1, z)] = ([tile(IDX[f"{kind}_top"], random.randrange(4))] + [side] * 4, "true")
+# trees: free-placed objects (top view only), canopy drawn above people, small trunk blocks.
+# Several fit on one cell. Image names refer to assets/textures.
+objects = []
+
+
+def plant(x, z, kind, size):
+    angle = random.uniform(0, 6.283)
+    objects.append(f'        (pos: ({x:.3f}, 1.0, {z:.3f}), angle: {angle:.3f}, sprite: "{kind}_top", '
+                   f'size: ({size:.2f}, {size:.2f}), lift: 0.5, radius: 0.07),')
 
 
 for x in range(N):
@@ -112,10 +117,13 @@ for x in range(N):
             continue
         bx, bz, lx, lz = x // STEP, z // STEP, x % STEP, z % STEP
         if (bx, bz) in parks:
-            if blocks[(x, 0, z)][0][0] != tile(IDX["water"]) and random.random() < 0.45:
-                plant(x, z, random.choice(("tree", "tree", "pine")))
+            if blocks[(x, 0, z)][0][0] == tile(IDX["water"]):
+                continue
+            for _ in range(random.choice((0, 0, 1, 1, 2, 3))):
+                plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8),
+                      random.choice(("tree", "tree", "pine")), random.uniform(0.35, 0.6))
         elif lx in (1, 5) and lz in (1, 5):  # street trees on the corners of each city block
-            plant(x, z, "tree")
+            plant(x + 0.5, z + 0.5, "tree", 0.5)
 
 # parked cars in the right-hand lane of straight roads (lanes are 0.375 cells wide)
 cars = []
@@ -136,9 +144,9 @@ for x in range(N):
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}),")
-lines += ["    },", "    cars: ["] + cars + ["    ],", ")", ""]
+lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
-print(f"{len(blocks)} blocks, {len(cars)} cars, {N}x{N} cells")
+print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {N}x{N} cells")
 
 if len(sys.argv) > 1:  # optional top-down preview (ground + roofs) at 32px per cell
     p, cell = Image.new("RGBA", (N * 32, N * 32)), 32

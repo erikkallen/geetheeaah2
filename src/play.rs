@@ -4,8 +4,7 @@
 use crate::AppState;
 use crate::editor::{Editor, MapRes, MeshCutoff};
 use crate::map::Map;
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use crate::sprite::{self, PX};
 use bevy::prelude::*;
 
 pub struct PlayPlugin;
@@ -24,11 +23,12 @@ impl Plugin for PlayPlugin {
     }
 }
 
-/// World units per sprite pixel: map tiles are 128 px per cell.
-const PX: f32 = 1.0 / 128.0;
-
 const WALK_SPEED: f32 = 1.2;
 const RUN_SPEED: f32 = 2.4;
+/// Walking backwards is slower.
+const BACK_FACTOR: f32 = 0.6;
+/// Turning on the spot with A/D, radians per second.
+const PERSON_TURN: f32 = 3.5;
 /// Distance per walk-cycle frame.
 const STRIDE: f32 = 0.12;
 const PERSON_RADIUS: f32 = 0.08;
@@ -41,7 +41,14 @@ const CAR_BRAKE: f32 = 8.0;
 const CAR_MAX: f32 = 7.0;
 const CAR_REVERSE_MAX: f32 = 2.5;
 const CAR_DRAG: f32 = 0.5;
-const CAR_TURN: f32 = 2.6;
+/// Distance between the axles; the car pivots around the rear one.
+const CAR_WHEELBASE: f32 = 0.34;
+/// Front wheel angle at full lock, standing still; less at speed.
+const CAR_MAX_STEER: f32 = 0.6;
+/// How much full lock shrinks with speed (keeps high-speed turns sane).
+const CAR_STEER_FALLOFF: f32 = 0.35;
+/// How fast the wheels follow A/D, per second.
+const CAR_STEER_SPEED: f32 = 8.0;
 /// How fast sideways sliding dies out; lower with the handbrake for drifts.
 const CAR_GRIP: f32 = 9.0;
 const CAR_HANDBRAKE_GRIP: f32 = 1.5;
@@ -70,6 +77,8 @@ struct Car {
     vel: Vec2,
     /// Half length and half width.
     half: Vec2,
+    /// Front wheels, -1 (full left) .. 1 (full right).
+    steer: f32,
 }
 
 /// The car the player is driving.
@@ -82,30 +91,6 @@ fn forward(heading: f32) -> Vec2 {
 
 fn right(heading: f32) -> Vec2 {
     Vec2::new(heading.cos(), heading.sin())
-}
-
-/// Flat quad lying on the ground, image top pointing north, showing `u0..u1` of the texture.
-fn sprite_quad(w: f32, h: f32, u0: f32, u1: f32) -> Mesh {
-    let (x, z) = (w / 2.0, h / 2.0);
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[-x, 0.0, z], [x, 0.0, z], [x, 0.0, -z], [-x, 0.0, -z]])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]])
-        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
-}
-
-fn sprite_material(texture: Handle<Image>) -> StandardMaterial {
-    StandardMaterial {
-        base_color_texture: Some(texture),
-        alpha_mode: AlphaMode::Mask(0.5),
-        cull_mode: None,
-        perceptual_roughness: 1.0,
-        ..default()
-    }
-}
-
-fn sprite_transform(pos: Vec3, heading: f32, lift: f32) -> Transform {
-    Transform::from_translation(pos + Vec3::Y * lift).with_rotation(Quat::from_rotation_y(-heading))
 }
 
 /// Where the player starts: the free spot nearest to (x, z) on the floor of `level`
@@ -133,24 +118,24 @@ fn spawn(
 
     // walk sheet: 4 frames side by side, frame 0 doubles as the standing pose
     let size = 32.0 * PX;
-    let frames = [0, 1, 2, 3].map(|i| meshes.add(sprite_quad(size, size, i as f32 / 4.0, (i + 1) as f32 / 4.0)));
+    let frames = [0, 1, 2, 3].map(|i| meshes.add(sprite::quad(size, size, i as f32 / 4.0, (i + 1) as f32 / 4.0)));
     commands.spawn((
         InPlay,
         Mesh3d(frames[0].clone()),
-        MeshMaterial3d(materials.add(sprite_material(assets.load("textures/player_walk.png")))),
-        sprite_transform(pos, 0.0, 0.03),
+        MeshMaterial3d(materials.add(sprite::material(assets.load("textures/player_walk.png")))),
+        sprite::transform(pos, 0.0, 0.03),
         Player { pos, heading: 0.0, walked: 0.0, frames },
     ));
 
-    let car_mesh = meshes.add(sprite_quad(32.0 * PX, 64.0 * PX, 0.0, 1.0));
+    let car_mesh = meshes.add(sprite::quad(32.0 * PX, 64.0 * PX, 0.0, 1.0));
     for c in &map.map.cars {
         let pos = Vec3::from(c.pos);
         commands.spawn((
             InPlay,
             Mesh3d(car_mesh.clone()),
-            MeshMaterial3d(materials.add(sprite_material(assets.load(format!("textures/{}.png", c.sprite))))),
-            sprite_transform(pos, c.angle, 0.04),
-            Car { pos, heading: c.angle, vel: Vec2::ZERO, half: Vec2::new(30.0, 14.0) * PX },
+            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", c.sprite))))),
+            sprite::transform(pos, c.angle, 0.04),
+            Car { pos, heading: c.angle, vel: Vec2::ZERO, half: Vec2::new(30.0, 14.0) * PX, steer: 0.0 },
         ));
     }
 }
@@ -187,20 +172,15 @@ fn walk(
     }
     let (p, t) = &mut *player;
     let dt = time.delta_secs();
-    // the camera looks straight down with north up, so screen directions are world directions
-    let mut dir = Vec2::ZERO;
-    for (k, d) in [(KeyCode::KeyW, Vec2::NEG_Y), (KeyCode::KeyS, Vec2::Y), (KeyCode::KeyA, Vec2::NEG_X), (KeyCode::KeyD, Vec2::X)] {
-        if keys.pressed(k) {
-            dir += d;
-        }
-    }
+    // A/D turn on the spot, W/S walk forward/back along the facing direction
+    let pressed = |k| keys.pressed(k) as i32 as f32;
+    p.heading += (pressed(KeyCode::KeyD) - pressed(KeyCode::KeyA)) * PERSON_TURN * dt;
+    let throttle = pressed(KeyCode::KeyW) - pressed(KeyCode::KeyS) * BACK_FACTOR;
     let r = PERSON_RADIUS;
     let outline = [Vec2::new(r, 0.0), Vec2::new(-r, 0.0), Vec2::new(0.0, r), Vec2::new(0.0, -r)];
-    if dir != Vec2::ZERO {
-        let dir = dir.normalize();
-        p.heading = dir.x.atan2(-dir.y);
+    if throttle != 0.0 {
         let run = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        let step = dir * if run { RUN_SPEED } else { WALK_SPEED } * dt;
+        let step = forward(p.heading) * throttle * if run { RUN_SPEED } else { WALK_SPEED } * dt;
         // one axis at a time, so you slide along walls instead of sticking to them
         for delta in [Vec3::new(step.x, 0.0, 0.0), Vec3::new(0.0, 0.0, step.y)] {
             let next = p.pos + delta;
@@ -213,7 +193,7 @@ fn walk(
     if let Some(floor) = floor_for(&map.map, p.pos, &[], PERSON_HEIGHT, PERSON_STEP) {
         p.pos.y = settle(p.pos.y, floor, dt);
     }
-    **t = sprite_transform(p.pos, p.heading, 0.03);
+    **t = sprite::transform(p.pos, p.heading, 0.03);
 }
 
 fn drive(
@@ -243,25 +223,36 @@ fn drive(
         if !driven && speed.abs() < 0.05 {
             speed = 0.0;
         }
-        // steering works in proportion to speed, and flips when reversing
-        let steer = key(KeyCode::KeyD) as i32 as f32 - key(KeyCode::KeyA) as i32 as f32;
-        c.heading += steer * CAR_TURN * (speed / 2.0).clamp(-1.0, 1.0) * dt;
-        c.vel = fwd * speed + side * slide;
+        // front wheels ease towards A/D; full lock shrinks with speed
+        let input = key(KeyCode::KeyD) as i32 as f32 - key(KeyCode::KeyA) as i32 as f32;
+        c.steer += (input - c.steer) * (CAR_STEER_SPEED * dt).min(1.0);
+        let wheel = c.steer * CAR_MAX_STEER / (1.0 + speed.abs() * CAR_STEER_FALLOFF);
+        // bicycle model: the rear axle follows, the car turns around it (reversing turns the other way)
+        let heading = c.heading + speed / CAR_WHEELBASE * wheel.tan() * dt;
+        let rear = c.pos.xz() - fwd * CAR_WHEELBASE / 2.0;
+        let centre = rear + forward(heading) * CAR_WHEELBASE / 2.0;
+        let vel = forward(heading) * speed + right(heading) * slide;
+        let next = centre + vel * dt;
 
-        if c.vel != Vec2::ZERO {
-            let next = c.pos + Vec3::new(c.vel.x, 0.0, c.vel.y) * dt;
-            let (f, s) = (forward(c.heading) * c.half.x, right(c.heading) * c.half.y);
+        if next != c.pos.xz() || heading != c.heading {
+            let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
+            let next = Vec3::new(next.x, c.pos.y, next.y);
             match floor_for(&map.map, next, &outline, CAR_HEIGHT, CAR_STEP) {
-                Some(floor) => c.pos = next.with_y(settle(next.y, floor, dt)),
+                // the turn and the move happen together, or neither does
+                Some(floor) => {
+                    c.pos = next.with_y(settle(next.y, floor, dt));
+                    c.heading = heading;
+                    c.vel = vel;
+                }
                 // ponytail: bounce off walls; cars don't hit each other or people yet
-                None => c.vel *= -0.3,
+                None => c.vel = vel * -0.3,
             }
         }
         if let Some(floor) = floor_for(&map.map, c.pos, &[], CAR_HEIGHT, CAR_STEP) {
             c.pos.y = settle(c.pos.y, floor, dt);
         }
-        *t = sprite_transform(c.pos, c.heading, 0.04);
+        *t = sprite::transform(c.pos, c.heading, 0.04);
     }
 }
 
