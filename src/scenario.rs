@@ -8,12 +8,18 @@
 //! nothing here runs.
 //!
 //! Add a scenario: write a system below that calls `Scenario::finish`, add its name to
-//! `SCENARIOS` and register it in `ScenarioPlugin::build`.
+//! `SCENARIOS` and register it in `ScenarioPlugin::build`. To test one feature, run it on a
+//! small test map with nothing random in it (add it to `TEST_MAPS`) and place the people and
+//! cars it needs with `vehicles::spawn_car` and `pedestrians::spawn_pedestrian`: faster, and
+//! no passing car or stray pedestrian spoils the test.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon, forward, right};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, SpawnSettings, Wanted, Weapon, forward, right};
 use crate::damage::Wreck;
-use crate::editor::MapRes;
+use crate::editor::{MapFile, MapRes};
+use crate::map::CarSpawn;
+use crate::pedestrians::spawn_pedestrian;
+use crate::vehicles::spawn_car;
 use crate::events::{Busted, ShotFired};
 use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudStars, HudWeapon, HudWeaponIcon, HudWeaponText, icon_path};
 use crate::map::Surface;
@@ -31,7 +37,8 @@ const SCENARIOS: [&str; 14] = [
     "traffic",
     // 180 s of traffic in 30 s windows: every window 90% of AI cars move, over 95% on the road
     "traffic-long",
-    // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
+    // one car of each kind, set on fire at the start: all are wrecks within 8 s, or at least
+    // most after 8 s (fire, explosions, wrecks)
     "burning",
     // half health, wanted 3 and a pistol (with its icon, and the health icon) show on the HUD;
     // then a death shows "WASTED"
@@ -62,6 +69,20 @@ const SCENARIOS: [&str; 14] = [
     // doorway or parking bay, overlaps another object or cuts off a bit of sidewalk; the camera
     // looks at a busy roof while the AI traffic still moves (like smoke)
     "decorations-map",
+];
+
+/// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
+/// tools/gen_test_maps.py), with nothing random spawned (`SpawnSettings::none`). The others
+/// run on the island with everything, like the game.
+const TEST_MAPS: &[(&str, &str)] = &[
+    ("burning", "plain"),
+    ("hud", "plain"),
+    ("panic", "plain"),
+    ("busted", "plain"),
+    ("shooting", "plain"),
+    ("punching", "plain"),
+    ("pickups", "plain"),
+    ("decorations", "plain"),
 ];
 
 #[derive(Resource)]
@@ -100,6 +121,13 @@ impl Plugin for ScenarioPlugin {
     fn build(&self, app: &mut App) {
         let Ok(name) = std::env::var("SCENARIO") else { return };
         assert!(SCENARIOS.contains(&name.as_str()), "SCENARIO={name}: unknown, pick one of {SCENARIOS:?}");
+        if let Some((_, map)) = TEST_MAPS.iter().find(|(n, _)| *n == name) {
+            let file = format!("assets/maps/test/{map}.ron");
+            if let Err(e) = crate::map::Map::load(&file) {
+                panic!("SCENARIO={name}: {file}: {e} (python3 tools/gen_test_maps.py makes it)");
+            }
+            app.insert_resource(MapFile(file)).insert_resource(SpawnSettings::none());
+        }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(
@@ -213,24 +241,38 @@ fn traffic(
 }
 
 fn burning(
+    mut commands: Commands,
     time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
     mut scenario: ResMut<Scenario>,
+    player: Single<&Player>,
     mut cars: Query<(&mut Health, Has<Wreck>), With<Car>>,
-    mut lit: Local<bool>,
+    mut step: Local<u32>,
 ) {
-    if !*lit {
-        *lit = true;
-        // low enough for every kind to catch fire; the fire does the rest
-        for (mut h, _) in &mut cars {
-            h.hp = 1.0;
+    match *step {
+        0 => {
+            // one of each kind in a row north of the player, 2.5 cells apart
+            for (i, def) in defs.vehicles.values().enumerate() {
+                let pos = player.pos + Vec3::new(i as f32 * 2.5 - 5.0, 0.0, -3.0);
+                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true });
+            }
         }
-        return;
+        1 => {
+            // low enough for every kind to catch fire; the fire does the rest
+            for (mut h, _) in &mut cars {
+                h.hp = 1.0;
+            }
+        }
+        _ => {
+            let total = cars.iter().count();
+            let wrecks = cars.iter().filter(|(_, w)| *w).count();
+            if total > 0 && wrecks == total || scenario.clock(&time) > 8.0 {
+                let t = scenario.clock(&time);
+                scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out after {t:.1} s"));
+            }
+        }
     }
-    if scenario.clock(&time) > 8.0 {
-        let total = cars.iter().count();
-        let wrecks = cars.iter().filter(|(_, w)| *w).count();
-        scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out"));
-    }
+    *step += 1;
 }
 
 fn hud(
@@ -249,8 +291,10 @@ fn hud(
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
     message: Single<(&Text, &Visibility), With<HudMessage>>,
-    mut step: Local<u32>,
+    mut step: Local<(u32, f32)>,
 ) {
+    let (step, died) = &mut *step;
+    let loaded = images.contains(&weapon_icon.0.image) && images.contains(&health_icon.0.image) && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
     let (e, h) = &mut *player;
     match *step {
         0 => {
@@ -259,7 +303,8 @@ fn hud(
             commands.entity(*e).insert(Weapon { kind: "pistol".into(), ammo: 12 });
             *step = 1;
         }
-        1 if scenario.clock(&time) > SETTLE => {
+        // on as soon as the icons and the map's tiles are loaded (for the screenshot)
+        1 if loaded || scenario.clock(&time) > SETTLE => {
             let unlit = stars.1.first().and_then(|&c| spans.get(c).ok()).map_or("", |s| s.0.as_str());
             // an icon is right when it is visible and shows that texture, loaded
             let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
@@ -282,9 +327,10 @@ fn hud(
                 scenario.finish(&time, false, shown);
             }
             h.hp = 0.0;
+            *died = scenario.clock(&time);
             *step = 2;
         }
-        2 if scenario.clock(&time) > SETTLE + 0.5 => {
+        2 if scenario.clock(&time) > *died + 0.5 => {
             let ok = message.0.0 == "WASTED" && *message.1 != Visibility::Hidden;
             scenario.finish(&time, ok, format!("HUD values right; after dying the message is '{}' {:?}", message.0.0, message.1));
         }
@@ -292,26 +338,27 @@ fn hud(
     }
 }
 
-/// Seconds before the hud scenario checks: the HUD needs a frame, the map's textures (for a
-/// screenshot worth looking at) a few seconds.
+/// Seconds at most before the hud scenario checks, if the textures it waits for don't load.
 const SETTLE: f32 = 4.0;
 
-/// Where the panic scenario fires: an open ground cell with plenty of ground around it, and
-/// where everyone was when the shot was fired.
+/// Where the panic scenario fires: an open ground cell with plenty of ground around it; where
+/// everyone was when the shot was fired, and when that was.
 #[derive(Default)]
 struct PanicTest {
     at: Option<Vec3>,
     start: Vec<(Entity, Vec2)>,
+    fired: f32,
 }
 
-/// Puts six pedestrians 1.5-3 cells around a spot near the player, fires a shot there (north)
-/// and checks after 3 s who ran.
+/// Puts six pedestrians 1.5-3 cells around a spot near the player and a few far away, fires a
+/// shot there (north) and checks after 3 s who ran.
 fn panic(
+    mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Single<(Entity, &Player)>,
-    mut pedestrians: Query<(Entity, &mut Pedestrian, Has<Panic>), Without<Dead>>,
+    pedestrians: Query<(Entity, &Pedestrian, Has<Panic>), Without<Dead>>,
     mut shots: MessageWriter<ShotFired>,
     mut test: Local<PanicTest>,
 ) {
@@ -319,31 +366,39 @@ fn panic(
     let ground = |x: f32, y: f32, z: f32| map.surface_at(x, y, z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground);
     let (shooter, p) = *player;
     let Some(at) = test.at else {
-        // the open ground cell near the player with the most ground in a 3-cell square around it
+        // the open ground cell nearest the player with the most ground in a 3-cell square around it
         let open = |c: Vec3| (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))).filter(|&(dx, dz)| ground(c.x + dx as f32, c.y, c.z + dz as f32)).count();
         let cells = (-15..=15).flat_map(|dx| (-15..=15).map(move |dz| (dx, dz)));
-        let Some(at) = cells.map(|(dx, dz)| p.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(|&c| open(c)) else {
+        let near_first = |c: &Vec3| (open(*c), -(c.distance(p.pos) * 100.0) as i32);
+        let Some(at) = cells.map(|(dx, dz)| p.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(near_first) else {
             return scenario.finish(&time, false, "no open ground near the player".into());
         };
-        let mut n = 0;
-        for (_, mut ped, _) in &mut pedestrians {
-            if n == 6 {
-                break;
-            }
+        // six around it, and some far away off the shot's line (east, west, south)
+        let near = (0..6).map(|n| {
             let a = n as f32 * std::f32::consts::TAU / 6.0;
-            let spot = at + Vec3::new(a.cos(), 0.0, a.sin()) * (1.5 + n as f32 * 0.3);
+            at + Vec3::new(a.cos(), 0.0, a.sin()) * (1.5 + n as f32 * 0.3)
+        });
+        let far = [Vec3::X * 13.0, Vec3::NEG_X * 13.0, Vec3::Z * 13.0].map(|d| at + d);
+        let mut n = 0;
+        for spot in near.chain(far) {
             if let Some(y) = map.ground_at(spot.x, spot.y + 0.3, spot.z, PERSON_HEIGHT, PERSON_STEP) {
-                ped.pos = spot.with_y(y);
+                spawn_pedestrian(&mut commands, spot.with_y(y), 0.0);
                 n += 1;
             }
         }
         test.at = Some(at);
-        test.start = pedestrians.iter().map(|(e, ped, _)| (e, ped.pos.xz())).collect();
-        scenario.log(&format!("shot fired at {at}, {n} pedestrians put around it"));
-        shots.write(ShotFired { shooter, from: at, heading: 0.0 });
+        scenario.log(&format!("{n} pedestrians put around {at}"));
         return;
     };
-    if scenario.clock(&time) < 3.0 {
+    if test.start.is_empty() {
+        // they are there now
+        test.start = pedestrians.iter().map(|(e, ped, _)| (e, ped.pos.xz())).collect();
+        test.fired = scenario.clock(&time);
+        scenario.log(&format!("shot fired at {at}"));
+        shots.write(ShotFired { shooter, from: at, heading: 0.0 });
+        return;
+    }
+    if scenario.clock(&time) < test.fired + 3.0 {
         return;
     }
     let (mut near, mut ran, mut far, mut calm) = (0, 0, 0, 0);
@@ -360,7 +415,7 @@ fn panic(
             calm += !panicking as usize;
         }
     }
-    let ok = near >= 4 && ran * 10 >= near * 7 && calm == far;
+    let ok = near >= 4 && ran * 10 >= near * 7 && far >= 2 && calm == far;
     scenario.finish(&time, ok, format!("{ran}/{near} near ran >1 cell further away, {calm}/{far} far away stayed calm"));
 }
 
@@ -475,10 +530,10 @@ fn shooting(
     }
     match *step {
         Shoot::ToPickup => {
-            // let the world load and the camera settle first, for the screenshot
-            if scenario.clock(&time) < 3.0 {
-                return;
-            }
+            // a target of each kind, out of the way for now (moved into the line of fire later)
+            let aside = p.pos + Vec3::new(0.0, 0.0, -6.0);
+            spawn_pedestrian(&mut commands, aside, 0.0);
+            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true });
             let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
                 scenario.finish(&time, false, "no gun_smg pickup on the map".into());
                 return;
@@ -595,17 +650,18 @@ fn punching(
     let ahead = |p: &Player, d: f32| p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * d;
     let since = t - test.since;
     match test.step {
-        Punch::Settle if t > 3.0 => {
+        Punch::Settle if test.car.is_none() => {
+            // a parked car and a pedestrian a few cells away; the steps below move them into place
+            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true };
+            test.car = Some(spawn_car(&mut commands, car));
+            test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
+        }
+        Punch::Settle => {
             let Some(h) = clear_heading(&map.map, &player, 1.0) else {
                 return scenario.finish(&time, false, "walls all around the player".into());
             };
             test.heading = h;
             player.heading = h;
-            test.car = cars.iter().next().map(|(e, _, _)| e);
-            if let Some(car) = test.car {
-                commands.entity(car).remove::<CarAi>();
-            }
-            test.ped = pedestrians.iter().find(|p| !p.3).map(|p| p.0);
             (test.step, test.since) = (Punch::AtCar, t);
         }
         Punch::AtCar => {
@@ -655,7 +711,6 @@ fn punching(
                 return scenario.finish(&time, false, "still down after 6 s".into());
             }
         }
-        _ => {}
     }
 }
 
@@ -763,7 +818,8 @@ fn decorations(
         map.generation += 1;
     }
     let undrawn: Vec<_> = test.placed.iter().filter(|(_, i)| !drawn.iter().any(|d| d.0 == *i)).map(|(n, _)| n.as_str()).collect();
-    if scenario.clock(&time) > 3.0 {
+    // done once all are drawn; given up after 3 s
+    if undrawn.is_empty() || scenario.clock(&time) > 3.0 {
         let ok = undrawn.is_empty();
         scenario.finish(&time, ok, format!("{}/{} decorations drawn, textures loaded; not drawn: {undrawn:?}", test.placed.len() - undrawn.len(), test.placed.len()));
     }
@@ -796,6 +852,7 @@ struct PickTest {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn pickups(
+    mut commands: Commands,
     time: Res<Time>,
     mut map: ResMut<MapRes>,
     mut defs: ResMut<crate::defs::Defs>,
@@ -818,10 +875,11 @@ fn pickups(
     let (pe, p, health, armor, weapon) = &mut *player;
     let points = armor.map_or(0.0, |a| a.points);
     match test.step {
-        // let the world load and the camera settle first, for the screenshot
-        Pick::Settle if t > 3.0 => {
-            // a health pack and a vest where the player stands, half health
+        Pick::Settle => {
+            // a health pack and a vest where the player stands, half health; a pedestrian to
+            // kill later, a few cells away
             test.start = p.pos;
+            test.ped = Some(spawn_pedestrian(&mut commands, p.pos + Vec3::X * 3.0, 0.0));
             for sprite in ["health_pack", "armor_vest"] {
                 let size = defs.object(sprite).map_or(0.2, |o| o.size);
                 map.map.objects.push(crate::map::Object { pos: p.pos.into(), angle: 0.0, sprite: sprite.into(), size: [size, size], lift: 0.0, radius: 0.0, trunk: 0.0 });
@@ -869,8 +927,7 @@ fn pickups(
             let shown = sprites.iter().any(|(o, v)| o.0 == test.gun && *v != Visibility::Hidden);
             if shown {
                 scenario.log(&format!("gun back after {since:.1} s"));
-                let Some((e, _, _)) = pedestrians.iter().find(|(_, _, dead)| !dead) else { return };
-                test.ped = Some(e);
+                let Some(e) = test.ped else { return };
                 damage.write(crate::events::Damage { target: e, amount: 1000.0, source: Some(*pe) });
                 (test.step, test.since) = (Pick::Kill, t);
             } else if since > 4.0 {

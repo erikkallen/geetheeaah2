@@ -152,6 +152,34 @@ pub struct Wanted {
     pub level: u32,
 }
 
+/// What gets spawned when play starts. The game spawns everything; a scenario on a test map
+/// turns the random parts off and places exactly what it needs.
+#[derive(Resource, Clone, Debug)]
+pub struct SpawnSettings {
+    /// Random pedestrians; `None` = the game's usual number (pedestrians.rs).
+    pub pedestrians: Option<usize>,
+    /// The map's AI-driven cars (vehicles.rs).
+    pub traffic: bool,
+    /// The map's parked cars (vehicles.rs).
+    pub parked_cars: bool,
+    /// Police cars on patrol while not wanted (police.rs, once it has patrols).
+    #[allow(dead_code)]
+    pub police_patrols: bool,
+}
+
+impl Default for SpawnSettings {
+    fn default() -> Self {
+        SpawnSettings { pedestrians: None, traffic: true, parked_cars: true, police_patrols: true }
+    }
+}
+
+impl SpawnSettings {
+    /// Nothing random: for scenarios that place their own people and cars.
+    pub fn none() -> Self {
+        SpawnSettings { pedestrians: Some(0), traffic: false, parked_cars: false, police_patrols: false }
+    }
+}
+
 /// A weapon someone carries (weapons.rs, HUD).
 // ponytail: interface for the shooting feature; nobody carries one yet
 #[allow(dead_code)]
