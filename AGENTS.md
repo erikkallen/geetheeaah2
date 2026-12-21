@@ -32,7 +32,8 @@ Update this list when you start or finish something; one owner per file.
 - `feat/hud-icons`: `hud.rs`, `tools/textures/hud_icons.py`.
 - `fix/start-position`: `player.rs`.
 - `feat/punching`: `melee.rs` (new), `pedestrians.rs`, `tools/textures/melee.py`.
-- (nobody): `vehicles.rs`, `damage.rs`, `world.rs`, `camera.rs`, `weapons.rs`, `police.rs`, `editor.rs`, `map.rs`, `tools/gen_map.py`.
+- `feat/parking`: `parking.rs` (new), `vehicles.rs`, `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`.
+- (nobody): `damage.rs`, `world.rs`, `camera.rs`, `weapons.rs`, `police.rs`, `editor.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
