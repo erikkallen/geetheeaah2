@@ -1,5 +1,6 @@
 //! Pedestrians: people wandering the sidewalks, parks and crossings; run over or blown up, they
-//! die and lie still on their `<look>_dead.png`.
+//! die and lie still on their `<look>_dead.png`. Shots, explosions and deaths nearby make them
+//! panic and run away for a few seconds, across roads if need be.
 
 use crate::AppState;
 use crate::common::{
@@ -7,8 +8,8 @@ use crate::common::{
     Walk, blocking_cars, forward, person_outline, settle, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
-use crate::events::{Crime, CrimeKind, Damage, Died};
-use crate::map::{FULL, Surface};
+use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, ShotFired};
+use crate::map::{FULL, Map, Surface};
 use crate::schedule::Stage;
 use crate::sprite::{self, PX};
 use bevy::prelude::*;
@@ -19,6 +20,7 @@ pub struct PedestriansPlugin;
 impl Plugin for PedestriansPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_pedestrians)
+            .add_systems(Update, notice_danger.in_set(Stage::Ai))
             .add_systems(Update, wander.in_set(Stage::Movement))
             .add_systems(Update, run_over.in_set(Stage::Combat))
             .add_systems(Update, die.in_set(Stage::Deaths));
@@ -31,6 +33,22 @@ const PEDESTRIAN_HEALTH: f32 = 1.0;
 /// A car going faster than this kills whoever it hits.
 const RUN_OVER_SPEED: f32 = 1.0;
 const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
+/// Running away: much faster than strolling (the walk cycle speeds up with it).
+const PANIC_SPEED: f32 = PEDESTRIAN_SPEED * 2.5;
+/// How long a panic lasts, seconds (random in between).
+const PANIC_TIME: (f32, f32) = (4.0, 8.0);
+/// A shot is heard this far from the shooter (cells).
+const SHOT_HEARD: f32 = 5.0;
+/// A shot passing this close in front of someone scares them too, up to `SHOT_RANGE` away.
+const SHOT_NEAR_MISS: f32 = 1.5;
+const SHOT_RANGE: f32 = 20.0;
+/// An explosion scares everyone within this many times its blast radius.
+const BLAST_SCARE: f32 = 2.0;
+/// Seeing someone die this close (cells) is enough to run.
+const DEATH_SEEN: f32 = 4.0;
+/// Turns tried, in order, when running away is blocked: straight away first, then wider and
+/// wider to either side, so runners slide along walls and around cars instead of freezing.
+const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
 const PEDESTRIAN_SPRITES: [&str; 5] = ["person_1", "person_2", "person_3", "person_4", "person_5"];
 
 /// Put people on the open ground of the start level (sidewalks, parks), not on roofs.
@@ -83,42 +101,139 @@ fn spawn_pedestrians(
     }
 }
 
+/// Running away from `from` (a point on the ground) for `left` more seconds.
+#[derive(Component)]
+pub struct Panic {
+    pub from: Vec2,
+    pub left: f32,
+}
+
+/// Something scary that just happened.
+#[derive(Clone, Copy, Debug)]
+enum Danger {
+    Shot { from: Vec2, heading: f32 },
+    Blast { at: Vec2, radius: f32 },
+    Death { at: Vec2 },
+}
+
+/// The point someone at `pos` runs away from because of `danger`, if it scares them: the
+/// shooter when they heard the shot, else the nearest point of a shot passing close in front.
+// ponytail: ground-plane distances only; a shot on a roof scares the street below too
+fn threat(danger: Danger, pos: Vec2) -> Option<Vec2> {
+    match danger {
+        Danger::Shot { from, heading } => {
+            if pos.distance(from) < SHOT_HEARD {
+                return Some(from);
+            }
+            let along = (pos - from).dot(forward(heading));
+            let closest = from + forward(heading) * along;
+            (along > 0.0 && along < SHOT_RANGE && pos.distance(closest) < SHOT_NEAR_MISS).then_some(closest)
+        }
+        Danger::Blast { at, radius } => (pos.distance(at) < radius * BLAST_SCARE).then_some(at),
+        Danger::Death { at } => (pos.distance(at) < DEATH_SEEN).then_some(at),
+    }
+}
+
+/// The heading (0 = north, clockwise) that points along `dir`: the inverse of `forward`.
+fn heading_of(dir: Vec2) -> f32 {
+    dir.x.atan2(-dir.y)
+}
+
+/// Shots, explosions and deaths nearby: whoever they scare starts (or keeps) running.
+fn notice_danger(
+    mut commands: Commands,
+    mut rng: ResMut<Rng>,
+    mut shots: MessageReader<ShotFired>,
+    mut blasts: MessageReader<Exploded>,
+    mut deaths: MessageReader<Died>,
+    bodies: Query<&Pedestrian>,
+    living: Query<(Entity, &Pedestrian), Without<Dead>>,
+) {
+    let dangers: Vec<Danger> = shots
+        .read()
+        .map(|s| Danger::Shot { from: s.from.xz(), heading: s.heading })
+        .chain(blasts.read().map(|b| Danger::Blast { at: b.at.xz(), radius: b.radius }))
+        // ponytail: only pedestrians' deaths; the player is already back at the respawn point
+        // when `Died` arrives, so where they died is gone
+        .chain(deaths.read().filter_map(|d| bodies.get(d.entity).ok()).map(|p| Danger::Death { at: p.pos.xz() }))
+        .collect();
+    if dangers.is_empty() {
+        return;
+    }
+    for (e, p) in &living {
+        if let Some(from) = dangers.iter().find_map(|&d| threat(d, p.pos.xz())) {
+            commands.entity(e).insert(Panic { from, left: rng.range(PANIC_TIME.0, PANIC_TIME.1) });
+        }
+    }
+}
+
+/// Where one step of `dist` along `heading` from `pos` takes a person, if they can go there:
+/// floor under them (no wall, no car) and a surface ahead that `ok` accepts.
+fn step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dist: f32, dt: f32, ok: impl Fn(Surface) -> bool) -> Option<Vec3> {
+    let fwd = forward(heading);
+    let dir = Vec3::new(fwd.x, 0.0, fwd.y);
+    let next = pos + dir * dist;
+    let look = next + dir * 0.2;
+    let floor = walker_floor(map, cars, next, outline)?;
+    map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP).filter(|&s| ok(s))?;
+    Some(next.with_y(settle(next.y, floor, dt)))
+}
+
 fn wander(
+    mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
     cars: Query<&Car>,
-    mut pedestrians: Query<(&mut Pedestrian, &mut Walk, &mut Transform), Without<Dead>>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), Without<Dead>>,
 ) {
     let dt = time.delta_secs();
+    let map = &map.map;
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
-    for (mut p, mut w, mut t) in &mut pedestrians {
-        let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
-        p.turn_in -= dt;
-        if p.turn_in <= 0.0 {
-            p.heading += rng.range(-0.8, 0.8);
-            p.turn_in = rng.range(1.0, 4.0);
-        }
-        let fwd = forward(p.heading);
-        let next = p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * PEDESTRIAN_SPEED * dt;
-        let look = next + Vec3::new(fwd.x, 0.0, fwd.y) * 0.2;
-        let floor = walker_floor(&map.map, cars, next, &outline);
-        // only ground or a crossing ahead: no roads, no water, no walls, no cars
-        let surface = map.map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP);
-        match floor {
-            Some(floor) if surface.is_some_and(Surface::for_pedestrians) => {
-                p.pos = next.with_y(settle(next.y, floor, dt));
-                w.walked += PEDESTRIAN_SPEED * dt;
-                w.moving = true;
+    for (e, mut p, mut w, mut t, panic) in &mut pedestrians {
+        let cars = blocking_cars(map, &all_cars, p.pos, &outline);
+        let speed = if let Some(mut panic) = panic {
+            panic.left -= dt;
+            if panic.left <= 0.0 {
+                commands.entity(e).remove::<Panic>();
             }
-            _ => {
-                // turn away, left or right, a bit more than a quarter turn
-                let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
-                p.heading += side * (FRAC_PI_2 + rng.range(0.0, 0.6));
-                w.moving = false;
+            // away from the danger, around whatever is in the way; roads are fine, water isn't
+            let away = p.pos.xz() - panic.from;
+            let away = if away.length_squared() > 1e-6 { heading_of(away) } else { p.heading };
+            let run = FLEE_TURNS.iter().find_map(|turn| {
+                let h = away + turn;
+                step(map, cars, &outline, p.pos, h, PANIC_SPEED * dt, dt, |s| s != Surface::Water).map(|next| (h, next))
+            });
+            run.map(|(h, next)| {
+                p.heading = h;
+                p.pos = next;
+                PANIC_SPEED
+            })
+        } else {
+            p.turn_in -= dt;
+            if p.turn_in <= 0.0 {
+                p.heading += rng.range(-0.8, 0.8);
+                p.turn_in = rng.range(1.0, 4.0);
             }
-        }
+            // only ground or a crossing ahead: no roads, no water, no walls, no cars; but someone
+            // left on a road after a panic may walk on until they're off it
+            let on_road = !map.surface_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP).is_some_and(Surface::for_pedestrians);
+            match step(map, cars, &outline, p.pos, p.heading, PEDESTRIAN_SPEED * dt, dt, |s| s.for_pedestrians() || (on_road && s != Surface::Water)) {
+                Some(next) => {
+                    p.pos = next;
+                    Some(PEDESTRIAN_SPEED)
+                }
+                None => {
+                    // turn away, left or right, a bit more than a quarter turn
+                    let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
+                    p.heading += side * (FRAC_PI_2 + rng.range(0.0, 0.6));
+                    None
+                }
+            }
+        };
+        w.moving = speed.is_some();
+        w.walked += speed.unwrap_or(0.0) * dt;
         *t = sprite::transform(p.pos, p.heading, 0.03);
     }
 }
@@ -182,5 +297,40 @@ fn kill(
         // ponytail: placeholder for a look without a dead sprite
         let tinted = StandardMaterial { base_color: Color::srgb(0.6, 0.1, 0.1), ..sprite::material(assets.load(format!("textures/{name}_walk.png"))) };
         body.insert(MeshMaterial3d(materials.add(tinted)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_a_shot_scares() {
+        let shot = Danger::Shot { from: Vec2::ZERO, heading: 0.0 }; // northwards, -z
+        assert_eq!(threat(shot, Vec2::new(3.0, 2.0)), Some(Vec2::ZERO), "heard it: run from the shooter");
+        assert_eq!(threat(shot, Vec2::new(1.0, -10.0)), Some(Vec2::new(0.0, -10.0)), "it passed close in front");
+        assert_eq!(threat(shot, Vec2::new(4.0, -10.0)), None, "too far beside the line");
+        assert_eq!(threat(shot, Vec2::new(0.0, 10.0)), None, "behind the shooter, out of earshot");
+        assert_eq!(threat(shot, Vec2::new(0.0, -30.0)), None, "beyond the shot's range");
+    }
+
+    #[test]
+    fn who_blasts_and_deaths_scare() {
+        let blast = Danger::Blast { at: Vec2::ZERO, radius: 2.0 };
+        assert!(threat(blast, Vec2::new(3.5, 0.0)).is_some());
+        assert!(threat(blast, Vec2::new(4.5, 0.0)).is_none());
+        let death = Danger::Death { at: Vec2::ZERO };
+        assert!(threat(death, Vec2::new(0.0, 3.0)).is_some());
+        assert!(threat(death, Vec2::new(0.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn flee_heading_points_away() {
+        for h in [0.0, 1.0, -2.0, 3.0] {
+            let back = forward(heading_of(forward(h)));
+            assert!(back.distance(forward(h)) < 1e-5, "heading_of undoes forward for {h}");
+        }
+        // danger to the west (-x): run east, heading a quarter turn clockwise
+        assert!((heading_of(Vec2::new(5.0, 0.0) - Vec2::ZERO) - FRAC_PI_2).abs() < 1e-5);
     }
 }
