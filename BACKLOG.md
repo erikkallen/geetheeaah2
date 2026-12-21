@@ -9,7 +9,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## To do
 
 - `feat/parking-ai` (after `feat/traffic-lanes`): AI drivers now and then pull into a free bay (`parking::nearest_free_bay`), stay a while, and pull out again.
-- `feat/decorations-map` (ready): the map generator places the decorations: aircon units, vents, water tanks and antennas on roofs; trash cans, mailboxes, benches, hydrants and bollards along the streets (off the driving lanes and doorways).
 - `feat/garage` (after `feat/pickups`, which brings money): a garage to repair and upgrade cars.
   - Where: a building with a garage door, marked in the map as a special area (a block surface or flag, e.g. `Surface::Garage`, placed in the editor). Driving into it stops the car and opens a menu (bevy_ui, keyboard-driven).
   - Menu: repair (back to full health, removes dents and fire), and upgrades such as engine (speed and acceleration), brakes, grip, armour (more health, less crash damage), and a respray (new colour, which also lowers the wanted level). Each costs money.
@@ -24,6 +23,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `feat/decorations-map`: the map generator places rooftop and street decorations.
 - `feat/pickups`: health, armor, guns and ammo to pick up (coming back after a while), and money: dead pedestrians drop it, the HUD shows the total.
 - `feat/traffic-lanes`: lane-following traffic AI.
 - `fix/start-position`: play starts outdoors in front of a building, facing the street.
