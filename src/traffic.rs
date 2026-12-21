@@ -1,16 +1,20 @@
-//! Life in the city: AI drivers that follow the roads, and pedestrians wandering the sidewalks.
+//! AI drivers: follow the roads (and their traffic directions) in the right-hand lane, slow
+//! for corners and junctions, brake for whatever is in the lane, and get unstuck.
 
-use crate::editor::{Editor, MapRes};
-use crate::map::{Dir, FULL, Map, Surface};
-use crate::play::{PERSON_HEIGHT, PERSON_STEP};
-use crate::play::{
-    Car, Driving, InPlay, PERSON_RADIUS, Pedals, Player, Sinking, WALK_SPEED, Walk, blocking_cars, forward, right,
-    walk_frames, walker_floor,
-};
-use crate::sprite::PX;
-use crate::sprite;
+use crate::common::{Car, Dead, Driving, Pedals, Pedestrian, Player, Rng, Sinking, forward, right};
+use crate::editor::MapRes;
+use crate::map::{Dir, Map};
+use crate::schedule::Stage;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+pub struct TrafficPlugin;
+
+impl Plugin for TrafficPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, traffic.in_set(Stage::Ai));
+    }
+}
 
 /// Drive on the right: lane centre this far from the road's middle.
 const LANE: f32 = 0.19;
@@ -32,44 +36,9 @@ const STUCK_TIME: f32 = 1.2;
 /// ...for this long, wheels turned the other way.
 const BACK_UP_TIME: f32 = 0.8;
 
-const PEDESTRIANS: usize = 40;
-/// A car going faster than this kills whoever it hits.
-const RUN_OVER_SPEED: f32 = 1.0;
-const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
-const PEDESTRIAN_SPRITES: [&str; 5] = ["person_1", "person_2", "person_3", "person_4", "person_5"];
-
-/// Small random numbers without a dependency (xorshift).
-#[derive(Resource)]
-pub(crate) struct Rng(u64);
-
-impl Default for Rng {
-    fn default() -> Self {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-        Rng(seed | 1)
-    }
-}
-
-impl Rng {
-    /// 0..1
-    pub fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + (hi - lo) * self.next()
-    }
-
-    pub fn pick(&mut self, n: usize) -> usize {
-        ((self.next() * n as f32) as usize).min(n.saturating_sub(1))
-    }
-}
-
 /// An AI driver: drives from road cell to road cell in the right-hand lane.
 #[derive(Component)]
-pub(crate) struct CarAi {
+pub struct CarAi {
     /// The road cell it's heading for, and the direction it's travelling in.
     cell: IVec3,
     dir: Dir,
@@ -136,7 +105,7 @@ impl CarAi {
 /// AI drivers press the pedals: steer for the next waypoint, slow for corners, brake for
 /// whatever is in the lane ahead (cars, people, you).
 // ponytail: checks every car against everything, fine for a few dozen
-pub(crate) fn traffic(
+fn traffic(
     time: Res<Time>,
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
@@ -203,157 +172,10 @@ pub(crate) fn traffic(
     }
 }
 
-/// Someone out for a walk: wanders, keeps off roads (crossings are fine) and out of the water.
-#[derive(Component)]
-pub(crate) struct Pedestrian {
-    pub pos: Vec3,
-    heading: f32,
-    /// Seconds until the next random change of direction.
-    turn_in: f32,
-    /// Which of PEDESTRIAN_SPRITES they look like.
-    look: usize,
-}
-
-/// Run over: lies where it was hit.
-#[derive(Component)]
-pub(crate) struct Dead;
-
-/// Put people on the open ground of the start level (sidewalks, parks), not on roofs.
-pub(crate) fn spawn_pedestrians(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    map: Res<MapRes>,
-    ed: Res<Editor>,
-    mut rng: ResMut<Rng>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let map = &map.map;
-    let open: Vec<[i32; 3]> = map
-        .blocks
-        .iter()
-        .filter(|&(&[x, y, z], b)| {
-            y == ed.level
-                && b.surface == Surface::Ground
-                && b.corners == [FULL; 4]
-                && (y + 1..y + 16).all(|l| !map.blocks.contains_key(&[x, l, z]))
-        })
-        .map(|(k, _)| *k)
-        .collect();
-    if open.is_empty() {
-        return;
-    }
-    let frames = walk_frames(&mut meshes);
-    let looks: Vec<_> = PEDESTRIAN_SPRITES
-        .iter()
-        .map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png")))))
-        .collect();
-    for _ in 0..PEDESTRIANS {
-        let [x, y, z] = open[rng.pick(open.len())];
-        let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
-        if map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
-            continue; // a tree trunk
-        }
-        let heading = rng.range(0.0, TAU);
-        let look = rng.pick(looks.len());
-        commands.spawn((
-            InPlay,
-            Mesh3d(frames[0].clone()),
-            MeshMaterial3d(looks[look].clone()),
-            sprite::transform(pos, heading, 0.03),
-            Pedestrian { pos, heading, turn_in: rng.range(1.0, 4.0), look },
-            Walk { frames: frames.clone(), walked: 0.0, moving: false },
-        ));
-    }
-}
-
-pub(crate) fn wander(
-    time: Res<Time>,
-    map: Res<MapRes>,
-    mut rng: ResMut<Rng>,
-    cars: Query<&Car>,
-    mut pedestrians: Query<(&mut Pedestrian, &mut Walk, &mut Transform), Without<Dead>>,
-) {
-    let dt = time.delta_secs();
-    let r = PERSON_RADIUS;
-    let outline = [Vec2::new(r, 0.0), Vec2::new(-r, 0.0), Vec2::new(0.0, r), Vec2::new(0.0, -r)];
-    let all_cars: Vec<&Car> = cars.iter().collect();
-    for (mut p, mut w, mut t) in &mut pedestrians {
-        let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
-        p.turn_in -= dt;
-        if p.turn_in <= 0.0 {
-            p.heading += rng.range(-0.8, 0.8);
-            p.turn_in = rng.range(1.0, 4.0);
-        }
-        let fwd = forward(p.heading);
-        let next = p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * PEDESTRIAN_SPEED * dt;
-        let look = next + Vec3::new(fwd.x, 0.0, fwd.y) * 0.2;
-        let floor = walker_floor(&map.map, cars, next, &outline);
-        // only ground or a crossing ahead: no roads, no water, no walls, no cars
-        let surface = map.map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP);
-        match floor {
-            Some(floor) if surface.is_some_and(Surface::for_pedestrians) => {
-                p.pos = next.with_y(crate::play::settle(next.y, floor, dt));
-                w.walked += PEDESTRIAN_SPEED * dt;
-                w.moving = true;
-            }
-            _ => {
-                // turn away, left or right, a bit more than a quarter turn
-                let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
-                p.heading += side * (FRAC_PI_2 + rng.range(0.0, 0.6));
-                w.moving = false;
-            }
-        }
-        *t = sprite::transform(p.pos, p.heading, 0.03);
-    }
-}
-
-/// A car going faster than walking pace that hits a pedestrian kills them. They lie still,
-/// showing `<sprite>_dead.png` when there is one, otherwise their standing frame tinted red.
-pub(crate) fn run_over(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    cars: Query<&Car, Without<Sinking>>,
-    pedestrians: Query<(Entity, &Pedestrian), Without<Dead>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    for (e, p) in &pedestrians {
-        let hit = cars.iter().any(|c| c.speed().abs() > RUN_OVER_SPEED && c.covers(p.pos.xz(), PERSON_RADIUS));
-        if hit {
-            kill(&mut commands, &assets, &mut meshes, &mut materials, e, p);
-        }
-    }
-}
-
-/// Dead (run over, blown up): lies still where it was, on `<sprite>_dead.png` (48x48, with blood).
-pub(crate) fn kill(
-    commands: &mut Commands,
-    assets: &AssetServer,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    e: Entity,
-    p: &Pedestrian,
-) {
-    let name = PEDESTRIAN_SPRITES[p.look];
-    let mut body = commands.entity(e);
-    body.insert(Dead).remove::<Walk>();
-    if std::path::Path::new(&format!("assets/textures/{name}_dead.png")).exists() {
-        body.insert((
-            Mesh3d(meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0))),
-            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_dead.png"))))),
-        ));
-    } else {
-        // ponytail: placeholder for a look without a dead sprite
-        let tinted = StandardMaterial { base_color: Color::srgb(0.6, 0.1, 0.1), ..sprite::material(assets.load(format!("textures/{name}_walk.png"))) };
-        body.insert(MeshMaterial3d(materials.add(tinted)));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::{Block, Tile};
+    use crate::map::{Block, FULL, Surface, Tile};
 
     fn road_map(cells: &[(i32, i32)]) -> Map {
         let mut map = Map::default();

@@ -1,4 +1,8 @@
-//! Vehicle and map-object definitions, read from assets/defs.json.
+//! Vehicle and map-object definitions, read from every `*.json` file in assets/defs/.
+//!
+//! Each file holds one or more sections (`"vehicles"`, `"objects"`, later `"weapons"`...); the
+//! files are merged, so each feature can own its own file. The same entry name in two files is
+//! an error.
 //!
 //! Each entry may name `"extends": "<other entry in the same section>"`: it starts as a copy of
 //! that entry and overrides only the fields it gives (nested objects such as `handling` merge
@@ -12,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-pub const DEFS_FILE: &str = "assets/defs.json";
+pub const DEFS_DIR: &str = "assets/defs";
 
 /// Arcade driving model; see `drive` in play.rs for how each number is used.
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -96,12 +100,46 @@ pub struct Defs {
 }
 
 impl Defs {
-    pub fn load(path: &str) -> Result<Defs, String> {
-        Defs::parse(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
+    /// Every `*.json` in `dir`, merged.
+    pub fn load(dir: &str) -> Result<Defs, String> {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{dir}: {e}"))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        let texts = files
+            .iter()
+            .map(|p| std::fs::read_to_string(p).map(|t| (p.display().to_string(), t)).map_err(|e| format!("{}: {e}", p.display())))
+            .collect::<Result<Vec<_>, _>>()?;
+        Defs::parse_all(texts.iter().map(|(name, text)| (name.as_str(), text.as_str())))
     }
 
+    /// One JSON document.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Defs, String> {
-        let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Defs::parse_all([("<text>", text)])
+    }
+
+    /// Several JSON documents (name, text), their sections merged.
+    pub fn parse_all<'a>(docs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Defs, String> {
+        let mut root = Map::new();
+        for (name, text) in docs {
+            let doc: Value = serde_json::from_str(text).map_err(|e| format!("{name}: {e}"))?;
+            let Value::Object(sections) = doc else { return Err(format!("{name}: expected an object")) };
+            for (section, entries) in sections {
+                let Value::Object(entries) = entries else { return Err(format!("{name}: {section} must be an object")) };
+                let merged = root.entry(section.clone()).or_insert_with(|| Value::Object(Map::new()));
+                let merged = merged.as_object_mut().unwrap();
+                for (key, entry) in entries {
+                    if merged.insert(key.clone(), entry).is_some() {
+                        return Err(format!("{name}: {section}.{key} is defined in another file too"));
+                    }
+                }
+            }
+        }
+        let root = Value::Object(root);
         Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")? })
     }
 
@@ -156,7 +194,7 @@ mod tests {
 
     #[test]
     fn shipped_defs_load_and_inherit() {
-        let d = Defs::load(DEFS_FILE).unwrap();
+        let d = Defs::load(DEFS_DIR).unwrap();
         let (car, sports) = (&d.vehicles["car"], &d.vehicles["sports"]);
         assert_eq!(sports.handling.max_speed, 11.0); // overridden
         assert_eq!(sports.handling.wheelbase, car.handling.wheelbase); // inherited inside `handling`
@@ -169,6 +207,14 @@ mod tests {
         assert_eq!(truck.damage.burn_below, car.damage.burn_below);
         assert_eq!(truck.wreck, "wreck_truck");
         assert_eq!(sports.wreck, "wreck_car");
+    }
+
+    #[test]
+    fn files_merge_but_not_twice() {
+        let both = Defs::parse_all([("a.json", r#"{"objects": {"x": {"sprite": "x", "size": 1}}}"#), ("b.json", r#"{"objects": {"y": {"sprite": "y", "size": 2}}}"#)]);
+        assert_eq!(both.unwrap().objects.len(), 2);
+        let twice = Defs::parse_all([("a.json", r#"{"objects": {"x": {"sprite": "x", "size": 1}}}"#), ("b.json", r#"{"objects": {"x": {"sprite": "x", "size": 2}}}"#)]);
+        assert!(twice.unwrap_err().contains("another file"));
     }
 
     #[test]

@@ -1,0 +1,60 @@
+//! How features tell each other what happened, without calling into each other's code.
+//!
+//! A gun sends `Damage`; damage.rs applies it to `Health`; whoever owns the victim reacts to its
+//! health reaching 0 and sends `Died`; the police listen for `Crime`. Add new kinds here (only
+//! add, AGENTS.md) and register them in schedule.rs.
+// ponytail: some fields are only read by features that are still to come (police, HUD, sound)
+#![allow(dead_code)]
+
+use bevy::prelude::*;
+
+/// Take `amount` health off `target` (anything with `Health`). Applied in `Stage::Damage`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Damage {
+    pub target: Entity,
+    pub amount: f32,
+    /// Who or what did it (a car, a shooter), if anyone.
+    pub source: Option<Entity>,
+}
+
+/// Someone's health reached 0 (`Stage::Deaths`).
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Died {
+    pub entity: Entity,
+    pub source: Option<Entity>,
+}
+
+/// A vehicle blew up here.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Exploded {
+    pub at: Vec3,
+    pub radius: f32,
+}
+
+/// A shot was fired from `from` along `heading` (radians, 0 = north, clockwise).
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ShotFired {
+    pub shooter: Entity,
+    pub from: Vec3,
+    pub heading: f32,
+}
+
+/// Something the police care about, done by `by` (usually the player).
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Crime {
+    pub by: Entity,
+    pub kind: CrimeKind,
+    pub at: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrimeKind {
+    /// Took a car that wasn't theirs.
+    CarTheft,
+    /// Ran someone over.
+    RunOver,
+    /// Shot at someone.
+    Shooting,
+    /// Killed someone.
+    Murder,
+}

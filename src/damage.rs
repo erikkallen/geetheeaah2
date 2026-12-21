@@ -1,11 +1,24 @@
-//! Car damage: crashes cost health; a badly damaged car shows dents, then catches fire, burns down
-//! and explodes, leaving a burnt-out wreck on a scorch mark. The blast hurts cars around it (so
-//! fires spread) and kills people. All numbers per vehicle kind: "damage" in assets/defs.json.
+//! Damage: every `Damage` event comes off its target's `Health` here. For vehicles also: crashes
+//! cost health; a badly damaged car shows dents, then catches fire, burns down and explodes,
+//! leaving a burnt-out wreck on a scorch mark. The blast hurts cars around it (so fires spread)
+//! and hurts people (`Damage`); their owners decide what dying means. All numbers per vehicle
+//! kind: "damage" in assets/defs/vehicles.json.
 
-use crate::defs::{Damage, VehicleDef};
-use crate::play::{Car, Driving, InPlay, Player, RespawnPoint, Sinking};
+use crate::common::{Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Sinking};
+use crate::defs::{Damage as DamageDef, VehicleDef};
+use crate::events::{Damage, Exploded};
+use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
+
+pub struct DamagePlugin;
+
+impl Plugin for DamagePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (take_damage, explode, apply_damage).chain().in_set(Stage::Damage))
+            .add_systems(Update, animate_effects.in_set(Stage::Effects));
+    }
+}
 
 /// Explosion animation speed, frames per second (8 frames).
 const EXPLOSION_FPS: f32 = 16.0;
@@ -15,11 +28,10 @@ const PLAYER_BLAST: f32 = 0.7;
 /// How hard the blast shoves cars away, cells per second at the centre.
 const BLAST_PUSH: f32 = 4.0;
 
-/// A vehicle's health and what it turns into.
+/// How a vehicle takes damage and what it turns into (its hit points: `Health`).
 #[derive(Component)]
-pub(crate) struct Health {
-    pub hp: f32,
-    def: Damage,
+pub struct VehicleDamage {
+    def: DamageDef,
     size: [f32; 2],
     wreck: String,
     /// Overlays riding on the car (dents, fire), removed when it explodes.
@@ -27,23 +39,23 @@ pub(crate) struct Health {
     smashed: bool,
 }
 
-impl Health {
-    pub fn new(def: &VehicleDef) -> Health {
-        Health { hp: def.damage.health, def: def.damage, size: def.size, wreck: def.wreck.clone(), effects: Vec::new(), smashed: false }
+impl VehicleDamage {
+    pub fn new(def: &VehicleDef) -> VehicleDamage {
+        VehicleDamage { def: def.damage, size: def.size, wreck: def.wreck.clone(), effects: Vec::new(), smashed: false }
     }
 }
 
 /// On fire: losing health until it explodes.
 #[derive(Component)]
-pub(crate) struct Burning;
+pub struct Burning;
 
 /// Burnt out: can't be driven, just pushed around.
 #[derive(Component)]
-pub(crate) struct Wreck;
+pub struct Wreck;
 
 /// A sprite sheet playing: frames side by side; once = removed after the last frame.
 #[derive(Component)]
-pub(crate) struct Anim {
+pub struct Anim {
     frames: Vec<Handle<Mesh>>,
     fps: f32,
     t: f32,
@@ -52,7 +64,7 @@ pub(crate) struct Anim {
 
 /// Health lost in a crash at `speed` (closing speed). Crashes alone never finish a car off:
 /// at worst it catches fire, and the fire does the rest.
-pub(crate) fn after_crash(def: &Damage, hp: f32, speed: f32) -> f32 {
+fn after_crash(def: &DamageDef, hp: f32, speed: f32) -> f32 {
     let loss = (speed - def.min_crash_speed).max(0.0) * def.crash_damage;
     if loss > 0.0 { (hp - loss).max(1.0_f32.min(hp)) } else { hp }
 }
@@ -67,24 +79,24 @@ fn sheet(meshes: &mut Assets<Mesh>, w: f32, h: f32, n: usize) -> Vec<Handle<Mesh
 }
 
 /// Crashes (recorded by `drive` in `Car::impact`), dents, catching fire and burning down.
-pub(crate) fn take_damage(
+fn take_damage(
     mut commands: Commands,
     time: Res<Time>,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cars: Query<(Entity, &mut Car, &mut Health, Has<Burning>), (Without<Wreck>, Without<Sinking>)>,
+    mut cars: Query<(Entity, &mut Car, &mut Health, &mut VehicleDamage, Has<Burning>), (Without<Wreck>, Without<Sinking>)>,
 ) {
     let dt = time.delta_secs();
-    for (e, mut car, mut h, burning) in &mut cars {
+    for (e, mut car, mut health, mut h, burning) in &mut cars {
         let def = h.def;
-        h.hp = after_crash(&def, h.hp, std::mem::take(&mut car.impact));
+        health.hp = after_crash(&def, health.hp, std::mem::take(&mut car.impact));
         if burning {
-            h.hp -= def.burn_rate * dt;
+            health.hp -= def.burn_rate * dt;
         }
         // overlays are children: they follow the car and go when it sinks
         let [w, l] = h.size;
-        if h.hp < def.smash_below && !h.smashed {
+        if health.hp < def.smash_below && !h.smashed {
             h.smashed = true;
             if let Some(tex) = texture(&assets, "car_damage") {
                 let overlay = commands
@@ -94,7 +106,7 @@ pub(crate) fn take_damage(
                 h.effects.push(overlay);
             }
         }
-        if h.hp <= def.burn_below && !burning {
+        if health.hp <= def.burn_below && !burning {
             commands.entity(e).insert(Burning);
             if let Some(tex) = texture(&assets, "fire") {
                 let size = w.max(l * 0.6) * 1.3;
@@ -114,27 +126,26 @@ pub(crate) fn take_damage(
     }
 }
 
-/// Burnt down to 0: boom. Leaves a wreck, hurts and shoves cars around it, kills people nearby.
-pub(crate) fn explode(
+/// Burnt down to 0: boom. Leaves a wreck, hurts and shoves cars around it, and hurts people
+/// nearby (the driver, the player close by on foot, pedestrians in range) through `Damage`.
+fn explode(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    respawn: Res<RespawnPoint>,
-    mut driving: ResMut<Driving>,
+    driving: Res<Driving>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cars: Query<(Entity, &mut Car, &mut Health, &mut MeshMaterial3d<StandardMaterial>, Has<Wreck>), Without<Sinking>>,
-    player: Single<(&mut Player, &mut Visibility)>,
-    pedestrians: Query<(Entity, &crate::npc::Pedestrian), Without<crate::npc::Dead>>,
+    mut cars: Query<(Entity, &mut Car, &mut Health, &mut VehicleDamage, &mut MeshMaterial3d<StandardMaterial>, Has<Wreck>), Without<Sinking>>,
+    player: Single<(Entity, &Player, &Health), Without<Car>>,
+    pedestrians: Query<(Entity, &Pedestrian, &Health), (Without<Dead>, Without<Car>)>,
+    mut damage: MessageWriter<Damage>,
+    mut exploded: MessageWriter<Exploded>,
 ) {
-    let blasts: Vec<(Entity, Vec3, Damage)> =
-        cars.iter().filter(|(_, _, h, _, wreck)| !wreck && h.hp <= 0.0).map(|(e, c, h, _, _)| (e, c.pos, h.def)).collect();
-    if blasts.is_empty() {
-        return;
-    }
-    let (mut p, mut vis) = player.into_inner();
+    let blasts: Vec<(Entity, Vec3, DamageDef)> =
+        cars.iter().filter(|(_, _, hp, _, _, wreck)| !wreck && hp.hp <= 0.0).map(|(e, c, _, h, _, _)| (e, c.pos, h.def)).collect();
+    let (pe, p, ph) = *player;
     for &(e, pos, def) in &blasts {
         // the car itself: wreck texture, effects off, no driver
-        let Ok((_, mut car, mut h, mut mat, _)) = cars.get_mut(e) else { continue };
+        let Ok((_, mut car, _, mut h, mut mat, _)) = cars.get_mut(e) else { continue };
         for fx in h.effects.drain(..) {
             commands.entity(fx).despawn();
         }
@@ -142,8 +153,7 @@ pub(crate) fn explode(
             mat.0 = materials.add(sprite::material(tex));
         }
         car.input = default();
-        commands.entity(e).insert(Wreck).remove::<(Burning, crate::npc::CarAi)>();
-        let killed_driver = driving.0 == Some(e);
+        commands.entity(e).insert(Wreck).remove::<(Burning, crate::traffic::CarAi)>();
         let size = h.size[0].max(h.size[1]);
         if let Some(tex) = texture(&assets, "scorch") {
             commands.spawn((
@@ -164,9 +174,10 @@ pub(crate) fn explode(
                 Anim { frames, fps: EXPLOSION_FPS, t: 0.0, once: true },
             ));
         }
+        exploded.write(Exploded { at: pos, radius: def.explode_radius });
 
         // other cars: damage falls off with distance, and a shove away from the blast
-        for (other, mut c, mut oh, _, wreck) in &mut cars {
+        for (other, mut c, mut oh, _, _, wreck) in &mut cars {
             let d = c.pos.xz().distance(pos.xz());
             if other == e || d >= def.explode_radius {
                 continue;
@@ -180,22 +191,31 @@ pub(crate) fn explode(
         }
 
         // people: the driver, the player on foot close by, pedestrians in range
+        let driver = driving.0 == Some(e);
         let on_foot_hit = driving.0.is_none() && p.pos.xz().distance(pos.xz()) < def.explode_radius * PLAYER_BLAST;
-        if killed_driver || on_foot_hit {
-            driving.0 = None;
-            p.pos = respawn.0;
-            *vis = Visibility::Inherited;
+        if driver || on_foot_hit {
+            damage.write(Damage { target: pe, amount: ph.max, source: Some(e) });
         }
-        for (pe, ped) in &pedestrians {
-            if ped.pos.xz().distance(pos.xz()) < def.explode_radius {
-                crate::npc::kill(&mut commands, &assets, &mut meshes, &mut materials, pe, ped);
+        for (ped, at, hp) in &pedestrians {
+            if at.pos.xz().distance(pos.xz()) < def.explode_radius {
+                damage.write(Damage { target: ped, amount: hp.max, source: Some(e) });
             }
         }
     }
 }
 
+/// Every `Damage` event comes off its target's health. What 0 means is up to the target's
+/// owner (pedestrians die, the player respawns, cars burn and explode).
+fn apply_damage(mut events: MessageReader<Damage>, mut health: Query<&mut Health>) {
+    for d in events.read() {
+        if let Ok(mut h) = health.get_mut(d.target) {
+            h.hp = (h.hp - d.amount).max(0.0);
+        }
+    }
+}
+
 /// Plays sprite sheets; one-shot ones (explosions) are removed at the end.
-pub(crate) fn animate_effects(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Anim, &mut Mesh3d)>) {
+fn animate_effects(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Anim, &mut Mesh3d)>) {
     for (e, mut a, mut mesh) in &mut q {
         a.t += time.delta_secs();
         let frame = (a.t * a.fps) as usize;
@@ -213,11 +233,11 @@ pub(crate) fn animate_effects(mut commands: Commands, time: Res<Time>, mut q: Qu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::defs::{DEFS_FILE, Defs};
+    use crate::defs::{DEFS_DIR, Defs};
 
     #[test]
     fn crashes_hurt_but_only_fire_finishes_a_car() {
-        let def = Defs::load(DEFS_FILE).unwrap().vehicle("car_red").damage;
+        let def = Defs::load(DEFS_DIR).unwrap().vehicle("car_red").damage;
         let full = def.health;
         assert_eq!(after_crash(&def, full, def.min_crash_speed * 0.9), full, "a nudge does nothing");
         let hit = after_crash(&def, full, def.min_crash_speed + 3.0);

@@ -1,10 +1,21 @@
+//! Shared files (common.rs, events.rs, schedule.rs, this one): only small additions, see
+//! AGENTS.md. A feature is a plugin in its own file, added with one line below.
+
+mod camera;
+mod common;
 mod damage;
 mod defs;
 mod editor;
+mod events;
 mod map;
-mod npc;
-mod play;
+mod pedestrians;
+mod player;
+mod scenario;
+mod schedule;
 mod sprite;
+mod traffic;
+mod vehicles;
+mod world;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
@@ -25,11 +36,22 @@ fn main() {
         }))
         .add_plugins(EguiPlugin::default())
         .init_state::<AppState>()
-        .insert_resource(defs::Defs::load(defs::DEFS_FILE).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_FILE)))
-        .add_plugins((editor::EditorPlugin, play::PlayPlugin))
+        .insert_resource(defs::Defs::load(defs::DEFS_DIR).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_DIR)))
         // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
         .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))
         .add_systems(Update, toggle_play)
+        .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
+        // gameplay features, one plugin each
+        .add_plugins((
+            player::PlayerPlugin,
+            vehicles::VehiclesPlugin,
+            traffic::TrafficPlugin,
+            pedestrians::PedestriansPlugin,
+            damage::DamagePlugin,
+            world::WorldPlugin,
+            camera::CameraPlugin,
+        ))
+        .add_plugins(scenario::ScenarioPlugin)
         .run();
 }
 

@@ -1,0 +1,187 @@
+//! Vehicles: spawning the map's cars, and driving them (the player's car from the keyboard,
+//! the others from what their AI driver presses), with collisions against the map and each
+//! other. Handling, sizes and hitboxes per kind: assets/defs/vehicles.json.
+
+use crate::AppState;
+use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, floor_for, forward, right, settle};
+use crate::defs::Defs;
+use crate::editor::MapRes;
+use crate::schedule::Stage;
+use crate::sprite;
+use bevy::prelude::*;
+
+/// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
+const BOUNCE: f32 = 0.3;
+
+pub struct VehiclesPlugin;
+
+impl Plugin for VehiclesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::Play), spawn_cars).add_systems(Update, drive.in_set(Stage::Movement));
+    }
+}
+
+fn spawn_cars(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    map: Res<MapRes>,
+    defs: Res<Defs>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for c in &map.map.cars {
+        // the kind (car, truck, motorbike...) follows from the sprite
+        let def = defs.vehicle(&c.sprite);
+        let pos = Vec3::from(c.pos);
+        let mut car = commands.spawn((
+            InPlay,
+            Mesh3d(meshes.add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0))),
+            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", c.sprite))))),
+            sprite::transform(pos, c.angle, 0.04),
+            Car {
+                pos,
+                heading: c.angle,
+                vel: Vec2::ZERO,
+                half: Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0,
+                steer: 0.0,
+                input: Pedals::default(),
+                handling: def.handling,
+                rider: def.rider,
+                impact: 0.0,
+            },
+            Health::new(def.damage.health),
+            crate::damage::VehicleDamage::new(def),
+        ));
+        if !c.parked {
+            car.insert(crate::traffic::CarAi::new(pos, c.angle));
+        }
+    }
+}
+
+/// Footprint of a car as three circles along its length (front, middle, back).
+fn circles(pos: Vec2, heading: f32, half: Vec2) -> [Vec2; 3] {
+    let f = forward(heading) * (half.x - half.y).max(0.0);
+    [pos + f, pos, pos - f]
+}
+
+/// Whether two car footprints (position, heading, half size) overlap.
+fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
+    let reach = a.2.y + b.2.y;
+    circles(a.0, a.1, a.2).iter().any(|ca| circles(b.0, b.1, b.2).iter().any(|cb| ca.distance(*cb) < reach))
+}
+
+fn drive(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    driving: Res<Driving>,
+    mut cars: Query<(Entity, &mut Car, &mut Transform), Without<Sinking>>,
+) {
+    let dt = time.delta_secs();
+    // where everyone was at the start of the frame, for car-to-car bumps
+    let others: Vec<(Entity, Vec2, f32, Vec2, Vec2)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz(), c.heading, c.half, c.vel)).collect();
+    let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
+    for (e, mut c, mut t) in &mut cars {
+        let h = c.handling;
+        let driven = driving.0 == Some(e);
+        let key = |k| (driven && keys.pressed(k)) as i32 as f32;
+        // the player's car reads the keyboard, the others what their AI driver presses
+        let (throttle, steer) = if driven {
+            (key(KeyCode::KeyW) - key(KeyCode::KeyS), key(KeyCode::KeyD) - key(KeyCode::KeyA))
+        } else {
+            (c.input.throttle, c.input.steer)
+        };
+        let (fwd, side) = (forward(c.heading), right(c.heading));
+        let mut speed = c.vel.dot(fwd);
+        let mut slide = c.vel.dot(side);
+
+        if throttle > 0.0 {
+            speed += h.accel * throttle * dt;
+        } else if throttle < 0.0 {
+            speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
+        }
+        speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
+        let grip = if key(KeyCode::Space) > 0.0 { h.handbrake_grip } else { h.grip };
+        slide *= (-grip * dt).exp();
+        if throttle == 0.0 && speed.abs() < 0.05 {
+            speed = 0.0;
+        }
+        // front wheels ease towards the steering input; full lock shrinks with speed
+        c.steer += (steer - c.steer) * (h.steer_speed * dt).min(1.0);
+        let wheel = c.steer * h.max_steer / (1.0 + speed.abs() * h.steer_falloff);
+        // bicycle model: the rear axle follows, the car turns around it (reversing turns the other way)
+        let heading = c.heading + speed / h.wheelbase * wheel.tan() * dt;
+        let rear = c.pos.xz() - fwd * h.wheelbase / 2.0;
+        let centre = rear + forward(heading) * h.wheelbase / 2.0;
+        let vel = forward(heading) * speed + right(heading) * slide;
+        let next = centre + vel * dt;
+
+        if next != c.pos.xz() || heading != c.heading {
+            let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
+            let outline = [f + s, f - s, -f + s, -f - s, f, -f];
+            let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
+            // another car in the way (moving apart from one you already touch is fine)
+            let here = (c.pos.xz(), c.heading, c.half);
+            let hit = others.iter().find(|o| {
+                let other = (o.1, o.2, o.3);
+                o.0 != e && overlap((next, heading, c.half), other) && !(overlap(here, other) && next.distance(o.1) > here.0.distance(o.1))
+            });
+            match (floor, hit) {
+                // the turn and the move happen together, or neither does
+                (Some(floor), None) => {
+                    c.pos = Vec3::new(next.x, settle(c.pos.y, floor, dt), next.y);
+                    c.heading = heading;
+                    c.vel = vel;
+                }
+                // bump: equal masses, share the speed along the line between them
+                (Some(_), Some(o)) => {
+                    let n = (o.1 - here.0).normalize_or_zero();
+                    let closing = (vel - o.4).dot(n);
+                    c.vel = vel;
+                    if closing > 0.0 {
+                        let j = closing * (1.0 + BOUNCE) / 2.0;
+                        c.vel -= n * j;
+                        c.impact = c.impact.max(closing);
+                        pushes.push((o.0, n * j, closing));
+                    }
+                }
+                // into a wall or off a ledge: bounce back
+                (None, _) => {
+                    c.impact = c.impact.max(speed.abs());
+                    c.vel = vel * -0.3;
+                }
+            }
+        }
+        if let Some(floor) = floor_for(&map.map, c.pos, &[], h.height, h.step) {
+            c.pos.y = settle(c.pos.y, floor, dt);
+        }
+        *t = sprite::transform(c.pos, c.heading, 0.04);
+        if map.map.water_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step) {
+            commands.entity(e).insert(Sinking(0.0));
+        }
+    }
+    for (e, push, closing) in pushes {
+        if let Ok((_, mut c, _)) = cars.get_mut(e) {
+            c.vel += push;
+            c.impact = c.impact.max(closing);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::tests::car_at;
+
+    #[test]
+    fn car_footprints_overlap() {
+        let a = car_at(0.5, 0.5, 0.0);
+        let side_by_side = car_at(0.5 + a.half.y * 2.0 + 0.02, 0.5, 0.0);
+        let nose_to_tail = car_at(0.5, 0.5 - a.half.x * 2.0 + 0.05, 0.0);
+        let fp = |c: &Car| (c.pos.xz(), c.heading, c.half);
+        assert!(!overlap(fp(&a), fp(&side_by_side)), "parked next to each other");
+        assert!(overlap(fp(&a), fp(&nose_to_tail)), "bumper in the boot");
+        assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
+    }
+}
