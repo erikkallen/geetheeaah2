@@ -18,13 +18,13 @@ use crate::events::{Busted, ShotFired};
 use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudStars, HudWeapon, HudWeaponIcon, HudWeaponText, icon_path};
 use crate::map::Surface;
 use crate::pedestrians::Panic;
-use crate::police::Police;
+use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 11] = [
+const SCENARIOS: [&str; 15] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -39,7 +39,8 @@ const SCENARIOS: [&str; 11] = [
     "panic",
     // wanted 2 at the start, standing still: police cars turn up and one gets within 2 cells in 25 s
     "police",
-    // wanted 1 at the start, standing still: the police stop next to the player and bust them in 40 s
+    // wanted 1 at the start, standing still on a sidewalk against a building wall: the police (by
+    // car or officers on foot) bust them in 40 s
     "busted",
     // walk onto an SMG pickup, shoot a pedestrian dead, then shoot a car until it explodes
     "shooting",
@@ -52,6 +53,16 @@ const SCENARIOS: [&str; 11] = [
     // one of each preset in assets/defs/decorations.json on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
+    // wanted 2, standing in a park away from the roads: officers get out and bust the player on
+    // foot within 30 s
+    "police-foot",
+    // wanted 4, standing on a sidewalk: an officer shoots and the player loses health in 40 s
+    "police-shoot",
+    // a crime far from all police leaves wanted at 0; the same crime in front of a patrol car
+    // raises it
+    "witness",
+    // wanted 3, then the player dies: wanted is 0 again
+    "wasted",
 ];
 
 #[derive(Resource)]
@@ -106,6 +117,10 @@ impl Plugin for ScenarioPlugin {
                     punching.run_if(is("punching")),
                     parking.run_if(is("parking")),
                     decorations.run_if(is("decorations")),
+                    police_foot.run_if(is("police-foot")),
+                    police_shoot.run_if(is("police-shoot")),
+                    witness.run_if(is("witness")),
+                    wasted.run_if(is("wasted")),
                     wrap_up,
                 )
                     .chain()
@@ -253,7 +268,9 @@ fn hud(
                 bar.width, stars.0.0, weapon_text.0, *weapon
             );
             scenario.log(&shown);
-            let ok = bar.width == percent(50.0)
+            // the bar shows the health now: half, or less once officers (3 stars) have shot
+            let ok = bar.width == percent(100.0 * h.hp / h.max)
+                && h.hp <= h.max / 2.0
                 && stars.0.0 == "***"
                 && unlit == "**"
                 && weapon_text.0 == "PISTOL 12"
@@ -347,12 +364,15 @@ fn panic(
 }
 
 /// The middle of the sidewalk cell (ground next to a road on the same level) nearest to `at`,
-/// where a person can stand: police scenarios start there, so the police can drive up.
-fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
+/// where a person can stand: police scenarios start there, so the police can drive up. With
+/// `against_wall`, only cells with a building wall beside them (the hard case for busting).
+fn sidewalk_near(map: &crate::map::Map, at: Vec3, against_wall: bool) -> Option<Vec3> {
     let road = |k: [i32; 3]| map.blocks.get(&k).is_some_and(|b| b.surface.drivable());
+    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     map.blocks
         .iter()
-        .filter(|(k, b)| b.surface == crate::map::Surface::Ground && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| road([k[0] + d.0, k[1], k[2] + d.1])))
+        .filter(|(k, b)| b.surface == crate::map::Surface::Ground && sides.iter().any(|d| road([k[0] + d.0, k[1], k[2] + d.1])))
+        .filter(|(k, _)| !against_wall || sides.iter().any(|d| map.blocks.contains_key(&[k[0] + d.0, k[1] + 1, k[2] + d.1])))
         .filter_map(|(k, _)| {
             let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
             Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
@@ -373,7 +393,7 @@ fn police(
     if !*started {
         *started = true;
         wanted.level = 2;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, player.pos, false).unwrap_or(player.pos);
         scenario.log(&format!("standing at {:.1}", player.pos));
         return;
     }
@@ -400,7 +420,8 @@ fn busted(
     if !*started {
         *started = true;
         wanted.level = 1;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, player.pos, true).unwrap_or(player.pos);
+        scenario.log(&format!("standing against a wall at {:.1}", player.pos));
         return;
     }
     let t = scenario.clock(&time);
@@ -748,5 +769,158 @@ fn decorations(
     if scenario.clock(&time) > 3.0 {
         let ok = undrawn.is_empty();
         scenario.finish(&time, ok, format!("{}/{} decorations drawn, textures loaded; not drawn: {undrawn:?}", test.placed.len() - undrawn.len(), test.placed.len()));
+    }
+}
+
+/// The open ground cell (sky above) on the player's level nearest to them with no road within
+/// 3 cells: a park where police cars can't drive up.
+fn park_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
+    let y = at.y.round() as i32 - 1;
+    let road = |x: i32, z: i32| map.blocks.get(&[x, y, z]).is_some_and(|b| b.surface.drivable());
+    map.blocks
+        .iter()
+        .filter(|&(&[x, by, z], b)| {
+            by == y
+                && b.surface == Surface::Ground
+                && (by + 1..by + 16).all(|l| !map.blocks.contains_key(&[x, l, z]))
+                && (-3..=3).all(|dx| (-3..=3).all(|dz| !road(x + dx, z + dz)))
+        })
+        .filter_map(|(k, _)| {
+            let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
+            Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
+        })
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn police_foot(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut events: MessageReader<Busted>,
+    mut player: Single<&mut Player>,
+    officers: Query<&Pedestrian, (With<Officer>, Without<Dead>)>,
+    mut last: Local<Option<Vec3>>,
+) {
+    let Some(was) = *last else {
+        let Some(park) = park_near(&map.map, player.pos) else {
+            return scenario.finish(&time, false, "no park near the player".into());
+        };
+        wanted.level = 2;
+        player.pos = park;
+        *last = Some(park);
+        scenario.log(&format!("standing in a park at {park:.1}"));
+        return;
+    };
+    let t = scenario.clock(&time);
+    if events.read().count() > 0 {
+        // where the player stood before being sent home
+        let by_officer = officers.iter().any(|o| o.pos.xz().distance(was.xz()) < 0.5);
+        return scenario.finish(&time, by_officer, format!("busted after {t:.1} s, by an officer on foot: {by_officer}"));
+    }
+    *last = Some(player.pos);
+    if t > 30.0 {
+        scenario.finish(&time, false, format!("not busted in 30 s ({} officers on foot)", officers.iter().count()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn police_shoot(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut shots: MessageReader<ShotFired>,
+    mut player: Single<(&mut Player, &Health)>,
+    officers: Query<(), With<Officer>>,
+    mut started: Local<bool>,
+    mut fired: Local<usize>,
+) {
+    let (p, h) = &mut *player;
+    if !*started {
+        *started = true;
+        wanted.level = 4;
+        p.pos = sidewalk_near(&map.map, p.pos, false).unwrap_or(p.pos);
+        return;
+    }
+    *fired += shots.read().filter(|s| officers.get(s.shooter).is_ok()).count();
+    let t = scenario.clock(&time);
+    if h.hp < h.max && *fired > 0 {
+        scenario.finish(&time, true, format!("{} officer shots, health {:.0}/{:.0} after {t:.1} s", *fired, h.hp, h.max));
+    } else if t > 40.0 {
+        scenario.finish(&time, false, format!("{} officer shots, health {:.0}/{:.0} after 40 s", *fired, h.hp, h.max));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn witness(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    wanted: Res<Wanted>,
+    player: Single<(Entity, &Player)>,
+    police: Query<(&Car, &Police), With<CarAi>>,
+    mut crimes: MessageWriter<crate::events::Crime>,
+    mut step: Local<(u32, f32)>,
+) {
+    use crate::events::{Crime, CrimeKind};
+    let (pe, _) = *player;
+    let t = scenario.clock(&time);
+    match step.0 {
+        // patrols out: a shooting at open ground far from all of them
+        0 if police.iter().count() >= 2 => {
+            let far = map.map.blocks.iter().filter(|(k, b)| b.surface == Surface::Ground && !map.map.blocks.contains_key(&[k[0], k[1] + 1, k[2]])).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).find(|at| police.iter().all(|(c, _)| c.pos.distance(*at) > 20.0));
+            let Some(at) = far else { return scenario.finish(&time, false, "no ground far from the police".into()) };
+            crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at });
+            scenario.log(&format!("unseen shooting at {at:.1}"));
+            *step = (1, t);
+        }
+        1 if t - step.1 > 1.0 => {
+            if wanted.level != 0 {
+                return scenario.finish(&time, false, format!("an unseen crime made wanted {}", wanted.level));
+            }
+            // right in front of a patrol car
+            let Some((c, _)) = police.iter().find(|(_, p)| !p.out) else { return };
+            let at = c.pos + Vec3::new(forward(c.heading).x, 0.0, forward(c.heading).y);
+            crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at });
+            scenario.log(&format!("shooting in front of a patrol car at {at:.1}"));
+            *step = (2, t);
+        }
+        2 if t - step.1 > 1.0 => {
+            scenario.finish(&time, wanted.level > 0, format!("unseen: wanted stayed 0; seen by a patrol: wanted {}", wanted.level));
+        }
+        _ if t > 30.0 => scenario.finish(&time, false, format!("stuck at step {} ({} patrol cars)", step.0, police.iter().count())),
+        _ => {}
+    }
+}
+
+fn wasted(
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    player: Single<Entity, With<Player>>,
+    mut deaths: MessageReader<crate::events::Died>,
+    mut damage: MessageWriter<crate::events::Damage>,
+    mut step: Local<(u32, f32)>,
+) {
+    let t = scenario.clock(&time);
+    let died = deaths.read().any(|d| d.entity == *player);
+    match step.0 {
+        0 => {
+            wanted.level = 3;
+            *step = (1, t);
+        }
+        1 if t > 3.0 => {
+            if wanted.level == 0 {
+                return scenario.finish(&time, false, "wanted dropped before dying".into());
+            }
+            damage.write(crate::events::Damage { target: *player, amount: 10_000.0, source: None });
+            *step = (2, t);
+        }
+        2 if died => *step = (3, t),
+        3 if t - step.1 > 1.0 => scenario.finish(&time, wanted.level == 0, format!("died at wanted 3; a second later wanted {}", wanted.level)),
+        _ if t > 20.0 => scenario.finish(&time, false, format!("stuck at step {}", step.0)),
+        _ => {}
     }
 }

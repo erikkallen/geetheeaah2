@@ -51,6 +51,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Known issues (small, for whoever passes by)
 
 - `SCENARIO=busted` failed once in six runs on main (not busted within 40 s).
-- The wanted level stays after dying; the weapon stays after respawning.
+- The weapon stays after respawning.
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
