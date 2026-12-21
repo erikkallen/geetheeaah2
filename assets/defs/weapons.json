@@ -2,6 +2,7 @@
   "weapons": {
     "pistol": {
       "sprite": "gun_pistol",
+      "icon": "icon_pistol",
       "damage": 20,
       "shots_per_second": 3,
       "spread": 0.04,
@@ -11,6 +12,7 @@
     },
     "smg": {
       "sprite": "gun_smg",
+      "icon": "icon_smg",
       "damage": 10,
       "shots_per_second": 10,
       "spread": 0.12,
@@ -20,6 +22,7 @@
     },
     "shotgun": {
       "sprite": "gun_shotgun",
+      "icon": "icon_shotgun",
       "damage": 12,
       "shots_per_second": 1.2,
       "spread": 0.4,

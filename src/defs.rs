@@ -110,6 +110,9 @@ pub struct WeaponDef {
     pub range: f32,
     /// Ammo a pickup of this gun (or an ammo box while holding it) gives.
     pub ammo: u32,
+    /// HUD icon texture (e.g. "icon_pistol"); none shows no icon.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 fn one() -> u32 {
