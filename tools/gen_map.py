@@ -9,7 +9,7 @@ from PIL import Image
 
 ROOT = Path(__file__).parent.parent
 TEX = ROOT / "assets/textures"
-ATLAS_TILES, TILE = 8, 128  # must match map::ATLAS_TILES
+ATLAS_TILES, TILE = 8, 128  # must match map::ATLAS_TILES, map::ATLAS_TILE_PX
 
 # Atlas order = tile index. Append only, or existing maps get repainted.
 ATLAS = ["grass", "sidewalk", "road", "water", "roof",
@@ -18,9 +18,27 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "tree_top", "tree_side", "pine_top", "pine_side", "sand", "planks"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
-atlas = Image.new("RGBA", (ATLAS_TILES * TILE,) * 2, (255, 0, 255, 255))
+# Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
+# GPU samples a little outside a triangle at its edges, and must not pick up the next tile.
+GUTTER = 2  # must match map::ATLAS_GUTTER
+SLOT = TILE + 2 * GUTTER
+
+
+def slot_of(i):
+    return i % ATLAS_TILES * SLOT, i // ATLAS_TILES * SLOT
+
+
+atlas = Image.new("RGBA", (ATLAS_TILES * SLOT,) * 2, (255, 0, 255, 255))
 for i, n in enumerate(ATLAS):
-    atlas.paste(Image.open(TEX / f"{n}.png").resize((TILE, TILE)), (i % ATLAS_TILES * TILE, i // ATLAS_TILES * TILE))
+    t = Image.open(TEX / f"{n}.png").convert("RGBA").resize((TILE, TILE))
+    padded = Image.new("RGBA", (SLOT, SLOT))
+    for gy in (0, 1, 2):  # 3x3: corners, edges and the tile itself
+        for gx in (0, 1, 2):
+            sx0, sx1 = ((0, 1), (0, TILE), (TILE - 1, TILE))[gx]
+            sy0, sy1 = ((0, 1), (0, TILE), (TILE - 1, TILE))[gy]
+            w, h = (GUTTER, TILE, GUTTER)[gx], (GUTTER, TILE, GUTTER)[gy]
+            padded.paste(t.crop((sx0, sy0, sx1, sy1)).resize((w, h), Image.NEAREST), ((0, GUTTER, GUTTER + TILE)[gx], (0, GUTTER, GUTTER + TILE)[gy]))
+    atlas.paste(padded, slot_of(i))
 atlas.save(ROOT / "assets/tiles.png")
 
 
@@ -248,8 +266,22 @@ for x in range(N):
             px, pz, angle = x + 0.5 + lane, z + 0.5, (0.0 if heading == 0 else 3.14159)
         else:
             px, pz, angle = x + 0.5, z + 0.5 + lane, (1.5708 if heading == 0 else -1.5708)
-        parked = "true" if random.random() < 0.35 else "false"  # the rest drive around
-        cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}", parked: {parked}),')
+        cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}", parked: false),')
+
+# parked cars: on the sidewalk along the curb, off the road (AI traffic queues behind anything in its lane).
+# Cells 2 and 4 of each side of a city block; trees stand on 1 and 5, phones on 3.
+for bx, bz in sorted(built):
+    x0, z0 = bx * STEP, bz * STEP
+    for side, (dx, dz) in {"n": (0, -1), "s": (0, 1), "w": (-1, 0), "e": (1, 0)}.items():
+        for k in (2, 4):
+            if random.random() > 0.3:
+                continue
+            lx, lz = {"n": (k, 1), "s": (k, 5), "w": (1, k), "e": (5, k)}[side]
+            if not is_road(x0 + lx + dx, z0 + lz + dz):
+                continue
+            px, pz = x0 + lx + 0.5 + dx * 0.22, z0 + lz + 0.5 + dz * 0.22  # snug against the curb
+            angle = random.choice((0.0, 3.14159)) if dx else random.choice((1.5708, -1.5708))
+            cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}", parked: true),')
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
@@ -268,7 +300,8 @@ if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars
             tops[(x, z)] = (y, faces[0])
     for (x, z), (y, face) in tops.items():
         idx, rot = (int(v.split(":")[1]) for v in face[7:-2].split(",")[:2])
-        im = atlas.crop((idx % 8 * TILE, idx // 8 * TILE, (idx % 8 + 1) * TILE, (idx // 8 + 1) * TILE))
+        sx, sy = slot_of(idx)
+        im = atlas.crop((sx + GUTTER, sy + GUTTER, sx + GUTTER + TILE, sy + GUTTER + TILE))
         im = im.rotate(-90 * rot).resize((cell, cell))
         if y:  # lighten roofs a bit by height so buildings read in the preview
             im = Image.blend(im, Image.new("RGBA", im.size, (255, 255, 255, 255)), 0.06 * y)

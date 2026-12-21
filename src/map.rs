@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Tileset is a square grid of ATLAS_TILES x ATLAS_TILES tiles.
 // ponytail: fixed atlas layout, put it in the map file when tilesets differ
 pub const ATLAS_TILES: u32 = 8;
+/// Pixels per tile, and the border of copied edge pixels around each tile (must match tools/gen_map.py).
+pub const ATLAS_TILE_PX: u32 = 128;
+pub const ATLAS_GUTTER: u32 = 2;
 
 /// Corner heights are in steps of 1/FULL of a level; FULL = a full box.
 pub const FULL: u8 = 8;
@@ -478,11 +481,12 @@ pub fn tile_uv(tile: Tile, mut u: f32, mut v: f32) -> [f32; 2] {
     }
     let col = (tile.index as u32 % ATLAS_TILES) as f32;
     let row = (tile.index as u32 / ATLAS_TILES) as f32;
-    // small inset so neighbouring tiles don't bleed in at the edges
-    let inset = 0.001;
-    let u = inset + u * (1.0 - 2.0 * inset);
-    let v = inset + v * (1.0 - 2.0 * inset);
-    [(col + u) / ATLAS_TILES as f32, (row + v) / ATLAS_TILES as f32]
+    // each tile sits in a slot with a gutter of its own edge pixels (tools/gen_map.py): MSAA samples
+    // a little outside a triangle at its edges, and must not pick up the neighbouring tile
+    let (tile_px, gutter) = (ATLAS_TILE_PX as f32, ATLAS_GUTTER as f32);
+    let slot = tile_px + 2.0 * gutter;
+    let size = slot * ATLAS_TILES as f32;
+    [(col * slot + gutter + u * tile_px) / size, (row * slot + gutter + v * tile_px) / size]
 }
 
 #[derive(Default)]
@@ -620,6 +624,10 @@ mod tests {
         let tr = tile_uv(t, 1.0, 0.0);
         assert_eq!(tile_uv(Tile { rot: 1, ..t }, 1.0, 0.0), tl);
         assert_eq!(tile_uv(Tile { flip: true, ..t }, 0.0, 0.0), tr);
+        // tile 9 = column 1, row 1: its image starts past slot 0 and its own gutter
+        let size = 8.0 * 132.0;
+        assert_eq!(tl, [134.0 / size, 134.0 / size]);
+        assert_eq!(tile_uv(t, 1.0, 1.0), [262.0 / size, 262.0 / size]);
     }
 
     #[test]
