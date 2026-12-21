@@ -101,10 +101,12 @@ pub enum Surface {
     Crossing,
     /// You can go in, but people and cars sink and drown.
     Water,
+    /// Inside a garage: a car stopping here gets the repair and upgrade menu (garage.rs).
+    Garage,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 4] = [Surface::Ground, Surface::Road, Surface::Crossing, Surface::Water];
+    pub const ALL: [Surface; 5] = [Surface::Ground, Surface::Road, Surface::Crossing, Surface::Garage, Surface::Water];
 
     pub fn next(self) -> Surface {
         Surface::ALL[(Surface::ALL.iter().position(|&s| s == self).unwrap() + 1) % Surface::ALL.len()]
