@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 8] = [
+const SCENARIOS: [&str; 9] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -43,6 +43,9 @@ const SCENARIOS: [&str; 8] = [
     "busted",
     // walk onto an SMG pickup, shoot a pedestrian dead, then shoot a car until it explodes
     "shooting",
+    // a car in front can't be punched; a pedestrian punched once falls and gets up; punched on,
+    // they die after 3-5 punches and lie on the beaten sprite
+    "punching",
 ];
 
 #[derive(Resource)]
@@ -94,6 +97,7 @@ impl Plugin for ScenarioPlugin {
                     police.run_if(is("police")),
                     busted.run_if(is("busted")),
                     shooting.run_if(is("shooting")),
+                    punching.run_if(is("punching")),
                     wrap_up,
                 )
                     .chain()
@@ -507,5 +511,124 @@ fn shooting(
             let message = format!("car wrecked (hp {:.0}/{:.0}) after {} shots in total; {} murder crime(s); {hidden} pickup hidden", health.hp, health.max, counts.0, counts.1);
             scenario.finish(&time, ok, message);
         }
+    }
+}
+
+/// Steps of the punching scenario.
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+enum Punch {
+    #[default]
+    Settle,
+    AtCar,
+    Once,
+    GettingUp,
+    ToDeath,
+}
+
+/// What the punching scenario tracks: the target, punches landed on it, when the step began.
+#[derive(Default)]
+struct PunchTest {
+    step: Punch,
+    heading: f32,
+    car: Option<Entity>,
+    ped: Option<Entity>,
+    punches: u32,
+    since: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn punching(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    assets: Res<AssetServer>,
+    materials: Res<Assets<StandardMaterial>>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut player: Single<&mut Player>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, &Health, Has<Dead>, Has<crate::pedestrians::Down>, &MeshMaterial3d<StandardMaterial>)>,
+    mut cars: Query<(Entity, &mut Car, &Health)>,
+    mut punched: MessageReader<crate::events::Punched>,
+    mut test: Local<PunchTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 40.0 {
+        return scenario.finish(&time, false, format!("stuck at {:?} after {} punches", test.step, test.punches));
+    }
+    let landed: Vec<Entity> = punched.read().map(|p| p.target).collect();
+    test.punches += landed.iter().filter(|&&e| Some(e) == test.ped).count() as u32;
+    // one press per punch: press, and let go the next frame
+    let punch = |keys: &mut ButtonInput<KeyCode>| {
+        if keys.pressed(crate::weapons::FIRE_KEY) {
+            keys.release(crate::weapons::FIRE_KEY);
+        } else {
+            keys.press(crate::weapons::FIRE_KEY);
+        }
+    };
+    let fwd = forward(test.heading);
+    let ahead = |p: &Player, d: f32| p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * d;
+    let since = t - test.since;
+    match test.step {
+        Punch::Settle if t > 3.0 => {
+            let Some(h) = clear_heading(&map.map, &player, 1.0) else {
+                return scenario.finish(&time, false, "walls all around the player".into());
+            };
+            test.heading = h;
+            player.heading = h;
+            test.car = cars.iter().next().map(|(e, _, _)| e);
+            if let Some(car) = test.car {
+                commands.entity(car).remove::<CarAi>();
+            }
+            test.ped = pedestrians.iter().find(|p| !p.3).map(|p| p.0);
+            (test.step, test.since) = (Punch::AtCar, t);
+        }
+        Punch::AtCar => {
+            let Some((_, mut car, h)) = test.car.and_then(|e| cars.get_mut(e).ok()) else {
+                return scenario.finish(&time, false, "no car".into());
+            };
+            // side on, its near side just in front of the player
+            (car.pos, car.heading, car.vel, car.input) = (ahead(&player, 0.12 + car.half.y), test.heading + std::f32::consts::FRAC_PI_2, Vec2::ZERO, default());
+            if since < 1.5 {
+                return punch(&mut keys);
+            }
+            keys.release(crate::weapons::FIRE_KEY);
+            if !landed.is_empty() || h.hp < h.max {
+                return scenario.finish(&time, false, format!("the car got punched (hp {}/{})", h.hp, h.max));
+            }
+            scenario.log("the car in front wasn't hurt");
+            car.pos += Vec3::new(fwd.x, 0.0, fwd.y) * 3.0; // out of the way
+            (test.step, test.since) = (Punch::Once, t);
+        }
+        Punch::Once | Punch::ToDeath => {
+            let Some((_, mut ped, h, dead, down, mat)) = test.ped.and_then(|e| pedestrians.get_mut(e).ok()) else {
+                return scenario.finish(&time, false, "no pedestrian".into());
+            };
+            if dead {
+                keys.release(crate::weapons::FIRE_KEY);
+                let path = materials.get(&mat.0).and_then(|m| m.base_color_texture.as_ref()).and_then(|t| assets.get_path(t)).map(|p| p.to_string()).unwrap_or_default();
+                let ok = (3..=5).contains(&test.punches) && test.punches as f32 == h.max && path.ends_with("_beaten.png");
+                return scenario.finish(&time, ok, format!("dead after {} punches (health {}), lying on {path}", test.punches, h.max));
+            }
+            if test.step == Punch::Once && down {
+                keys.release(crate::weapons::FIRE_KEY);
+                scenario.log(&format!("one punch: down (hp {}/{})", h.hp, h.max));
+                (test.step, test.since) = (Punch::GettingUp, t);
+                return;
+            }
+            if !down {
+                ped.pos = ahead(&player, 0.25).with_y(player.pos.y);
+            }
+            punch(&mut keys);
+        }
+        Punch::GettingUp => {
+            let Some((_, _, _, _, down, _)) = test.ped.and_then(|e| pedestrians.get(e).ok()) else { return };
+            if !down {
+                scenario.log(&format!("got up after {since:.1} s"));
+                (test.step, test.since) = (Punch::ToDeath, t);
+            } else if since > 6.0 {
+                return scenario.finish(&time, false, "still down after 6 s".into());
+            }
+        }
+        _ => {}
     }
 }

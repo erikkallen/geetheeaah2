@@ -95,7 +95,8 @@ struct Heat {
 /// The wanted level after a crime. Stealing a car alone only gets you one star.
 fn after_crime(level: u32, kind: CrimeKind) -> u32 {
     match kind {
-        CrimeKind::CarTheft => level.max(1),
+        // a punch alone is one star, like stealing a car
+        CrimeKind::CarTheft | CrimeKind::Assault => level.max(1),
         CrimeKind::RunOver | CrimeKind::Shooting => (level + 1).min(MAX_WANTED),
         CrimeKind::Murder => (level + 2).min(MAX_WANTED),
     }

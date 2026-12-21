@@ -1,6 +1,8 @@
 //! Pedestrians: people wandering the sidewalks, parks and crossings; run over or blown up, they
 //! die and lie still on their `<look>_dead.png`. Shots, explosions and deaths nearby make them
-//! panic and run away for a few seconds, across roads if need be.
+//! panic and run away for a few seconds, across roads if need be. Punched (melee.rs), they fall
+//! down for a few seconds (`<look>_down.png`), then get up and run; a few punches kill them and
+//! they lie on `<look>_beaten.png` instead.
 
 use crate::AppState;
 use crate::common::{
@@ -8,7 +10,7 @@ use crate::common::{
     Walk, blocking_cars, forward, person_outline, settle, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
-use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, ShotFired};
+use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
 use crate::map::{FULL, Map, Surface};
 use crate::schedule::Stage;
 use crate::sprite::{self, PX};
@@ -20,16 +22,19 @@ pub struct PedestriansPlugin;
 impl Plugin for PedestriansPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_pedestrians)
-            .add_systems(Update, notice_danger.in_set(Stage::Ai))
+            .add_systems(Update, (notice_danger, get_up).in_set(Stage::Ai))
             .add_systems(Update, wander.in_set(Stage::Movement))
             .add_systems(Update, run_over.in_set(Stage::Combat))
-            .add_systems(Update, die.in_set(Stage::Deaths));
+            .add_systems(Update, (die, knock_down).in_set(Stage::Deaths));
     }
 }
 
 const PEDESTRIANS: usize = 40;
-/// One hit of anything kills (a car, a blast, later a bullet).
-const PEDESTRIAN_HEALTH: f32 = 1.0;
+/// Health is this many punches (random per pedestrian, inclusive); a car, a blast or a bullet
+/// takes it all in one go.
+const PUNCHES_TO_KILL: (usize, usize) = (3, 5);
+/// Seconds lying down after a punch (random in between).
+const DOWN_TIME: (f32, f32) = (3.0, 5.0);
 /// A car going faster than this kills whoever it hits.
 const RUN_OVER_SPEED: f32 = 1.0;
 const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
@@ -77,10 +82,10 @@ fn spawn_pedestrians(
         return;
     }
     let frames = walk_frames(&mut meshes);
-    let looks: Vec<_> = PEDESTRIAN_SPRITES
-        .iter()
-        .map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png")))))
-        .collect();
+    let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
+    let looks: Vec<_> = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "walk")).collect();
+    let down: Vec<_> = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
+    commands.insert_resource(Looks { walk: looks.clone(), down, frames: frames.clone(), lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)) });
     for _ in 0..PEDESTRIANS {
         let [x, y, z] = open[rng.pick(open.len())];
         let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
@@ -96,9 +101,26 @@ fn spawn_pedestrians(
             sprite::transform(pos, heading, 0.03),
             Pedestrian { pos, heading, turn_in: rng.range(1.0, 4.0), look },
             Walk { frames: frames.clone(), walked: 0.0, moving: false },
-            Health::new(PEDESTRIAN_HEALTH),
+            Health::new((PUNCHES_TO_KILL.0 + rng.pick(PUNCHES_TO_KILL.1 - PUNCHES_TO_KILL.0 + 1)) as f32 * crate::melee::PUNCH_DAMAGE),
         ));
     }
+}
+
+/// Pedestrian sprites, made once: walking and knocked down, per look.
+#[derive(Resource)]
+struct Looks {
+    walk: Vec<Handle<StandardMaterial>>,
+    down: Vec<Handle<StandardMaterial>>,
+    frames: [Handle<Mesh>; 4],
+    /// 48x48 quad for lying on the ground.
+    lying: Handle<Mesh>,
+}
+
+/// Knocked down by a punch from `by`: lying still for `left` more seconds, then up and running.
+#[derive(Component)]
+pub struct Down {
+    pub left: f32,
+    by: Entity,
 }
 
 /// Running away from `from` (a point on the ground) for `left` more seconds.
@@ -185,7 +207,7 @@ fn wander(
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
     cars: Query<&Car>,
-    mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), Without<Dead>>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), (Without<Dead>, Without<Down>)>,
 ) {
     let dt = time.delta_secs();
     let map = &map.map;
@@ -244,14 +266,14 @@ fn run_over(
     driving: Res<Driving>,
     player: Single<Entity, With<crate::common::Player>>,
     cars: Query<(Entity, &Car), Without<Sinking>>,
-    pedestrians: Query<(Entity, &Pedestrian), Without<Dead>>,
+    pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
     mut damage: MessageWriter<Damage>,
     mut crimes: MessageWriter<Crime>,
 ) {
-    for (e, p) in &pedestrians {
+    for (e, p, h) in &pedestrians {
         let hit = cars.iter().find(|(_, c)| c.speed().abs() > RUN_OVER_SPEED && c.covers(p.pos.xz(), PERSON_RADIUS));
         if let Some((car, _)) = hit {
-            damage.write(Damage { target: e, amount: PEDESTRIAN_HEALTH, source: Some(car) });
+            damage.write(Damage { target: e, amount: h.max, source: Some(car) });
             if driving.0 == Some(car) {
                 crimes.write(Crime { by: *player, kind: CrimeKind::RunOver, at: p.pos });
             }
@@ -259,24 +281,74 @@ fn run_over(
     }
 }
 
-/// Health at 0 (run over, blown up, later shot): dead.
+/// Health at 0 (run over, blown up, shot, punched): dead. A punch this frame did it: beaten.
+#[allow(clippy::too_many_arguments)]
 fn die(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut died: MessageWriter<Died>,
+    mut punches: MessageReader<Punched>,
     pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
 ) {
+    let punched: Vec<Entity> = punches.read().map(|p| p.target).collect();
     for (e, p, h) in &pedestrians {
         if h.hp <= 0.0 {
-            kill(&mut commands, &assets, &mut meshes, &mut materials, e, p);
+            let sprite = if punched.contains(&e) { "beaten" } else { "dead" };
+            kill(&mut commands, &assets, &mut meshes, &mut materials, e, p, sprite);
             died.write(Died { entity: e, source: None });
         }
     }
 }
 
-/// Lies still where it was, on `<look>_dead.png` (48x48, with blood).
+/// Punched and still alive: falls down (again: the time starts over).
+fn knock_down(
+    mut commands: Commands,
+    looks: Res<Looks>,
+    mut rng: ResMut<Rng>,
+    mut punches: MessageReader<Punched>,
+    pedestrians: Query<(&Pedestrian, &Health), Without<Dead>>,
+) {
+    for hit in punches.read() {
+        let Ok((p, h)) = pedestrians.get(hit.target) else { continue };
+        if h.hp > 0.0 {
+            commands.entity(hit.target).remove::<(Walk, Panic)>().insert((
+                Down { left: rng.range(DOWN_TIME.0, DOWN_TIME.1), by: hit.by },
+                Mesh3d(looks.lying.clone()),
+                MeshMaterial3d(looks.down[p.look].clone()),
+            ));
+        }
+    }
+}
+
+/// Lying down long enough: back on their feet and running away from whoever punched them.
+fn get_up(
+    mut commands: Commands,
+    time: Res<Time>,
+    looks: Res<Looks>,
+    mut rng: ResMut<Rng>,
+    mut pedestrians: Query<(Entity, &Pedestrian, &mut Down), Without<Dead>>,
+    places: Query<&Transform>,
+) {
+    for (e, p, mut down) in &mut pedestrians {
+        down.left -= time.delta_secs();
+        if down.left > 0.0 {
+            continue;
+        }
+        // ponytail: from where the puncher is now; just away from where they lie if they're gone
+        let from = places.get(down.by).map_or(p.pos.xz() - forward(p.heading), |t| t.translation.xz());
+        commands.entity(e).remove::<Down>().insert((
+            Walk { frames: looks.frames.clone(), walked: 0.0, moving: false },
+            Mesh3d(looks.frames[0].clone()),
+            MeshMaterial3d(looks.walk[p.look].clone()),
+            Panic { from, left: rng.range(PANIC_TIME.0, PANIC_TIME.1) },
+        ));
+    }
+}
+
+/// Lies still where it was, on `<look>_<sprite>.png` (48x48): `dead` (run over, with blood) or
+/// `beaten`.
 fn kill(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -284,14 +356,15 @@ fn kill(
     materials: &mut Assets<StandardMaterial>,
     e: Entity,
     p: &Pedestrian,
+    sprite: &str,
 ) {
     let name = PEDESTRIAN_SPRITES[p.look];
     let mut body = commands.entity(e);
-    body.insert(Dead).remove::<Walk>();
-    if std::path::Path::new(&format!("assets/textures/{name}_dead.png")).exists() {
+    body.insert(Dead).remove::<(Walk, Down, Panic)>();
+    if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {
         body.insert((
             Mesh3d(meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0))),
-            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_dead.png"))))),
+            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_{sprite}.png"))))),
         ));
     } else {
         // ponytail: placeholder for a look without a dead sprite
