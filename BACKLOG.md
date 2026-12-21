@@ -8,6 +8,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/carjacking` (after `fix/start-position`, which owns `player.rs`): taking a car with a driver in it throws the driver out.
+  - Flag: a `Driver` component on cars that have someone at the wheel: every AI-driven car, and parked cars only if the map says so (`CarSpawn.driver`, `#[serde(default)]`, settable in the editor). Police cars have one too.
+  - Pressing E at an occupied car plays a short carjacking. The player steps to the driver's door. The driver is pulled out and lands on the ground beside the car, reusing the knocked-down state from punching (`Down`, the `_down` sprite). They get up after a moment and flee, or, if it's a police car, they fight back or call for backup. Then the player gets in.
+  - The game's controls are blocked during that half second or so. The jacked driver becomes a normal pedestrian, and it counts as `CrimeKind::CarTheft` (plus Assault for the throw-out).
+  - Check: a scenario that jacks an AI car. The driver ends up outside as a pedestrian that later runs, and the player drives the car.
+
 - `feat/parking-ai` (after `feat/traffic-lanes`): AI drivers now and then pull into a free bay (`parking::nearest_free_bay`), stay a while, and pull out again.
 - `feat/garage` (after `feat/pickups`, which brings money): a garage to repair and upgrade cars.
   - Where: a building with a garage door, marked in the map as a special area (a block surface or flag, e.g. `Surface::Garage`, placed in the editor). Driving into it stops the car and opens a menu (bevy_ui, keyboard-driven).
