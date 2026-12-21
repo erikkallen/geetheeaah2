@@ -1,6 +1,7 @@
 """Generate simple top-down textures into assets/textures.
 
-Sprites face up (north): cars 32x64, people 32x32. Tiles are 128x128 and seamless.
+Sprites face up (north): cars 32x64, trucks 40x96, motorbikes 16x40, people 32x32 (dead 48x48), pickups and blood 64x64.
+Tiles and map objects (trees, lamps, phones) are 128x128; tiles are seamless.
 Usage: python3 tools/gen_textures.py [out_dir] [preview.png]
 """
 import random, sys
@@ -15,6 +16,11 @@ random.seed(7)
 
 def save(img, name, size):
     img.resize(size, Image.LANCZOS).save(OUT / f"{name}.png")
+
+
+def canvas(w, h):
+    img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    return img, ImageDraw.Draw(img)
 
 
 def noise_tile(base, var, n):
@@ -192,6 +198,41 @@ def person(name, shirt, hair, skin=(230, 190, 150), cap=None):
     for i, step in enumerate(WALK):
         sheet.paste(person_frame(shirt, hair, skin, cap, step), (32 * i, 0))
     sheet.save(OUT / f"{name}_walk.png")
+    dead(name, shirt, hair, skin, cap)
+
+
+BLOOD, BLOOD_DARK = (130, 10, 12), (85, 5, 8)
+
+
+def blood_pool(d, rng, cx, cy, r, scale=S):
+    """Irregular splat of overlapping blobs around (cx, cy), radius ~r; dark rim, wet centre."""
+    blobs = [(cx + rng.uniform(-r, r) * 0.6, cy + rng.uniform(-r, r) * 0.6, r * rng.uniform(0.35, 0.6)) for _ in range(9)]
+    blobs += [(cx + rng.uniform(-r, r), cy + rng.uniform(-r, r), r * rng.uniform(0.06, 0.12)) for _ in range(7)]  # droplets
+    for grow, col in ((1, BLOOD_DARK), (0.8, BLOOD)):
+        for x, y, br in blobs:
+            br *= grow
+            d.ellipse([(x - br) * scale, (y - br) * scale, (x + br) * scale, (y + br) * scale], fill=col)
+    x, y, br = blobs[0]
+    d.ellipse([(x - br * 0.3) * scale, (y - br * 0.4) * scale, x * scale, (y - br * 0.1) * scale], fill=(175, 40, 40))  # shine
+
+
+def dead(name, shirt, hair, skin, cap):
+    """<name>_dead.png (48x48): run over and splayed flat on a blood pool, a tyre print across."""
+    rng = random.Random(name)  # own stream: doesn't shift the tiles' noise
+    img, d = canvas(48, 48)
+    blood_pool(d, rng, 24, 25, 15)
+    dark = tuple(int(c * 0.6) for c in shirt)
+    limbs = ((16, 18, 5, 10), (32, 18, 43, 13), (19, 30, 12, 43), (29, 30, 38, 41))  # arms out, legs apart
+    for i, (x0, y0, x1, y1) in enumerate(limbs):
+        d.line([(x0 * S, y0 * S), (x1 * S, y1 * S)], fill=shirt if i < 2 else (50, 50, 70), width=4 * S)
+        hx, hy = x1, y1
+        d.ellipse([(hx - 2) * S, (hy - 2) * S, (hx + 2) * S, (hy + 2) * S], fill=skin if i < 2 else (35, 30, 30))
+    d.ellipse([13 * S, 17 * S, 35 * S, 31 * S], fill=shirt, outline=dark, width=S)  # torso, flattened wide
+    d.ellipse([27 * S, 7 * S, 37 * S, 16 * S], fill=skin)  # head lolled to the side
+    d.chord([27 * S, 7 * S, 37 * S, 16 * S], 200, 20, fill=cap or hair)
+    for y in range(4, 46, 4):  # bloody tyre print across the body
+        d.rectangle([(9 + y // 6) * S, y * S, (16 + y // 6) * S, (y + 2) * S], fill=(70, 4, 6, 190))
+    save(img, f"{name}_dead", (48, 48))
 
 
 person("player", (30, 160, 90), (40, 30, 20), cap=(220, 60, 40))
@@ -235,6 +276,230 @@ def tree(name, leaf, pine=False):
 
 tree("tree", (70, 140, 55))
 tree("pine", (40, 105, 60), pine=True)
+
+
+# --- vehicles (facing up, 32px = one car width) ---
+GLASS, TYRE = (40, 55, 75), (25, 25, 25)
+
+
+def r(d, box, rad=0, **kw):  # rounded rect in unscaled pixels
+    d.rounded_rectangle([v * S for v in box], rad * S, **kw)
+
+
+def lights(d, xs, front, back, w=4):
+    for hx in xs:
+        r(d, (hx, front, hx + w, front + 2), 1, fill=(255, 245, 190))
+        r(d, (hx, back, hx + w, back + 1), fill=(200, 30, 30))
+
+
+def truck(name, cab, box):  # 40x96: cab in front, cargo box behind
+    img, d = canvas(40, 96)
+    for wx in (2, 34):
+        for wy in (10, 58, 72, 84):
+            r(d, (wx, wy, wx + 4, wy + 9), 1, fill=TYRE)
+    r(d, (5, 2, 35, 26), 5, fill=cab, outline=tuple(int(c * 0.6) for c in cab), width=1)
+    r(d, (8, 6, 32, 12), 2, fill=GLASS)
+    r(d, (3, 28, 37, 94), 1, fill=box, outline=tuple(int(c * 0.7) for c in box), width=1)
+    for y in range(34, 92, 8):  # roof ribs
+        d.line([(5 * S, y * S), (35 * S, y * S)], fill=tuple(int(c * 0.85) for c in box), width=S)
+    lights(d, (7, 29), 2, 93)
+    save(img, name, (40, 96))
+
+
+def sports(name, body):  # 32x64: low, wide, long bonnet, racing stripes
+    img, d = canvas(32, 64)
+    for wx in (2, 26):
+        for wy in (10, 44):
+            r(d, (wx, wy, wx + 4, wy + 11), 1, fill=TYRE)
+    d.polygon([(v[0] * S, v[1] * S) for v in ((10, 2), (22, 2), (28, 12), (28, 58), (24, 62), (8, 62), (4, 58), (4, 12))],
+              fill=body, outline=tuple(int(c * 0.6) for c in body))
+    r(d, (8, 24, 24, 32), 3, fill=GLASS)
+    r(d, (9, 32, 23, 44), 2, fill=tuple(int(c * 0.8) for c in body))
+    r(d, (9, 44, 23, 48), 1, fill=GLASS)
+    for sx in (13, 17):  # stripes
+        d.rectangle([sx * S, 2 * S, (sx + 2) * S, 24 * S], fill=(240, 240, 240))
+        d.rectangle([sx * S, 48 * S, (sx + 2) * S, 62 * S], fill=(240, 240, 240))
+    r(d, (6, 59, 26, 61), fill=(30, 30, 30))  # spoiler
+    lights(d, (6, 22), 3, 57)
+    save(img, name, (32, 64))
+
+
+def old_car(name, body):  # 32x64: round fenders, chrome bumpers, split windshield
+    img, d = canvas(32, 64)
+    for wx in (2, 26):
+        for wy in (12, 44):
+            r(d, (wx, wy, wx + 4, wy + 9), 2, fill=TYRE)
+    for fy in (8, 40):  # fenders bulge over the wheels
+        d.ellipse([3 * S, fy * S, 29 * S, (fy + 18) * S], fill=body)
+    r(d, (6, 3, 26, 61), 8, fill=body, outline=tuple(int(c * 0.6) for c in body), width=S)
+    r(d, (8, 20, 15, 26), 2, fill=GLASS)
+    r(d, (17, 20, 24, 26), 2, fill=GLASS)
+    r(d, (8, 26, 24, 42), 4, fill=tuple(min(255, int(c * 1.15)) for c in body))
+    r(d, (9, 42, 23, 46), 2, fill=GLASS)
+    for y in (1, 61):
+        r(d, (5, y, 27, y + 2), 1, fill=(205, 210, 215))  # chrome bumpers
+    for hx in (7, 21):
+        d.ellipse([hx * S, 4 * S, (hx + 4) * S, 8 * S], fill=(255, 245, 190))
+    save(img, name, (32, 64))
+
+
+def motorbike(name, body):  # 16x40: two wheels in line, tank, seat, handlebar
+    img, d = canvas(16, 40)
+    r(d, (6, 1, 10, 11), 2, fill=TYRE)
+    r(d, (6, 29, 10, 39), 2, fill=TYRE)
+    d.line([(1 * S, 10 * S), (15 * S, 10 * S)], fill=(60, 60, 60), width=2 * S)  # handlebar
+    for gx in (0, 13):
+        r(d, (gx, 9, gx + 3, 11), 1, fill=(20, 20, 20))
+    d.ellipse([4 * S, 11 * S, 12 * S, 21 * S], fill=body, outline=tuple(int(c * 0.6) for c in body))  # tank
+    r(d, (5, 20, 11, 31), 2, fill=(30, 28, 28))  # seat
+    d.ellipse([6 * S, 3 * S, 10 * S, 6 * S], fill=(255, 245, 190))
+    r(d, (6, 32, 10, 33), fill=(200, 30, 30))
+    save(img, name, (16, 40))
+
+
+truck("truck_cargo", (230, 230, 230), (190, 120, 50))
+truck("truck_blue", (40, 80, 190), (200, 200, 205))
+sports("car_sport", (220, 30, 30))
+sports("car_sport_yellow", (240, 200, 20))
+old_car("car_old", (120, 170, 160))
+old_car("car_old_cream", (225, 210, 170))
+motorbike("motorbike", (30, 30, 35))
+motorbike("motorbike_red", (200, 40, 40))
+
+
+# --- map objects (T x T top views, transparent, like tree_top) ---
+def obj(draw, name, px=T):
+    img, d = canvas(px, px)
+    draw(d)
+    save(img, name, (px, px))
+
+
+def phone_booth(d):  # square booth roof: red with a white phone sign, door on the south side
+    r(d, (20, 20, 108, 108), 6, fill=(150, 20, 20))
+    r(d, (26, 26, 102, 102), 4, fill=(200, 35, 35))
+    r(d, (40, 104, 88, 112), 2, fill=GLASS)  # door glass peeks out
+    r(d, (44, 54, 84, 74), 4, fill=(245, 245, 245))
+    d.arc([50 * S, 50 * S, 78 * S, 68 * S], 200, 340, fill=(200, 35, 35), width=4 * S)  # handset
+    for hx in (49, 73):
+        r(d, (hx, 60, hx + 6, 66), 2, fill=(200, 35, 35))
+
+
+def phone_pole(d):  # wall-mounted payphone hood, open on the south side
+    d.pieslice([24 * S, 24 * S, 104 * S, 104 * S], 180, 360, fill=(60, 120, 200))
+    d.pieslice([34 * S, 34 * S, 94 * S, 94 * S], 180, 360, fill=(80, 150, 230))
+    r(d, (50, 50, 78, 64), 3, fill=(50, 50, 55))  # phone unit
+    r(d, (54, 53, 74, 58), 1, fill=(160, 200, 160))  # display
+
+
+def street_light(d):  # post at the centre (= object position), arm reaching north to the lamp head
+    d.ellipse([40 * S, 4 * S, 88 * S, 52 * S], fill=(255, 230, 150, 50))  # glow
+    d.ellipse([50 * S, 14 * S, 78 * S, 42 * S], fill=(255, 240, 180, 90))
+    r(d, (60, 30, 68, 66), 3, fill=(70, 75, 80))  # arm
+    r(d, (54, 16, 74, 40), 6, fill=(60, 65, 70), outline=(40, 42, 45), width=1)
+    r(d, (58, 20, 70, 36), 4, fill=(255, 240, 180))
+    d.ellipse([58 * S, 58 * S, 70 * S, 70 * S], fill=(50, 52, 56))  # post top
+
+
+def double_light(d):  # two heads on a T-bar over a median
+    r(d, (24, 60, 104, 68), 3, fill=(70, 75, 80))
+    for hx in (14, 94):
+        r(d, (hx, 52, hx + 20, 76), 6, fill=(60, 65, 70), outline=(40, 42, 45), width=1)
+        r(d, (hx + 4, 56, hx + 16, 72), 4, fill=(255, 240, 180))
+    d.ellipse([58 * S, 58 * S, 70 * S, 70 * S], fill=(50, 52, 56))
+
+
+obj(phone_booth, "phone_booth")
+obj(phone_pole, "phone_pole")
+obj(street_light, "street_light")
+obj(double_light, "street_light_double")
+
+
+# --- pickups (64x64, on the ground; gun points up) ---
+METAL, DARK, WOOD = (90, 95, 100), (35, 37, 40), (130, 85, 50)
+
+
+def pickup(draw, name):
+    img, d = canvas(64, 64)
+    d.ellipse([4 * S, 4 * S, 60 * S, 60 * S], fill=(255, 220, 60, 70))  # glow so it reads as an item
+    draw(d)
+    save(img, name, (64, 64))
+
+
+def pistol(d):
+    r(d, (29, 10, 35, 40), 1, fill=METAL, outline=DARK, width=1)  # slide
+    r(d, (27, 36, 37, 54), 2, fill=DARK)  # grip
+    d.ellipse([30 * S, 36 * S, 38 * S, 44 * S], outline=DARK, width=S)  # trigger guard
+
+
+def shotgun(d):
+    r(d, (30, 4, 34, 34), 1, fill=METAL, outline=DARK, width=1)  # barrel
+    r(d, (29, 14, 35, 26), 1, fill=WOOD)  # pump
+    r(d, (28, 32, 36, 42), 1, fill=DARK)  # receiver
+    d.polygon([(v[0] * S, v[1] * S) for v in ((28, 42), (36, 42), (38, 60), (26, 60))], fill=WOOD)  # stock
+
+
+def smg(d):
+    r(d, (30, 8, 34, 20), 1, fill=METAL)  # barrel
+    r(d, (27, 18, 37, 40), 2, fill=DARK, outline=METAL, width=1)
+    r(d, (37, 22, 47, 27), 1, fill=DARK)  # side magazine
+    r(d, (29, 40, 35, 52), 1, fill=METAL)  # wire stock
+    d.line([(26 * S, 52 * S), (38 * S, 52 * S)], fill=METAL, width=2 * S)
+
+
+def ammo(d):
+    r(d, (18, 20, 46, 44), 3, fill=(80, 100, 50), outline=(50, 65, 30), width=1)
+    r(d, (22, 28, 42, 36), 1, fill=(220, 190, 70))
+    for bx in (25, 30, 35):
+        r(d, (bx, 29, bx + 3, 35), 1, fill=(180, 120, 40))
+
+
+pickup(pistol, "gun_pistol")
+pickup(shotgun, "gun_shotgun")
+pickup(smg, "gun_smg")
+pickup(ammo, "ammo")
+
+
+# --- blood pools (64x64, flat on the ground) ---
+for i in range(1, 4):
+    img, d = canvas(64, 64)
+    blood_pool(d, random.Random(f"blood{i}"), 32, 32, 14 + 4 * i)
+    save(img, f"blood_{i}", (64, 64))
+
+
+# --- coast and marina (appended last so earlier textures keep their noise) ---
+sand = noise_tile((222, 200, 150, 255), 14, 6000)
+sand.save(OUT / "sand.png")
+
+planks = noise_tile((150, 105, 65, 255), 12, 5000)  # boards run north-south; seams wrap so it tiles
+d = ImageDraw.Draw(planks)
+for i, x in enumerate(range(0, T, 16)):
+    d.line([(x, 0), (x, T - 1)], fill=(90, 60, 35))
+    y = (i * 37) % T  # staggered board ends
+    d.line([(x, y), (x + 15, y)], fill=(100, 68, 40))
+    for nx in (x + 4, x + 11):  # nails
+        planks.putpixel((nx, (y + 3) % T), (60, 55, 50, 255))
+planks.save(OUT / "planks.png")
+
+
+def boat(name, hull, deck, sail=False):  # 40x96, bow up
+    img, d = canvas(40, 96)
+    bow = [(20, 2), (32, 22), (35, 40), (35, 88), (31, 94), (9, 94), (5, 88), (5, 40), (8, 22)]
+    d.polygon([(x * S, y * S) for x, y in bow], fill=hull, outline=tuple(int(c * 0.6) for c in hull))
+    d.polygon([(x * S, y * S) for x, y in ((20, 8), (29, 24), (31, 40), (31, 86), (9, 86), (9, 40), (11, 24))], fill=deck)
+    if sail:
+        d.line([(20 * S, 20 * S), (20 * S, 80 * S)], fill=(90, 90, 95), width=2 * S)  # boom
+        d.polygon([(20 * S, 22 * S), (31 * S, 70 * S), (20 * S, 78 * S)], fill=(245, 245, 240), outline=(200, 200, 200))
+        d.ellipse([18 * S, 34 * S, 22 * S, 38 * S], fill=(70, 70, 75))  # mast
+    else:
+        r(d, (11, 40, 29, 60), 3, fill=(235, 235, 235), outline=(170, 170, 170), width=1)  # cabin
+        r(d, (13, 42, 27, 48), 2, fill=GLASS)
+        r(d, (14, 88, 26, 95), 1, fill=(40, 40, 45))  # outboard motor
+    save(img, name, (40, 96))
+
+
+boat("boat_motor", (240, 240, 245), (190, 150, 100))
+boat("boat_motor_blue", (40, 80, 170), (220, 210, 190))
+boat("boat_sail", (230, 230, 225), (170, 130, 90), sail=True)
 
 if len(sys.argv) > 2:  # optional contact sheet for eyeballing
     files = sorted(OUT.glob("*.png"))
