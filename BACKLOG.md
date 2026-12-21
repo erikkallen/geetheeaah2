@@ -8,18 +8,28 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/carjacking` (after `fix/start-position`, which owns `player.rs`): taking a car with a driver in it throws the driver out.
+- `feat/carjacking` (after `feat/test-maps`, which adds a helper to spawn a pedestrian): taking a car with a driver in it throws the driver out.
   - Flag: a `Driver` component on cars that have someone at the wheel: every AI-driven car, and parked cars only if the map says so (`CarSpawn.driver`, `#[serde(default)]`, settable in the editor). Police cars have one too.
   - Pressing E at an occupied car plays a short carjacking. The player steps to the driver's door. The driver is pulled out and lands on the ground beside the car, reusing the knocked-down state from punching (`Down`, the `_down` sprite). They get up after a moment and flee, or, if it's a police car, they fight back or call for backup. Then the player gets in.
   - The game's controls are blocked during that half second or so. The jacked driver becomes a normal pedestrian, and it counts as `CrimeKind::CarTheft` (plus Assault for the throw-out).
   - Check: a scenario that jacks an AI car. The driver ends up outside as a pedestrian that later runs, and the player drives the car.
-
 
 - `feat/8bit` (no dependencies; touches every texture group's output only): an 8-bit look, switchable with the normal look.
   - Texture tool: `python3 tools/gen_textures.py --8bit` also writes a pixelated set to `assets/textures_8bit/` (and an 8-bit `tiles_8bit.png` atlas, keeping the atlas gutters). Per image: scale down hard (tiles 128 px → 16-32 px, sprites by the same factor), reduce to a small fixed palette (about 32 colours; optional ordered dithering; transparency stays on/off), then either keep the small image (the game draws textures nearest-neighbour) or scale it back up nearest-neighbour. Try both; pick what looks best in the game.
   - Game: a graphics setting for which set to load (normal / 8-bit), switchable while playing with a key (F8) and in the editor with a checkbox; textures reload without restarting. One place resolves texture paths (`textures/` or `textures_8bit/`), so features don't care.
   - Later, if wanted: render the frame at low resolution and scale it up (pixelates the 3D walls and shadows too).
   - Check: a scenario that takes a screenshot in each mode.
+
+- `fix/speeds` (after the two above): cars and the player move far too fast. Retune walking, running and every vehicle kind (`assets/defs/vehicles.json`, `player.rs`), and the AI cruise speeds to match. Check that the speeds feel right at the play camera's zoom; the scenarios still pass.
+- `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`): you can get away from the police.
+  - Police only know where you are when one of them sees you: line of sight from a car or officer (`map::raycast`, about 8 cells; more for a car on the same road). Otherwise they go to your last known position and search around it (search patrol) instead of homing in from anywhere on the map.
+  - Cooldown: not seen for 20 s, the HUD stars blink; 10 s more unseen, one star goes. At 5 stars they never stop looking.
+  - Outrunning: a fast car (sports car, upgraded engine) can lose a police car (police cars stay below the fastest cars' top speed).
+  - Check: scenarios for losing them by hiding (stars blink, then drop), and that at 5 stars they don't.
+- `feat/stamina` (after `fix/speeds`; `player.rs`, `police.rs`, `hud.rs`, `pickups.rs`): officers on foot run as fast as the player walks, so you only get away by running, and running uses stamina: a stamina bar in the HUD that drains while running and refills while walking or standing. A pill pickup gives a burst of stamina (and a texture for it). Pedestrians run slightly slower than the player, so you can catch them to punch.
+- `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
+- `feat/crash-damage` (`damage.rs`, `vehicles.rs`, `decorations`): cars get hurt by every real bump, counted per hit: the 1st hit shows dents, the 3rd or 4th a small flame, the 6th a big flame, and 3 s later it explodes. Applies to bumps into walls, objects and other cars (light touches below a minimum speed don't count). Trash cans (and other light street decorations, e.g. bins, newspaper boxes, bollards?) can be knocked over and destroyed by a car: they fly off / fall over, leave litter, and don't stop the car.
+- `feat/pickups-map` (`tools/gen_map.py`, `pickups.rs`): the generator places pickups on the map (health, armor, guns, ammo, pills, some cash) in sensible spots: parks, alleys, roofs reachable by stairs or ramps. Pickups bob up and down and glow softly so they catch the eye.
 
 ## In progress
 
