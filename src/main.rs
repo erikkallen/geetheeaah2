@@ -11,6 +11,7 @@ mod hud;
 mod map;
 mod pedestrians;
 mod player;
+mod police;
 mod scenario;
 mod schedule;
 mod sprite;
@@ -52,6 +53,7 @@ fn main() {
             world::WorldPlugin,
             camera::CameraPlugin,
             hud::HudPlugin,
+            police::PolicePlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run();

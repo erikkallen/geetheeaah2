@@ -6,7 +6,7 @@
 
 use crate::AppState;
 use crate::common::{Driving, Rng, Wanted};
-use crate::events::{Crime, Damage, Died, Exploded, ShotFired};
+use crate::events::{Busted, Crime, Damage, Died, Exploded, ShotFired};
 use bevy::prelude::*;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +56,7 @@ impl Plugin for CorePlugin {
         .add_message::<Died>()
         .add_message::<Exploded>()
         .add_message::<ShotFired>()
-        .add_message::<Crime>();
+        .add_message::<Crime>()
+        .add_message::<Busted>();
     }
 }

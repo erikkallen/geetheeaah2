@@ -13,7 +13,7 @@ import importlib, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "textures"))
-GROUPS = ["tiles", "buildings", "cars", "people", "trees", "vehicles", "props", "pickups", "blood", "coast", "damage"]
+GROUPS = ["tiles", "buildings", "cars", "people", "trees", "vehicles", "props", "pickups", "blood", "coast", "damage", "police"]
 
 for group in GROUPS:
     importlib.import_module(group)

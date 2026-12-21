@@ -58,3 +58,10 @@ pub enum CrimeKind {
     /// Killed someone.
     Murder,
 }
+
+/// The police caught `player`: they are back at the respawn point, on foot, not wanted and
+/// without a weapon (police.rs). For the HUD to show "BUSTED".
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Busted {
+    pub player: Entity,
+}

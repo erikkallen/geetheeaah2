@@ -7,7 +7,7 @@
 
 use crate::AppState;
 use crate::common::{Car, Driving, Health, InPlay, Player, Wanted, Weapon};
-use crate::events::Died;
+use crate::events::{Busted, Died};
 use crate::schedule::Stage;
 use bevy::prelude::*;
 
@@ -174,6 +174,7 @@ fn speed(driving: Res<Driving>, cars: Query<&Car>, mut q: Query<(&mut Text, &mut
 fn message(
     time: Res<Time>,
     mut died: MessageReader<Died>,
+    mut busted: MessageReader<Busted>,
     player: Query<Entity, With<Player>>,
     mut q: Query<(&mut HudMessage, &mut Text, &mut Visibility)>,
 ) {
@@ -182,7 +183,10 @@ fn message(
         m.left = MESSAGE_SECS;
         text.0 = "WASTED".into();
     }
-    // TODO(police): show BUSTED on events::Busted
+    if busted.read().count() > 0 {
+        m.left = MESSAGE_SECS;
+        text.0 = "BUSTED".into();
+    }
     m.left -= time.delta_secs();
     *vis = if m.left > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
 }
