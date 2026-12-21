@@ -53,6 +53,7 @@ fn main() -> AppExit {
         }))
         .add_plugins(EguiPlugin::default())
         .init_state::<AppState>()
+        .init_resource::<common::SpawnSettings>()
         .insert_resource(defs::Defs::load(defs::DEFS_DIR).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_DIR)))
         // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
         .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))

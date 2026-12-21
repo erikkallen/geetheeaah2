@@ -391,6 +391,7 @@ fn dispatch(
     map: Res<MapRes>,
     defs: Res<Defs>,
     wanted: Res<Wanted>,
+    settings: Res<crate::common::SpawnSettings>,
     mut heat: ResMut<Heat>,
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
@@ -402,7 +403,8 @@ fn dispatch(
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
-    let needed = if wanted.level == 0 { PATROL_CARS } else { wanted_cars(wanted.level) };
+    let patrols = if settings.police_patrols { PATROL_CARS } else { 0 };
+    let needed = if wanted.level == 0 { patrols } else { wanted_cars(wanted.level) };
     let mut active = 0;
     for (e, c, mut p, wreck, sinking, patrolling) in &mut police {
         // out = its officers are out, standing or lying; a car with only dead ones stays empty

@@ -14,6 +14,11 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, EguiTextureHandle, egui};
 
 pub const MAP_FILE: &str = "assets/map.ron";
 
+/// The map file to load at startup instead of `MAP_FILE` (scenarios pick a test map with it).
+// ponytail: only setup reads it; the editor's Save/Load buttons stay on MAP_FILE
+#[derive(Resource)]
+pub struct MapFile(pub String);
+
 pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
@@ -203,6 +208,7 @@ fn setup(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    file: Option<Res<MapFile>>,
 ) {
     let atlas = assets.load("tiles.png");
     let mut names: Vec<String> = std::fs::read_dir("assets/textures")
@@ -214,8 +220,9 @@ fn setup(
         .collect();
     names.sort();
     let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
-    let (map, status) = match Map::load(MAP_FILE) {
-        Ok(m) => (m, format!("loaded {MAP_FILE}")),
+    let path = file.map_or(MAP_FILE.to_string(), |f| f.0.clone());
+    let (map, status) = match Map::load(&path) {
+        Ok(m) => (m, format!("loaded {path}")),
         Err(_) => (Map::default(), "new map".into()),
     };
     // start over the middle of the map
