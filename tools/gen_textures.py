@@ -161,20 +161,37 @@ car("car_black", (45, 45, 50), roof=(70, 70, 78))
 
 
 # --- people (32x32, facing up) ---
-def person(name, shirt, hair, skin=(230, 190, 150), cap=None):
+def person_frame(shirt, hair, skin, cap, step):
+    """One frame; step -1..1 moves the left foot forward/back, right foot and arms opposite."""
     w = 32 * S
     img = Image.new("RGBA", (w, w), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    for ax in (6 * S, 22 * S):  # arms/hands
-        d.ellipse([ax, 13 * S, ax + 4 * S, 21 * S], fill=shirt)
-        d.ellipse([ax, 9 * S, ax + 4 * S, 13 * S], fill=skin)
+    for fx, sgn in ((11, -1), (17, 1)):  # shoes, under the body
+        fy = 15 + sgn * step * 5
+        d.ellipse([fx * S, fy * S, (fx + 4) * S, (fy + 6) * S], fill=(35, 30, 30))
+    for ax, sgn in ((6, 1), (22, -1)):  # arms swing against the feet
+        ay = sgn * step * 2
+        d.ellipse([ax * S, (13 + ay) * S, (ax + 4) * S, (21 + ay) * S], fill=shirt)
+        d.ellipse([ax * S, (9 + ay) * S, (ax + 4) * S, (13 + ay) * S], fill=skin)
     d.ellipse([8 * S, 12 * S, 24 * S, 22 * S], fill=shirt, outline=tuple(int(c * 0.6) for c in shirt), width=S)
     d.ellipse([11 * S, 10 * S, 21 * S, 20 * S], fill=skin)  # head
     d.chord([11 * S, 10 * S, 21 * S, 20 * S], 0, 180, fill=hair)  # hair on back half
     if cap:
         d.ellipse([11 * S, 10 * S, 21 * S, 20 * S], fill=cap)
         d.ellipse([13 * S, 7 * S, 19 * S, 13 * S], fill=tuple(int(c * 0.7) for c in cap))  # visor
-    save(img, name, (32, 32))
+    return img.resize((32, 32), Image.LANCZOS)
+
+
+WALK = (0, 1, 0, -1)  # frame order of the walk cycle: pass, left forward, pass, right forward
+
+
+def person(name, shirt, hair, skin=(230, 190, 150), cap=None):
+    """<name>.png = idle frame; <name>_walk.png = 4 frames of 32x32 side by side (128x32)."""
+    person_frame(shirt, hair, skin, cap, 0).save(OUT / f"{name}.png")
+    sheet = Image.new("RGBA", (32 * len(WALK), 32), (0, 0, 0, 0))
+    for i, step in enumerate(WALK):
+        sheet.paste(person_frame(shirt, hair, skin, cap, step), (32 * i, 0))
+    sheet.save(OUT / f"{name}_walk.png")
 
 
 person("player", (30, 160, 90), (40, 30, 20), cap=(220, 60, 40))
@@ -183,6 +200,41 @@ person("person_2", (200, 70, 140), (230, 200, 90), skin=(245, 210, 180))
 person("person_3", (240, 160, 40), (20, 20, 20), skin=(150, 100, 70))
 person("person_4", (120, 120, 120), (110, 60, 30), skin=(200, 150, 110))
 person("person_5", (150, 50, 50), (200, 200, 200), skin=(235, 195, 160))
+
+
+# --- trees (T x T, transparent background; for map blocks with alpha mask) ---
+def tree(name, leaf, pine=False):
+    w = T * S
+    dark, light = tuple(int(c * 0.7) for c in leaf), tuple(min(255, int(c * 1.25)) for c in leaf)
+    top = Image.new("RGBA", (w, w), (0, 0, 0, 0))  # seen from above: canopy
+    d = ImageDraw.Draw(top)
+    if pine:  # star of overlapping branch layers
+        for r, col in ((60, dark), (44, leaf), (26, light)):
+            d.regular_polygon((w / 2, w / 2, r * S), 8, rotation=22.5 * (r % 2), fill=col)
+    else:
+        for cx, cy, r in ((64, 64, 56), (44, 50, 30), (84, 52, 28), (60, 86, 30), (86, 80, 26)):
+            d.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=dark)
+        for cx, cy, r in ((52, 50, 22), (80, 56, 20), (62, 78, 22)):
+            d.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=leaf)
+        for cx, cy, r in ((48, 44, 9), (76, 50, 8), (58, 72, 9)):
+            d.ellipse([(cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S], fill=light)
+    top.resize((T, T), Image.LANCZOS).save(OUT / f"{name}_top.png")
+
+    side = Image.new("RGBA", (w, w), (0, 0, 0, 0))  # seen from the side: trunk + crown
+    d = ImageDraw.Draw(side)
+    d.rectangle([58 * S, 80 * S, 70 * S, (T - 1) * S], fill=(100, 70, 45))
+    if pine:
+        for y0, half, col in ((40, 46, dark), (14, 36, leaf), (-6, 24, light)):
+            d.polygon([(64 * S, (y0 + 4) * S), ((64 - half) * S, (y0 + 64) * S), ((64 + half) * S, (y0 + 64) * S)], fill=col)
+    else:
+        d.ellipse([10 * S, 6 * S, 118 * S, 96 * S], fill=dark)
+        d.ellipse([24 * S, 14 * S, 96 * S, 74 * S], fill=leaf)
+        d.ellipse([34 * S, 20 * S, 60 * S, 40 * S], fill=light)
+    side.resize((T, T), Image.LANCZOS).save(OUT / f"{name}_side.png")
+
+
+tree("tree", (70, 140, 55))
+tree("pine", (40, 105, 60), pine=True)
 
 if len(sys.argv) > 2:  # optional contact sheet for eyeballing
     files = sorted(OUT.glob("*.png"))
