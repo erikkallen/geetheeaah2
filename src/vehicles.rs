@@ -64,6 +64,9 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked {
             car.insert(crate::traffic::CarAi::new(pos, c.angle));
         }
+        if !c.parked || c.driver {
+            car.insert(crate::common::Driver);
+        }
     });
     e
 }

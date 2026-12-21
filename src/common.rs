@@ -135,6 +135,11 @@ pub struct Pedals {
 #[derive(Resource, Default)]
 pub struct Driving(pub Option<Entity>);
 
+/// Someone sits at the wheel (AI traffic, a police crew, a parked car the map says so of):
+/// taking the car means pulling them out first (player.rs).
+#[derive(Component)]
+pub struct Driver;
+
 /// Where the player comes back after dying.
 // ponytail: the start spot; a hospital object can take over later
 #[derive(Resource)]

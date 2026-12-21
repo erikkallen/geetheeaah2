@@ -284,7 +284,7 @@ fn burning(
             // one of each kind in a row north of the player, 2.5 cells apart
             for (i, def) in defs.vehicles.values().enumerate() {
                 let pos = player.pos + Vec3::new(i as f32 * 2.5 - 5.0, 0.0, -3.0);
-                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true });
+                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true, driver: false });
             }
         }
         1 => {
@@ -571,7 +571,7 @@ fn shooting(
             // a target of each kind, out of the way for now (moved into the line of fire later)
             let aside = p.pos + Vec3::new(0.0, 0.0, -6.0);
             spawn_pedestrian(&mut commands, aside, 0.0);
-            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true });
+            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false });
             let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
                 scenario.finish(&time, false, "no gun_smg pickup on the map".into());
                 return;
@@ -690,7 +690,7 @@ fn punching(
     match test.step {
         Punch::Settle if test.car.is_none() => {
             // a parked car and a pedestrian a few cells away; the steps below move them into place
-            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true };
+            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false };
             test.car = Some(spawn_car(&mut commands, car));
             test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
         }
