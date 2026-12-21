@@ -1,17 +1,17 @@
-//! The heads-up display in play mode: health bar and wanted stars (top left), the weapon and its
-//! ammo (top right), speed while driving (bottom right) and a big "WASTED" when the player dies.
+//! The heads-up display in play mode: health bar, armor bar (while wearing any), wanted stars
+//! (while wanted) and money (top left), the weapon and its ammo (top right), speed while driving
+//! (bottom right) and a big "WASTED" when the player dies.
 //!
 //! Plain bevy_ui, not egui (that's the editor's), spawned with `InPlay` so world.rs removes it
 //! when going back to the editor. Panels are dark and translucent so they read on the bright map,
 //! and absolutely positioned against the window corners so any window size works.
 //!
 //! Icons are textures from tools/textures/hud_icons.py (`textures/icon_<name>.png`). A row is
-//! `icon_row(icon_node(..), <bar or text>)`: copy the health row for armor, or make an
-//! "icon + text" row for money.
+//! `icon_row(icon_node(..), <bar or text>)`.
 
 use crate::AppState;
-use crate::common::{Car, Driving, Health, InPlay, Player, Wanted, Weapon};
-use crate::defs::Defs;
+use crate::common::{Armor, Car, Driving, Health, InPlay, Money, Player, Wanted, Weapon};
+use crate::defs::{Defs, PickupKind};
 use crate::events::{Busted, Died};
 use crate::schedule::Stage;
 use bevy::prelude::*;
@@ -24,6 +24,9 @@ const BAR_WIDTH: f32 = 200.0;
 const BAR_HEIGHT: f32 = 14.0;
 const BAR_EMPTY: Color = Color::srgb(0.25, 0.05, 0.05);
 const BAR_FULL: Color = Color::srgb(0.85, 0.15, 0.15);
+const ARMOR_EMPTY: Color = Color::srgb(0.08, 0.12, 0.25);
+const ARMOR_FULL: Color = Color::srgb(0.35, 0.55, 0.95);
+const MONEY_COLOR: Color = Color::srgb(0.55, 0.9, 0.5);
 /// On-screen size of an icon (the textures are 64x64).
 const ICON: f32 = 32.0;
 const MAX_STARS: u32 = 5;
@@ -51,6 +54,18 @@ pub struct HudStars;
 #[derive(Component)]
 pub struct HudHealthIcon;
 
+/// The armor row (icon and bar): `Display::None` while the player wears no armor.
+#[derive(Component)]
+pub struct HudArmorRow;
+
+/// The blue part of the armor bar; its width is the share of armor left.
+#[derive(Component)]
+pub struct HudArmor;
+
+/// The money text, e.g. "$ 1,250".
+#[derive(Component)]
+pub struct HudMoney;
+
 /// The weapon panel (top right): shown only while holding a weapon.
 #[derive(Component)]
 pub struct HudWeapon;
@@ -77,7 +92,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_hud)
-            .add_systems(Update, (health, stars, weapon, speed, message).in_set(Stage::Presentation));
+            .add_systems(Update, (health, armor, money, stars, weapon, speed, message).in_set(Stage::Presentation));
     }
 }
 
@@ -109,8 +124,23 @@ fn icon_row(icon: impl Bundle, content: impl Bundle) -> impl Bundle {
     (Node { align_items: AlignItems::Center, column_gap: px(6.0), ..default() }, children![icon, content])
 }
 
-fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>) {
-    // top left: health bar with the wanted stars under it
+/// A `BAR_WIDTH` bar: `marker` on the coloured part, which starts full.
+fn bar(marker: impl Component, empty: Color, full: Color) -> impl Bundle {
+    (
+        Node { width: px(BAR_WIDTH), height: px(BAR_HEIGHT), ..default() },
+        BackgroundColor(empty),
+        children![(marker, Node { width: percent(100.0), height: percent(100.0), ..default() }, BackgroundColor(full))],
+    )
+}
+
+/// The HUD icon of the pickups of `kind` (pickups.json), else `fallback`.
+fn kind_icon(defs: &Defs, kind: PickupKind, fallback: &str) -> String {
+    let icon = defs.pickups.values().find(|p| p.kind == kind).and_then(|p| p.icon.as_deref());
+    icon_path(icon.unwrap_or(fallback))
+}
+
+fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>) {
+    // top left: health bar, armor bar, the wanted stars and money under it
     commands.spawn((
         InPlay,
         Node {
@@ -124,13 +154,11 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>) {
         },
         BackgroundColor(PANEL),
         children![
-            icon_row(
-                (HudHealthIcon, icon_node(assets.load(icon_path("icon_health")))),
-                (
-                    Node { width: px(BAR_WIDTH), height: px(BAR_HEIGHT), ..default() },
-                    BackgroundColor(BAR_EMPTY),
-                    children![(HudHealth, Node { width: percent(100.0), height: percent(100.0), ..default() }, BackgroundColor(BAR_FULL))],
-                ),
+            icon_row((HudHealthIcon, icon_node(assets.load(icon_path("icon_health")))), bar(HudHealth, BAR_EMPTY, BAR_FULL)),
+            (
+                HudArmorRow,
+                Node { display: Display::None, ..default() },
+                children![icon_row(icon_node(assets.load(kind_icon(&defs, PickupKind::Armor, "icon_armor"))), bar(HudArmor, ARMOR_EMPTY, ARMOR_FULL))],
             ),
             (
                 HudStars,
@@ -138,6 +166,10 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>) {
                 TextFont::from_font_size(STAR_SIZE),
                 TextColor(STAR_ON),
                 children![(TextSpan::new(""), TextFont::from_font_size(STAR_SIZE), TextColor(STAR_OFF))],
+            ),
+            icon_row(
+                icon_node(assets.load(kind_icon(&defs, PickupKind::Money, "icon_money"))),
+                (HudMoney, Text::new(""), TextFont::from_font_size(TEXT_SIZE), TextColor(MONEY_COLOR)),
             ),
         ],
     ));
@@ -197,6 +229,19 @@ pub fn kmh(speed: f32) -> u32 {
     (speed.abs() * KMH_PER_UNIT).round() as u32
 }
 
+/// Money as the HUD shows it: "$ 1,250".
+pub fn money_text(amount: u32) -> String {
+    let digits = amount.to_string();
+    let mut out = String::from("$ ");
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn weapon_text(w: &Weapon) -> String {
     format!("{} {}", w.kind.to_uppercase(), w.ammo)
 }
@@ -206,8 +251,24 @@ fn health(player: Query<&Health, With<Player>>, mut bar: Query<&mut Node, With<H
     bar.width = percent(100.0 * (h.hp / h.max).clamp(0.0, 1.0));
 }
 
-fn stars(wanted: Res<Wanted>, mut q: Query<(&mut Text, &Children), With<HudStars>>, mut spans: Query<&mut TextSpan>) {
-    let Ok((mut text, children)) = q.single_mut() else { return };
+/// The armor bar shows only while there is armor left.
+fn armor(player: Query<Option<&Armor>, With<Player>>, mut row: Query<&mut Node, (With<HudArmorRow>, Without<HudArmor>)>, mut bar: Query<&mut Node, With<HudArmor>>) {
+    let (Ok(a), Ok(mut row), Ok(mut bar)) = (player.single(), row.single_mut(), bar.single_mut()) else { return };
+    let share = a.map_or(0.0, |a| (a.points / a.max).clamp(0.0, 1.0));
+    row.display = if share > 0.0 { Display::Flex } else { Display::None };
+    bar.width = percent(100.0 * share);
+}
+
+fn money(money: Res<Money>, mut text: Query<&mut Text, With<HudMoney>>) {
+    if let Ok(mut text) = text.single_mut() {
+        text.0 = money_text(money.0);
+    }
+}
+
+/// Wanted stars, lit and unlit; the row is gone while the police don't want the player.
+fn stars(wanted: Res<Wanted>, mut q: Query<(&mut Text, &mut Node, &Children), With<HudStars>>, mut spans: Query<&mut TextSpan>) {
+    let Ok((mut text, mut node, children)) = q.single_mut() else { return };
+    node.display = if wanted.level > 0 { Display::Flex } else { Display::None };
     let (on, off) = star_text(wanted.level);
     text.0 = on;
     if let Some(mut span) = children.first().and_then(|&c| spans.get_mut(c).ok()) {
@@ -282,5 +343,9 @@ mod tests {
         assert_eq!(kmh(7.0), 105);
         assert_eq!(kmh(-2.0), 30, "reversing reads positive");
         assert_eq!(weapon_text(&Weapon { kind: "pistol".into(), ammo: 12 }), "PISTOL 12");
+        assert_eq!(money_text(0), "$ 0");
+        assert_eq!(money_text(950), "$ 950");
+        assert_eq!(money_text(1250), "$ 1,250");
+        assert_eq!(money_text(1234567), "$ 1,234,567");
     }
 }

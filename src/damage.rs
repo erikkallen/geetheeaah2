@@ -4,7 +4,7 @@
 //! and hurts people (`Damage`); their owners decide what dying means. All numbers per vehicle
 //! kind: "damage" in assets/defs/vehicles.json.
 
-use crate::common::{Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Sinking};
+use crate::common::{Armor, Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Sinking};
 use crate::defs::{Damage as DamageDef, VehicleDef};
 use crate::events::{Damage, Exploded};
 use crate::schedule::Stage;
@@ -204,12 +204,21 @@ fn explode(
     }
 }
 
-/// Every `Damage` event comes off its target's health. What 0 means is up to the target's
-/// owner (pedestrians die, the player respawns, cars burn and explode).
-fn apply_damage(mut events: MessageReader<Damage>, mut health: Query<&mut Health>) {
+/// Armor takes `amount` of damage as far as its points go; returns what is left for health.
+fn absorb(armor: &mut Armor, amount: f32) -> f32 {
+    let taken = amount.min(armor.points).max(0.0);
+    armor.points -= taken;
+    amount - taken
+}
+
+/// Every `Damage` event comes off its target's armor first (if it wears any), then its health.
+/// What 0 health means is up to the target's owner (pedestrians die, the player respawns, cars
+/// burn and explode).
+fn apply_damage(mut events: MessageReader<Damage>, mut health: Query<(&mut Health, Option<&mut Armor>)>) {
     for d in events.read() {
-        if let Ok(mut h) = health.get_mut(d.target) {
-            h.hp = (h.hp - d.amount).max(0.0);
+        if let Ok((mut h, armor)) = health.get_mut(d.target) {
+            let amount = armor.map_or(d.amount, |mut a| absorb(&mut a, d.amount));
+            h.hp = (h.hp - amount).max(0.0);
         }
     }
 }
@@ -234,6 +243,16 @@ fn animate_effects(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity
 mod tests {
     use super::*;
     use crate::defs::{DEFS_DIR, Defs};
+
+    #[test]
+    fn armor_takes_damage_first() {
+        let mut armor = Armor { points: 30.0, max: 100.0 };
+        assert_eq!(absorb(&mut armor, 20.0), 0.0);
+        assert_eq!(armor.points, 10.0);
+        assert_eq!(absorb(&mut armor, 25.0), 15.0, "the rest goes through");
+        assert_eq!(armor.points, 0.0);
+        assert_eq!(absorb(&mut armor, 5.0), 5.0, "used up");
+    }
 
     #[test]
     fn crashes_hurt_but_only_fire_finishes_a_car() {

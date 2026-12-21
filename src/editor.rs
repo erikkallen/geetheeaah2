@@ -671,7 +671,7 @@ fn draw_cursor(ed: Res<Editor>, map: Res<MapRes>, mut gizmos: Gizmos) {
     }
 }
 
-/// A drawn map object; the index into `Map::objects` (weapons.rs hides picked-up items).
+/// A drawn map object; the index into `Map::objects` (pickups.rs hides picked-up items).
 #[derive(Component)]
 pub struct ObjectSprite(pub usize);
 
