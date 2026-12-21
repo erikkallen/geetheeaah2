@@ -9,7 +9,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## To do
 
 - `feat/parking-ai` (after `feat/traffic-lanes`): AI drivers now and then pull into a free bay (`parking::nearest_free_bay`), stay a while, and pull out again.
-- `feat/decorations-map` (after `feat/decorations` and `feat/parking`): the map generator places the decorations: aircon units, vents, water tanks and antennas on roofs; trash cans, mailboxes, benches, hydrants and bollards along the streets (off the driving lanes and doorways).
+- `feat/decorations-map` (ready): the map generator places the decorations: aircon units, vents, water tanks and antennas on roofs; trash cans, mailboxes, benches, hydrants and bollards along the streets (off the driving lanes and doorways).
 - `feat/garage` (after `feat/pickups`, which brings money): a garage to repair and upgrade cars.
   - Where: a building with a garage door, marked in the map as a special area (a block surface or flag, e.g. `Surface::Garage`, placed in the editor). Driving into it stops the car and opens a menu (bevy_ui, keyboard-driven).
   - Menu: repair (back to full health, removes dents and fire), and upgrades such as engine (speed and acceleration), brakes, grip, armour (more health, less crash damage), and a respray (new colour, which also lowers the wanted level). Each costs money.
@@ -25,12 +25,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/pickups`: health, armor, guns and ammo to pick up (coming back after a while), and money: dead pedestrians drop it, the HUD shows the total.
-- `feat/decorations`: street and rooftop decorations as map objects: textures and editor presets now; placing them in the generated map after `feat/parking` (which owns the generator).
 - `feat/traffic-lanes`: lane-following traffic AI.
 - `fix/start-position`: play starts outdoors in front of a building, facing the street.
 
 ## Done
 
+- `feat/decorations`: 21 rooftop and street decorations with editor presets (`c45a543`).
 - `feat/parking`: parking bays (generator, editor tool 5, painted outlines), parked cars stand in them (`9fcbb68`).
 - `feat/hud-icons`: icons for guns, ammo, health, armor, money in the HUD (`51af2d6`).
 - `feat/punching`: punch pedestrians down; 3-5 punches kill, with their own death sprite (`451fa53`).
