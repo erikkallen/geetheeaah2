@@ -24,11 +24,13 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 13] = [
+const SCENARIOS: [&str; 14] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
     "traffic",
+    // 180 s of traffic in 30 s windows: every window 90% of AI cars move, over 95% on the road
+    "traffic-long",
     // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
     "burning",
     // half health, wanted 3 and a pistol (with its icon, and the health icon) show on the HUD;
@@ -104,7 +106,7 @@ impl Plugin for ScenarioPlugin {
                 Update,
                 (
                     smoke.run_if(is("smoke")),
-                    traffic.run_if(is("traffic")),
+                    traffic.run_if(|s: Res<Scenario>| s.name.starts_with("traffic")),
                     burning.run_if(is("burning")),
                     hud.run_if(is("hud")),
                     panic.run_if(is("panic")),
@@ -181,7 +183,10 @@ fn traffic(
     mut last: Local<Vec<(Entity, Vec2)>>,
     mut window: Local<u32>,
     mut on_road: Local<(u32, u32)>,
+    mut failed: Local<bool>,
 ) {
+    let long = scenario.name == "traffic-long";
+    let span = if long { 30 } else { 10 };
     if last.is_empty() {
         moved(&cars, &mut last);
         return;
@@ -192,13 +197,16 @@ fn traffic(
             on_road.0 += map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable()) as u32;
         }
     }
-    if scenario.clock(&time) > (*window + 1) as f32 * 10.0 {
+    if scenario.clock(&time) > ((*window + 1) * span) as f32 {
         *window += 1;
         let (m, n) = moved(&cars, &mut last);
         let road = 100.0 * on_road.0 as f32 / on_road.1.max(1) as f32;
-        scenario.log(&format!("{}-{} s: {m}/{n} AI cars moving, {road:.0}% of the time on the road", *window * 10 - 10, *window * 10));
+        scenario.log(&format!("{}-{} s: {m}/{n} AI cars moving, {road:.1}% of the time on the road", (*window - 1) * span, *window * span));
         *on_road = (0, 0);
-        if *window == 6 {
+        *failed |= m * 10 < n * 9 || road <= 95.0;
+        if *window == 6 && long {
+            scenario.finish(&time, !*failed, "every window needs 90% of AI cars moving and over 95% on the road".into());
+        } else if *window == 6 {
             scenario.finish(&time, m * 10 >= n * 7, format!("last window {m}/{n} moving (needs 70%)"));
         }
     }
