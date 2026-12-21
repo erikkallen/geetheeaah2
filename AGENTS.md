@@ -30,7 +30,6 @@ Update this list when you start or finish something; one owner per file.
 
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
 - `feat/carjacking`: `player.rs`, `pedestrians.rs`, `police.rs`.
-- `feat/8bit`: `graphics.rs` (new), `tools/gen_textures.py`, `tools/textures/_base.py`, `assets/textures_8bit/` (new).
 - (nobody): `scenario.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `hud.rs`, `editor.rs`, `tools/gen_map.py`, `assets/map.ron`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 

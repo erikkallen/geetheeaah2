@@ -23,11 +23,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/carjacking`: taking an occupied car throws the driver out (knocked down, then flees or fights back).
-- `feat/8bit`: a switchable 8-bit look (F8 / editor checkbox).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
 
 ## Done
 
+- `feat/8bit`: switchable 8-bit look: F8 or the editor checkbox swaps all textures in place; `gen_textures.py --8bit` / `tools/pixelate.py` make the set (`b567731`).
 - `feat/test-maps`: test map `plain`, `SpawnSettings`, `spawn_car`/`spawn_pedestrian` helpers; 8 scenarios on the test map; `punching` and `busted` 5/5.
 - `feat/garage`: 3 garages on the map; repair, engine, brakes, grip, armour, respray for money; per-car `CarUpgrades` (`a2a126f`).
 - Arrow keys (or WASD) move the player and drive; scenarios run as fast as frames can be drawn.
@@ -53,3 +53,4 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
 - gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).
+- The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
