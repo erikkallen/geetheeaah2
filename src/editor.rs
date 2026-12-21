@@ -4,7 +4,8 @@
 use crate::AppState;
 use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, Tile, build_mesh, raycast};
 use crate::sprite;
-use std::collections::HashMap;
+use bevy::light::NotShadowCaster;
+use std::collections::{BTreeSet, HashMap};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -17,7 +18,7 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MeshCutoff>()
+        app.init_resource::<MeshView>()
             .add_systems(Startup, setup)
             .add_systems(EguiPrimaryContextPass, ui.run_if(in_state(AppState::Editor)))
             .add_systems(
@@ -28,7 +29,7 @@ impl Plugin for EditorPlugin {
                         (view, click).run_if(not(egui_wants_any_pointer_input)),
                         camera_follow,
                         draw_cursor,
-                        editor_cutoff,
+                        editor_view,
                     )
                         .run_if(in_state(AppState::Editor)),
                     rebuild_mesh,
@@ -40,10 +41,14 @@ impl Plugin for EditorPlugin {
     }
 }
 
-/// Levels above this are not drawn: the editor's "hide above", or the game when the player
-/// is indoors or under a bridge.
-#[derive(Resource, Default, PartialEq)]
-pub struct MeshCutoff(pub Option<i32>);
+/// What of the map is drawn how.
+#[derive(Resource, Default, PartialEq, Clone)]
+pub struct MeshView {
+    /// Levels above this are not drawn (the editor's "hide above").
+    pub hide_above: Option<i32>,
+    /// Drawn see-through: the building the player is in (the game).
+    pub see_through: BTreeSet<[i32; 3]>,
+}
 
 /// The map being edited. Bump `generation` on every change so the mesh gets rebuilt.
 #[derive(Resource, Default)]
@@ -82,6 +87,7 @@ struct ObjectBrush {
     size: f32,
     lift: f32,
     radius: f32,
+    trunk: f32,
     angle: f32,
     random_turn: bool,
 }
@@ -127,6 +133,8 @@ pub struct Editor {
     /// Paint mode: clear faces instead of painting them.
     clear: bool,
     collides: bool,
+    /// New blocks can be walked and driven on (off for water).
+    water: bool,
     hide_above: bool,
     textures: bool,
     /// Where the camera looks; the game starts here.
@@ -162,12 +170,15 @@ impl Editor {
         if !self.walls {
             faces = [faces[0], None, None, None, None];
         }
-        Block { corners, faces, collides: self.collides }
+        Block { corners, faces, collides: self.collides, water: self.water }
     }
 }
 
 #[derive(Component)]
 struct MapMesh;
+
+#[derive(Component)]
+struct MapGlass;
 
 fn setup(
     mut commands: Commands,
@@ -207,6 +218,7 @@ fn setup(
             size: 0.55,
             lift: 0.5,
             radius: 0.07,
+            trunk: 0.03,
             angle: 0.0,
             random_turn: true,
         },
@@ -216,6 +228,7 @@ fn setup(
         apply: Apply::Face,
         clear: false,
         collides: true,
+        water: false,
         hide_above: false,
         textures: true,
         focus,
@@ -229,9 +242,24 @@ fn setup(
         atlas_tex: None,
     });
 
+    // the building the player is in, drawn faint; no shadow so the room stays lit
+    commands.spawn((
+        MapGlass,
+        NotShadowCaster,
+        Mesh3d(meshes.add(build_mesh(&Map::default(), |_| false))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 1.0, 1.0, 0.2),
+            base_color_texture: Some(atlas.clone()),
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            double_sided: true,
+            perceptual_roughness: 1.0,
+            ..default()
+        })),
+    ));
     commands.spawn((
         MapMesh,
-        Mesh3d(meshes.add(build_mesh(&Map::default(), None))),
+        Mesh3d(meshes.add(build_mesh(&Map::default(), |_| false))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color_texture: Some(atlas),
             // pixels are either drawn or not: cheap, and no sorting problems for lamps/fences
@@ -322,6 +350,15 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     }
     if input.just_pressed(KeyCode::Tab) {
         ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
+    }
+    // G: make the block under the mouse water or not
+    if input.just_pressed(KeyCode::KeyG)
+        && ed.mode == Mode::Build
+        && let Some(b) = ed.hover.and_then(|h| map.map.blocks.get_mut(&h.cell.to_array()))
+    {
+        b.water = !b.water;
+        ed.status = format!("block is water: {}", b.water);
+        map.generation += 1;
     }
     if input.just_pressed(KeyCode::KeyX) {
         ed.textures = !ed.textures;
@@ -438,6 +475,7 @@ fn click(
                         size: [b.size, b.size * aspect],
                         lift: b.lift,
                         radius: b.radius,
+                        trunk: b.trunk,
                     });
                     true
                 } else if mouse.just_pressed(MouseButton::Right) {
@@ -586,7 +624,7 @@ struct ObjectSprite;
 fn sync_objects(
     mut commands: Commands,
     map: Res<MapRes>,
-    cutoff: Res<MeshCutoff>,
+    view: Res<MeshView>,
     assets: Res<AssetServer>,
     existing: Query<Entity, With<ObjectSprite>>,
     mut built: Local<Option<(u64, Option<i32>)>>,
@@ -594,7 +632,7 @@ fn sync_objects(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let key = (map.generation, cutoff.0);
+    let key = (map.generation, view.hide_above);
     if *built == Some(key) {
         return;
     }
@@ -603,7 +641,7 @@ fn sync_objects(
         commands.entity(e).despawn();
     }
     for o in &map.map.objects {
-        if cutoff.0.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) {
+        if view.hide_above.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) {
             continue;
         }
         let mat = mats
@@ -616,6 +654,18 @@ fn sync_objects(
             MeshMaterial3d(mat),
             sprite::transform(Vec3::from(o.pos), o.angle, o.lift + 0.02),
         ));
+        if o.trunk > 0.0 && o.lift > 0.0 {
+            let bark = mats
+                .entry("<trunk>".into())
+                .or_insert_with(|| materials.add(Color::srgb(0.36, 0.25, 0.16)))
+                .clone();
+            commands.spawn((
+                ObjectSprite,
+                Mesh3d(meshes.add(Cylinder::new(o.trunk, o.lift))),
+                MeshMaterial3d(bark),
+                Transform::from_translation(Vec3::from(o.pos) + Vec3::Y * o.lift / 2.0),
+            ));
+        }
     }
 }
 
@@ -635,25 +685,28 @@ fn show_textures(
     }
 }
 
-fn editor_cutoff(ed: Res<Editor>, mut cutoff: ResMut<MeshCutoff>) {
-    cutoff.set_if_neq(MeshCutoff(ed.hide_above.then_some(ed.level)));
+fn editor_view(ed: Res<Editor>, mut view: ResMut<MeshView>) {
+    view.set_if_neq(MeshView { hide_above: ed.hide_above.then_some(ed.level), see_through: BTreeSet::new() });
 }
 
 fn rebuild_mesh(
     map: Res<MapRes>,
-    cutoff: Res<MeshCutoff>,
-    mut built: Local<Option<(u64, Option<i32>)>>,
-    mesh: Single<&Mesh3d, With<MapMesh>>,
+    view: Res<MeshView>,
+    mut built: Local<Option<(u64, MeshView)>>,
+    solid: Single<&Mesh3d, (With<MapMesh>, Without<MapGlass>)>,
+    glass: Single<&Mesh3d, With<MapGlass>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let max_level = cutoff.0;
-    let key = (map.generation, max_level);
-    if *built == Some(key) {
+    if built.as_ref().is_some_and(|(g, v)| *g == map.generation && *v == *view) {
         return;
     }
-    *built = Some(key);
-    if let Some(mut m) = meshes.get_mut(&mesh.0) {
-        *m = build_mesh(&map.map, max_level);
+    *built = Some((map.generation, view.clone()));
+    let shown = |k: &[i32; 3]| view.hide_above.is_none_or(|max| k[1] <= max);
+    if let Some(mut m) = meshes.get_mut(&solid.0) {
+        *m = build_mesh(&map.map, |k| shown(k) && !view.see_through.contains(k));
+    }
+    if let Some(mut m) = meshes.get_mut(&glass.0) {
+        *m = build_mesh(&map.map, |k| shown(k) && view.see_through.contains(k));
     }
 }
 
@@ -707,6 +760,7 @@ fn ui(
                             ui.selectable_value(&mut ed.shape, ShapeKind::Ramp, "Ramp");
                             ui.checkbox(&mut ed.walls, "walls");
                             ui.checkbox(&mut ed.collides, "collides");
+                            ui.checkbox(&mut ed.water, "water");
                         });
                         ui.add_enabled_ui(ed.shape == ShapeKind::Ramp, |ui| {
                             ui.horizontal(|ui| {
@@ -719,6 +773,7 @@ fn ui(
                         ui.small("Left click a top face to stack on it, a side face to build next to it.");
                         ui.small("R / Shift+R: turn the block under the mouse. T / Shift+T: turn new ramps.");
                         ui.small("Empty space: builds on the edit level. Right click: remove block.");
+                        ui.small("G: make the block under the mouse water (you drown in it), or not.");
                         ui.small(format!(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index
@@ -729,6 +784,7 @@ fn ui(
                         ui.add(egui::Slider::new(&mut b.size, 0.05..=2.0).text("size (cells)"));
                         ui.add(egui::Slider::new(&mut b.lift, 0.0..=1.5).text("lift (draw above ground)"));
                         ui.add(egui::Slider::new(&mut b.radius, 0.0..=0.5).text("blocking radius"));
+                        ui.add(egui::Slider::new(&mut b.trunk, 0.0..=0.15).text("trunk / post radius"));
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut b.random_turn, "random turn");
                             ui.add_enabled(!b.random_turn, egui::Label::new(format!("angle {:.0}° (R)", b.angle.to_degrees())));

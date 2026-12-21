@@ -55,6 +55,11 @@ def tile(index, rot=0):
 
 def ground(x, z, index, rot=0):
     blocks[(x, 0, z)] = ([tile(index, rot)] + ["None"] * 4, "true")
+    if index == IDX["water"]:
+        water.add((x, 0, z))
+
+
+water = set()  # you can go in, but you drown
 
 
 parks = {(1, 3), (3, 1)}  # city blocks (bx, bz) that become parks, one with a pond
@@ -100,15 +105,16 @@ for bx in range(N // STEP):
                         continue  # the room and its doorway
                     blocks[(x, lvl, z)] = ([tile(IDX["roof"])] + [tile(IDX[wall])] * 4, "true")
 
-# trees: free-placed objects (top view only), canopy drawn above people, small trunk blocks.
+# trees: free-placed objects (top view only), canopy about a third of a level up on a trunk.
 # Several fit on one cell. Image names refer to assets/textures.
 objects = []
 
 
 def plant(x, z, kind, size):
     angle = random.uniform(0, 6.283)
+    lift = random.uniform(0.28, 0.4)
     objects.append(f'        (pos: ({x:.3f}, 1.0, {z:.3f}), angle: {angle:.3f}, sprite: "{kind}_top", '
-                   f'size: ({size:.2f}, {size:.2f}), lift: 0.5, radius: 0.07),')
+                   f'size: ({size:.2f}, {size:.2f}), lift: {lift:.2f}, radius: 0.07, trunk: 0.03),')
 
 
 for x in range(N):
@@ -143,7 +149,8 @@ for x in range(N):
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
-    lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}),")
+    walk = ", water: true" if (x, y, z) in water else ""
+    lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}{walk}),")
 lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
 print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {N}x{N} cells")

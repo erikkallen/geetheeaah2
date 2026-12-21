@@ -2,7 +2,7 @@
 //! buildings (everything above you is hidden while something is overhead).
 
 use crate::AppState;
-use crate::editor::{Editor, MapRes, MeshCutoff};
+use crate::editor::{Editor, MapRes, MeshView};
 use crate::map::Map;
 use crate::sprite::{self, PX};
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ impl Plugin for PlayPlugin {
             .add_systems(OnExit(AppState::Play), despawn)
             .add_systems(
                 Update,
-                (enter_exit, walk, drive, animate, roofs, follow_camera)
+                (enter_exit, walk, drive, sink, animate, roofs, follow_camera)
                     .chain()
                     .run_if(in_state(AppState::Play)),
             );
@@ -85,6 +85,18 @@ struct Car {
 #[derive(Resource, Default)]
 struct Driving(Option<Entity>);
 
+/// Where the player comes back after drowning.
+// ponytail: the start spot; a hospital object can take over later
+#[derive(Resource)]
+struct RespawnPoint(Vec3);
+
+/// In the water, going under; seconds so far.
+#[derive(Component)]
+struct Sinking(f32);
+
+/// How long sinking takes before a car is gone and the player respawns.
+const SINK_TIME: f32 = 1.2;
+
 fn forward(heading: f32) -> Vec2 {
     Vec2::new(heading.sin(), -heading.cos())
 }
@@ -115,6 +127,7 @@ fn spawn(
 ) {
     driving.0 = None;
     let pos = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or(ed.focus);
+    commands.insert_resource(RespawnPoint(pos));
 
     // walk sheet: 4 frames side by side, frame 0 doubles as the standing pose
     let size = 32.0 * PX;
@@ -161,16 +174,17 @@ fn settle(y: f32, floor: f32, dt: f32) -> f32 {
 }
 
 fn walk(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     map: Res<MapRes>,
     driving: Res<Driving>,
-    mut player: Single<(&mut Player, &mut Transform)>,
+    mut player: Single<(Entity, &mut Player, &mut Transform, Has<Sinking>)>,
 ) {
-    if driving.0.is_some() {
+    let (e, p, t, sinking) = &mut *player;
+    if driving.0.is_some() || *sinking {
         return;
     }
-    let (p, t) = &mut *player;
     let dt = time.delta_secs();
     // A/D turn on the spot, W/S walk forward/back along the facing direction
     let pressed = |k| keys.pressed(k) as i32 as f32;
@@ -194,14 +208,18 @@ fn walk(
         p.pos.y = settle(p.pos.y, floor, dt);
     }
     **t = sprite::transform(p.pos, p.heading, 0.03);
+    if map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
+        commands.entity(*e).insert(Sinking(0.0));
+    }
 }
 
 fn drive(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     map: Res<MapRes>,
     driving: Res<Driving>,
-    mut cars: Query<(Entity, &mut Car, &mut Transform)>,
+    mut cars: Query<(Entity, &mut Car, &mut Transform), Without<Sinking>>,
 ) {
     let dt = time.delta_secs();
     for (e, mut c, mut t) in &mut cars {
@@ -253,6 +271,48 @@ fn drive(
             c.pos.y = settle(c.pos.y, floor, dt);
         }
         *t = sprite::transform(c.pos, c.heading, 0.04);
+        if map.map.water_at(c.pos.x, c.pos.y, c.pos.z, CAR_HEIGHT, CAR_STEP) {
+            commands.entity(e).insert(Sinking(0.0));
+        }
+    }
+}
+
+/// Going under: shrink and drop out of sight. Cars are then gone; the player (or the driver of
+/// a drowned car) comes back at the respawn point.
+fn sink(
+    mut commands: Commands,
+    time: Res<Time>,
+    respawn: Res<RespawnPoint>,
+    mut driving: ResMut<Driving>,
+    mut cars: Query<(Entity, &mut Sinking, &mut Transform), With<Car>>,
+    player: Single<(Entity, &mut Player, &mut Visibility, Option<&mut Sinking>, &mut Transform), Without<Car>>,
+) {
+    let dt = time.delta_secs();
+    let going_under = |s: &mut Sinking, t: &mut Transform| {
+        s.0 += dt;
+        t.translation.y -= 0.3 * dt;
+        t.scale = Vec3::splat((1.0 - s.0 / SINK_TIME).max(0.05));
+        s.0 >= SINK_TIME
+    };
+    let (pe, mut p, mut vis, sinking, mut pt) = player.into_inner();
+    let mut respawn_player = false;
+    if let Some(mut s) = sinking {
+        respawn_player = going_under(&mut s, &mut pt);
+    }
+    for (e, mut s, mut t) in &mut cars {
+        if going_under(&mut s, &mut t) {
+            commands.entity(e).despawn();
+            if driving.0 == Some(e) {
+                driving.0 = None;
+                respawn_player = true;
+            }
+        }
+    }
+    if respawn_player {
+        p.pos = respawn.0;
+        *vis = Visibility::Inherited;
+        commands.entity(pe).remove::<Sinking>();
+        *pt = sprite::transform(p.pos, p.heading, 0.03);
     }
 }
 
@@ -261,8 +321,8 @@ fn enter_exit(
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<MapRes>,
     mut driving: ResMut<Driving>,
-    player: Single<(&mut Player, &mut Visibility)>,
-    cars: Query<(Entity, &Car)>,
+    player: Single<(&mut Player, &mut Visibility), Without<Sinking>>,
+    cars: Query<(Entity, &Car), Without<Sinking>>,
 ) {
     if !keys.just_pressed(KeyCode::KeyE) {
         return;
@@ -313,19 +373,17 @@ fn focus(player: &Player, driving: &Driving, cars: &Query<&Car>) -> Vec3 {
     driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.pos)
 }
 
-/// Indoors (or under a bridge): hide every level above the one you're on.
+/// Indoors (or under a bridge): the building over you turns see-through; the rest stays.
 fn roofs(
     map: Res<MapRes>,
     driving: Res<Driving>,
     player: Single<&Player>,
     cars: Query<&Car>,
-    mut cutoff: ResMut<MeshCutoff>,
+    mut view: ResMut<MeshView>,
 ) {
     let at = focus(&player, &driving, &cars);
-    let level = (at.y + 0.01).floor() as i32;
-    let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-    let covered = (level + 1..level + 16).any(|l| map.map.blocks.contains_key(&[x, l, z]));
-    cutoff.set_if_neq(MeshCutoff(covered.then_some(level)));
+    let see_through = map.map.building_above(at.x, at.y, at.z);
+    view.set_if_neq(MeshView { hide_above: None, see_through });
 }
 
 fn follow_camera(
@@ -333,12 +391,17 @@ fn follow_camera(
     driving: Res<Driving>,
     player: Single<&Player>,
     cars: Query<&Car>,
+    view: Res<MeshView>,
     mut cam: Single<&mut Transform, (With<Camera3d>, Without<Player>, Without<Car>)>,
 ) {
     let at = focus(&player, &driving, &cars);
     // zoom out with speed so you can see where you're going
     let speed = driving.0.and_then(|e| cars.get(e).ok()).map_or(0.0, |c| c.vel.length());
-    let target_height = if driving.0.is_some() { 7.0 + speed * 0.8 } else { 6.0 };
+    let mut target_height = if driving.0.is_some() { 7.0 + speed * 0.8 } else { 6.0 };
+    // indoors: stay above the roof, so its walls don't fill the screen
+    if let Some(top) = view.see_through.iter().map(|k| k[1] + 1).max() {
+        target_height = target_height.max(top as f32 - at.y + 3.0);
+    }
     let height = cam.translation.y - at.y;
     let height = height + (target_height - height) * (3.0 * time.delta_secs()).min(1.0);
     let eye = Vec3::new(at.x, at.y + height.max(3.0), at.z);

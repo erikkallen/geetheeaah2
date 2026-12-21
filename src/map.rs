@@ -8,7 +8,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::math::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Tileset is a square grid of ATLAS_TILES x ATLAS_TILES tiles.
 // ponytail: fixed atlas layout, put it in the map file when tilesets differ
@@ -84,8 +84,11 @@ pub struct Block {
     pub corners: [u8; 4],
     /// top, north, east, south, west. `None` = face not drawn.
     pub faces: [Option<Tile>; 5],
-    /// For the physics step later; a street lamp would be `false`.
+    /// Blocks movement; a street lamp would be `false`.
     pub collides: bool,
+    /// Water: you can go in, but people and cars sink and drown.
+    #[serde(default)]
+    pub water: bool,
 }
 
 impl Block {
@@ -175,6 +178,9 @@ pub struct Object {
     /// Blocks movement within this distance of `pos` (a trunk); 0 = walk through.
     #[serde(default)]
     pub radius: f32,
+    /// Radius of a post from the ground up to the sprite (tree trunk, lamp post); 0 = none.
+    #[serde(default)]
+    pub trunk: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -231,6 +237,15 @@ impl Map {
     /// (a wall, or a slope too steep to step up) or there is nothing within 8 levels below.
     // ponytail: one point per call; movers test a few points around their outline
     pub fn ground_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<f32> {
+        self.floor_block(x, y, z, body, step).map(|(top, _)| top)
+    }
+
+    /// Whether the floor at this point (see `ground_at`) is water.
+    pub fn water_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> bool {
+        self.floor_block(x, y, z, body, step).is_some_and(|(_, b)| b.water)
+    }
+
+    fn floor_block(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<(f32, &Block)> {
         // ponytail: every object checked for every point; bucket them by cell if maps get busy
         let in_object = self.objects.iter().any(|o| {
             o.radius > 0.0
@@ -250,13 +265,34 @@ impl Map {
             }
             let top = level as f32 + b.top_height(fx, fz);
             if top <= y + step {
-                return Some(top);
+                return Some((top, b));
             }
             if (level as f32) < y + body {
                 return None; // overlaps the body: in the way
             }
         }
         None
+    }
+
+    /// The building (or bridge) over (x, y, z): every block above level `y` connected to the
+    /// first block over that point. Empty in the open.
+    pub fn building_above(&self, x: f32, y: f32, z: f32) -> BTreeSet<[i32; 3]> {
+        let level = (y + 0.01).floor() as i32;
+        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
+        let mut found = BTreeSet::new();
+        let Some(start) = (level + 1..level + 16).map(|l| [cx, l, cz]).find(|k| self.blocks.contains_key(k)) else {
+            return found;
+        };
+        let mut todo = vec![start];
+        // ponytail: capped flood fill; a city made of one connected mega-block stops at the cap
+        while let Some(k) = todo.pop() {
+            if found.len() >= 4096 || k[1] <= level || !self.blocks.contains_key(&k) || !found.insert(k) {
+                continue;
+            }
+            let [x, y, z] = k;
+            todo.extend([[x + 1, y, z], [x - 1, y, z], [x, y + 1, z], [x, y - 1, z], [x, y, z + 1], [x, y, z - 1]]);
+        }
+        found
     }
 
     /// The grid point (x, z) of a corner of `cell`.
@@ -400,12 +436,13 @@ impl MeshData {
     }
 }
 
-fn add_block(m: &mut MeshData, at: Vec3, b: &Block) {
+/// `covered[f]`: face f is hidden against a neighbour, skip it.
+fn add_block(m: &mut MeshData, at: Vec3, b: &Block, covered: [bool; 5]) {
     let corner = |i: usize| {
         let (x, z) = CORNER_POS[i];
         (Vec3::new(x as f32, b.height(i), z as f32), (x as f32, z as f32))
     };
-    if let Some(t) = b.faces[TOP] {
+    if let Some(t) = b.faces[TOP].filter(|_| !covered[TOP]) {
         // fold along the diagonal whose ends are closest in height, so pulling up one
         // corner tilts only that corner's triangle
         let tris = if b.corners[NW].abs_diff(b.corners[SE]) <= b.corners[NE].abs_diff(b.corners[SW]) {
@@ -420,7 +457,7 @@ fn add_block(m: &mut MeshData, at: Vec3, b: &Block) {
         }
     }
     for d in Dir::ALL {
-        let Some(t) = b.faces[d.face()] else { continue };
+        let Some(t) = b.faces[d.face()].filter(|_| !covered[d.face()]) else { continue };
         let (l, r) = d.corners();
         let (hl, hr) = (b.height(l), b.height(r));
         if hl == 0.0 && hr == 0.0 {
@@ -461,15 +498,26 @@ fn clip_y(poly: &[(f32, f32)], limit: f32, keep_above: bool) -> Vec<(f32, f32)> 
     out
 }
 
-/// One mesh for the whole map. `max_level` hides everything above it (editor "see inside").
+/// One mesh of the blocks `keep` accepts (by their [x, level, z]).
 // ponytail: whole-map rebuild, no hidden-face culling; split into chunks when maps get big
-pub fn build_mesh(map: &Map, max_level: Option<i32>) -> Mesh {
+pub fn build_mesh(map: &Map, keep: impl Fn(&[i32; 3]) -> bool) -> Mesh {
     let mut m = MeshData::default();
     for (&[x, y, z], b) in &map.blocks {
-        if max_level.is_some_and(|max| y > max) {
+        if !keep(&[x, y, z]) {
             continue;
         }
-        add_block(&mut m, Vec3::new(x as f32, y as f32, z as f32), b);
+        // skip faces pressed against a full box in the same mesh: nobody sees them, and through
+        // see-through buildings they'd show as a mess of inner walls
+        // ponytail: full boxes count as opaque; one with see-through pixels would hide faces behind it
+        let full_box = |k: [i32; 3]| keep(&k) && map.blocks.get(&k).is_some_and(|n| n.corners == [FULL; 4]);
+        let mut covered = [false; 5];
+        covered[TOP] = b.corners == [FULL; 4] && full_box([x, y + 1, z]);
+        for d in Dir::ALL {
+            let n = d.normal();
+            let (l, r) = d.corners();
+            covered[d.face()] = b.corners[l] <= FULL && b.corners[r] <= FULL && full_box([x + n.x as i32, y, z + n.z as i32]);
+        }
+        add_block(&mut m, Vec3::new(x as f32, y as f32, z as f32), b, covered);
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.pos)
@@ -483,12 +531,12 @@ mod tests {
     use super::*;
 
     fn block(corners: [u8; 4]) -> Block {
-        Block { corners, faces: [Some(Tile::default()); 5], collides: true }
+        Block { corners, faces: [Some(Tile::default()); 5], collides: true, water: false }
     }
 
     fn mesh(b: Block) -> MeshData {
         let mut m = MeshData::default();
-        add_block(&mut m, Vec3::ZERO, &b);
+        add_block(&mut m, Vec3::ZERO, &b, [false; 5]);
         m
     }
 
@@ -502,6 +550,20 @@ mod tests {
         let tr = tile_uv(t, 1.0, 0.0);
         assert_eq!(tile_uv(Tile { rot: 1, ..t }, 1.0, 0.0), tl);
         assert_eq!(tile_uv(Tile { flip: true, ..t }, 0.0, 0.0), tr);
+    }
+
+    #[test]
+    fn hidden_faces_are_skipped() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block(full()));
+        map.blocks.insert([0, 1, 0], block(full()));
+        map.blocks.insert([1, 0, 0], block(Block::ramp(Dir::East))); // not a full box
+        let tris = |keep: &dyn Fn(&[i32; 3]) -> bool| build_mesh(&map, keep).indices().unwrap().len() / 3;
+        // lower box: top hidden by the box above; its east side is not hidden by the ramp
+        // 3 + 4 sides... lower: 0 top + 4 sides, upper: top + 4 sides, ramp: top + 3 walls
+        assert_eq!(tris(&|_| true), (4 * 2) + (2 + 4 * 2) + (2 + 3 * 2));
+        // the box above is in another mesh (or hidden): the lower top shows again
+        assert_eq!(tris(&|k| k[1] == 0), (2 + 4 * 2) + (2 + 3 * 2));
     }
 
     #[test]
@@ -630,13 +692,37 @@ mod tests {
         // non-colliding blocks are ignored
         map.blocks.get_mut(&[3, 2, 0]).unwrap().collides = false;
         assert_eq!(map.ground_at(3.5, 2.0, 0.5, 0.4, 0.3), Some(2.0));
+        // water: you can go on it, and you know you're in it
+        assert!(!map.water_at(0.5, 1.0, 0.5, 0.4, 0.3));
+        map.blocks.get_mut(&[0, 0, 0]).unwrap().water = true;
+        assert_eq!(map.ground_at(0.5, 1.0, 0.5, 0.4, 0.3), Some(1.0));
+        assert!(map.water_at(0.5, 1.0, 0.5, 0.4, 0.3));
+    }
+
+    #[test]
+    fn building_above_is_the_connected_part() {
+        let mut map = Map::default();
+        for x in 0..6 {
+            map.blocks.insert([x, 0, 0], block(full())); // ground
+        }
+        for x in 0..3 {
+            map.blocks.insert([x, 2, 0], block(full())); // building: room at level 1 under x=1
+            map.blocks.insert([x, 3, 0], block(full()));
+        }
+        map.blocks.insert([0, 1, 0], block(full())); // wall
+        map.blocks.insert([4, 2, 0], block(full())); // other building, not connected
+        let inside = map.building_above(1.5, 1.0, 0.5);
+        assert_eq!(inside.len(), 6, "the two floors above: {inside:?}");
+        assert!(!inside.contains(&[0, 1, 0]), "walls on your own level stay solid");
+        assert!(!inside.contains(&[4, 2, 0]) && !inside.contains(&[1, 0, 0]));
+        assert!(map.building_above(3.5, 1.0, 0.5).is_empty(), "in the open");
     }
 
     #[test]
     fn objects_block_within_radius() {
         let mut map = Map::default();
         map.blocks.insert([0, 0, 0], block(full()));
-        let tree = |radius| Object { pos: [0.5, 1.0, 0.5], angle: 0.0, sprite: "tree_top".into(), size: [0.5, 0.5], lift: 0.5, radius };
+        let tree = |radius| Object { pos: [0.5, 1.0, 0.5], angle: 0.0, sprite: "tree_top".into(), size: [0.5, 0.5], lift: 0.5, radius, trunk: 0.03 };
         map.objects.push(tree(0.1));
         assert_eq!(map.ground_at(0.55, 1.0, 0.5, 0.4, 0.3), None, "trunk");
         assert_eq!(map.ground_at(0.75, 1.0, 0.5, 0.4, 0.3), Some(1.0), "under the canopy");
