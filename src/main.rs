@@ -7,6 +7,7 @@ mod damage;
 mod defs;
 mod editor;
 mod events;
+mod garage;
 mod hud;
 mod map;
 mod melee;
@@ -63,6 +64,7 @@ fn main() -> AppExit {
             melee::MeleePlugin,
             parking::ParkingPlugin,
             pickups::PickupsPlugin,
+            garage::GaragePlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run()

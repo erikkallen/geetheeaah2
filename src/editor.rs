@@ -381,7 +381,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
             (Mode::Paint, _) => (Mode::Build, BuildTool::Place),
         };
     }
-    // G: next surface for the block under the mouse (ground, road, water)
+    // G: next surface for the block under the mouse (ground, road, crossing, garage, water)
     if input.just_pressed(KeyCode::KeyG)
         && ed.mode == Mode::Build
         && let Some(b) = ed.hover.and_then(|h| map.map.blocks.get_mut(&h.cell.to_array()))
@@ -884,7 +884,7 @@ fn ui(
                         ui.small("Left click a top face to stack on it, a side face to build next to it.");
                         ui.small("R / Shift+R: turn the block under the mouse. T / Shift+T: turn new ramps.");
                         ui.small("Empty space: builds on the edit level. Right click: remove block.");
-                        ui.small("G: change the surface of the block under the mouse: ground, road (traffic), water (drown).");
+                        ui.small("G: change the surface of the block under the mouse: ground, road (traffic), crossing, garage (repairs and upgrades: paint it with the garage floor tile, a shutter tile for the walls), water (drown).");
                         ui.small(format!(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index

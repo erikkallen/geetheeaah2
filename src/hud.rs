@@ -16,7 +16,7 @@ use crate::events::{Busted, Died};
 use crate::schedule::Stage;
 use bevy::prelude::*;
 
-const PANEL: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
+pub const PANEL: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
 const MARGIN: f32 = 12.0;
 const PAD: f32 = 8.0;
 const TEXT_SIZE: f32 = 22.0;

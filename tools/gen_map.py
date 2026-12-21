@@ -15,7 +15,8 @@ ATLAS_TILES, TILE = 8, 128  # must match map::ATLAS_TILES, map::ATLAS_TILE_PX
 ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "road_ns", "road_ne", "road_nes", "road_nesw", "road_n", "crosswalk_ns",
          "wall_concrete", "wall_concrete_door", "wall_brick", "wall_brick_door",
-         "tree_top", "tree_side", "pine_top", "pine_side", "sand", "planks"]
+         "tree_top", "tree_side", "pine_top", "pine_side", "sand", "planks",
+         "garage_floor", "wall_garage_door"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -105,7 +106,7 @@ def road_conn(x, z):
 
 
 blocks = {}  # (x, level, z) -> (faces[top,n,e,s,w], collides); corners left out = full box
-surfaces = {}  # (x, level, z) -> "Road" | "Crossing" | "Water"; everything else is plain ground
+surfaces = {}  # (x, level, z) -> "Road" | "Crossing" | "Water" | "Garage"; everything else is plain ground
 
 
 def tile(index, rot=0):
@@ -180,6 +181,38 @@ for bx, bz in sorted(built):
                 if lvl == 1 and (centre or doorway):
                     continue  # the room and its doorway
                 blocks[(x, lvl, z)] = ([tile(IDX["roof"])] + [tile(IDX[wall])] * 4, "true")
+
+# garages: on a few buildings whose doorway faces a road, the doorway is a garage entrance. The
+# doorway and the room behind it get the garage floor (surface Garage: stopping a car there opens
+# the repair and upgrade menu, src/garage.rs) and the walls either side of it closed roller
+# shutters, so it reads as a row of bays with one open. Own random sequence: nothing else moves.
+grng = random.Random(23)
+SIDE_STEP = {"n": (0, -1), "e": (1, 0), "s": (0, 1), "w": (-1, 0)}
+
+
+def doorway_cell(bx, bz):
+    x0, z0, side = bx * STEP + 2, bz * STEP + 2, doors[(bx, bz)]
+    return {"n": (x0 + 1, z0), "s": (x0 + 1, z0 + 2), "e": (x0 + 2, z0 + 1), "w": (x0, z0 + 1)}[side]
+
+
+def faces_road(b):  # the cell beyond the sidewalk in front of the doorway is a road
+    (x, z), (dx, dz) = doorway_cell(*b), SIDE_STEP[doors[b]]
+    return is_road(x + 2 * dx, z + 2 * dz)
+
+
+garages = grng.sample([b for b in sorted(built) if faces_road(b)], 3)
+for bx, bz in garages:
+    (x, z), side = doorway_cell(bx, bz), doors[(bx, bz)]
+    dx, dz = SIDE_STEP[side]
+    for cx, cz in ((x, z), (bx * STEP + 3, bz * STEP + 3)):  # the doorway and the room
+        ground(cx, cz, IDX["garage_floor"], surface="Garage")
+    face = "nesw".index(side) + 1
+    for sx, sz in ((x + dz, z + dx), (x - dz, z - dx)):  # the wall cells either side
+        faces, collides = blocks[(sx, 1, sz)]
+        faces = list(faces)
+        faces[face] = tile(IDX["wall_garage_door"])
+        blocks[(sx, 1, sz)] = (faces, collides)
+print("garages at", ", ".join(f"{doorway_cell(*b)}" for b in garages))
 
 # objects: free-placed sprites (assets/textures/<sprite>.png), several may share a cell.
 objects = []

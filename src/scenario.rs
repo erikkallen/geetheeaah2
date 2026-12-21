@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 14] = [
+const SCENARIOS: [&str; 15] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -62,6 +62,10 @@ const SCENARIOS: [&str; 14] = [
     // doorway or parking bay, overlaps another object or cuts off a bit of sidewalk; the camera
     // looks at a busy roof while the AI traffic still moves (like smoke)
     "decorations-map",
+    // a burning car on a garage cell: the menu opens, driving out closes it; back in, repair, an
+    // engine upgrade and a respray bought with the keys: health full, fire out, money paid,
+    // faster than stock, wanted level down
+    "garage",
 ];
 
 #[derive(Resource)]
@@ -118,6 +122,7 @@ impl Plugin for ScenarioPlugin {
                     decorations.run_if(is("decorations")),
                     pickups.run_if(is("pickups")),
                     decorations_map.run_if(is("decorations-map")),
+                    garage.run_if(is("garage")),
                     wrap_up,
                 )
                     .chain()
@@ -1058,5 +1063,152 @@ mod tests {
         map.objects[0] = bin(0.95);
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+enum GarageStep {
+    #[default]
+    Settle,
+    Open,
+    DriveOut,
+    Back,
+    Fire,
+    Keys,
+    Check,
+}
+
+#[derive(Default)]
+struct GarageTest {
+    step: GarageStep,
+    since: f32,
+    car: Option<Entity>,
+    door: Vec3,
+    stock: Option<crate::defs::Handling>,
+    keys: Vec<KeyCode>,
+    /// Health, maximum and burning just after the repair.
+    repaired: Option<(f32, f32, bool)>,
+}
+
+const GARAGE_MONEY: u32 = 5000;
+
+#[allow(clippy::too_many_arguments)]
+fn garage(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut driving: ResMut<crate::common::Driving>,
+    mut money: ResMut<crate::common::Money>,
+    mut wanted: ResMut<Wanted>,
+    menu: Res<crate::garage::GarageMenu>,
+    mut player: Single<&mut Visibility, With<Player>>,
+    mut cars: Query<(Entity, &mut Car, &mut Health, Has<crate::damage::Burning>, Option<&crate::garage::CarUpgrades>), Without<Wreck>>,
+    mut test: Local<GarageTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 40.0 {
+        return scenario.finish(&time, false, format!("stuck at {:?}", test.step));
+    }
+    let since = t - test.since;
+    let garage_at = |p: Vec3| map.map.surface_at(p.x, p.y, p.z, 0.3, 0.2) == Some(Surface::Garage);
+    let car = test.car.and_then(|e| cars.get_mut(e).ok());
+    let next = |test: &mut GarageTest, step| (test.step, test.since) = (step, t);
+    match (test.step, car) {
+        (GarageStep::Settle, _) if t > 3.0 => {
+            // a doorway: a garage cell with open ground beside it (no wall); face out of it
+            let doorway = map.map.blocks.iter().filter(|(k, b)| k[1] == 0 && b.surface == Surface::Garage).find_map(|(k, _)| {
+                crate::map::Dir::ALL.into_iter().find_map(|d| {
+                    let o = IVec3::from(*k) + d.step();
+                    let outside = map.map.blocks.get(&o.to_array()).is_some_and(|b| b.surface == Surface::Ground) && !map.map.blocks.contains_key(&(o + IVec3::Y).to_array());
+                    outside.then_some((*k, d))
+                })
+            });
+            let Some((cell, dir)) = doorway else { return scenario.finish(&time, false, "no garage doorway on the map".into()) };
+            let Some((e, mut c, _, _, _)) = cars.iter_mut().find(|(_, c, ..)| defs.vehicle("car_red").handling.max_speed == c.handling.max_speed) else {
+                return scenario.finish(&time, false, "no ordinary car".into());
+            };
+            test.door = Vec3::new(cell[0] as f32 + 0.5, 1.0, cell[2] as f32 + 0.5);
+            (c.pos, c.vel, c.heading) = (test.door, Vec2::ZERO, dir as usize as f32 * std::f32::consts::FRAC_PI_2);
+            commands.entity(e).remove::<CarAi>();
+            driving.0 = Some(e);
+            **player = Visibility::Hidden;
+            money.0 = GARAGE_MONEY;
+            wanted.level = 3;
+            test.car = Some(e);
+            scenario.log(&format!("car in the garage doorway at {:?}, facing {dir:?}", test.door));
+            next(&mut test, GarageStep::Open);
+        }
+        (GarageStep::Open, Some(_)) if menu.car == test.car => {
+            scenario.log("menu open; driving out");
+            keys.press(KeyCode::KeyW);
+            next(&mut test, GarageStep::DriveOut);
+        }
+        // out of the garage, the menu closes (else: stuck here)
+        (GarageStep::DriveOut, Some((_, mut c, ..))) if !garage_at(c.pos) && menu.car.is_none() => {
+            keys.release(KeyCode::KeyW);
+            scenario.log("out of the garage, menu closed; back in");
+            (c.pos, c.vel) = (test.door, Vec2::ZERO);
+            next(&mut test, GarageStep::Back);
+        }
+        (GarageStep::Back, Some((_, c, mut h, ..))) if menu.car == test.car => {
+            test.stock = Some(c.handling);
+            h.hp = 22.0; // dents and fire
+            next(&mut test, GarageStep::Fire);
+        }
+        (GarageStep::Fire, Some((_, _, h, burning, _))) if since > 0.3 => {
+            scenario.log(&format!("health {:.1}, burning {burning}; buying repair, engine, respray", h.hp));
+            if !burning {
+                return scenario.finish(&time, false, "the car didn't catch fire".into());
+            }
+            use KeyCode::{ArrowDown as D, Enter as E};
+            test.keys = vec![E, D, E, D, D, D, D, E];
+            test.keys.reverse();
+            next(&mut test, GarageStep::Keys);
+        }
+        // one key a frame: press it, let go the next frame
+        (GarageStep::Keys, Some((_, _, h, burning, _))) => {
+            // right after the repair (first key), before the police can ram it again
+            if test.keys.len() == 7 && test.repaired.is_none() {
+                test.repaired = Some((h.hp, h.max, burning));
+            }
+            let held = [KeyCode::ArrowDown, KeyCode::Enter].into_iter().find(|&k| keys.pressed(k));
+            if let Some(k) = held {
+                keys.release(k);
+            } else if let Some(k) = test.keys.pop() {
+                keys.press(k);
+            } else {
+                next(&mut test, GarageStep::Check);
+            }
+        }
+        (GarageStep::Check, Some((_, c, _, _, up))) if since > 0.3 => {
+            let (hp, max, burning) = test.repaired.unwrap_or_default();
+            let g = &defs.garage;
+            let cost = g["repair"].prices[0] + g["engine"].prices[0] + g["respray"].prices[0];
+            let stock = test.stock.unwrap();
+            let shown = format!(
+                "after the repair: health {hp:.0}/{max:.0}, burning {burning}; money {} (paid {}), max speed {} -> {}, accel {} -> {}, wanted {}, upgrades {up:?}",
+                money.0,
+                GARAGE_MONEY - money.0,
+                stock.max_speed,
+                c.handling.max_speed,
+                stock.accel,
+                c.handling.accel,
+                wanted.level
+            );
+            let ok = hp == max
+                && !burning
+                && money.0 == GARAGE_MONEY - cost
+                && c.handling.max_speed > stock.max_speed
+                && c.handling.accel > stock.accel
+                && wanted.level < 3
+                && up.is_some_and(|u| u.engine == 1 && u.paint == 1)
+                && menu.car == test.car;
+            scenario.finish(&time, ok, shown);
+        }
+        (_, None) if test.car.is_some() => scenario.finish(&time, false, format!("the car is gone at {:?}", test.step)),
+        _ => {}
     }
 }
