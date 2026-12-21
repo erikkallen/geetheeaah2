@@ -14,6 +14,11 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, EguiTextureHandle, egui};
 
 pub const MAP_FILE: &str = "assets/map.ron";
 
+/// The map file to load at startup instead of `MAP_FILE` (scenarios pick a test map with it).
+// ponytail: only setup reads it; the editor's Save/Load buttons stay on MAP_FILE
+#[derive(Resource)]
+pub struct MapFile(pub String);
+
 pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
@@ -203,6 +208,7 @@ fn setup(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    file: Option<Res<MapFile>>,
 ) {
     let atlas = assets.load("tiles.png");
     let mut names: Vec<String> = std::fs::read_dir("assets/textures")
@@ -214,8 +220,9 @@ fn setup(
         .collect();
     names.sort();
     let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
-    let (map, status) = match Map::load(MAP_FILE) {
-        Ok(m) => (m, format!("loaded {MAP_FILE}")),
+    let path = file.map_or(MAP_FILE.to_string(), |f| f.0.clone());
+    let (map, status) = match Map::load(&path) {
+        Ok(m) => (m, format!("loaded {path}")),
         Err(_) => (Map::default(), "new map".into()),
     };
     // start over the middle of the map
@@ -381,7 +388,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
             (Mode::Paint, _) => (Mode::Build, BuildTool::Place),
         };
     }
-    // G: next surface for the block under the mouse (ground, road, water)
+    // G: next surface for the block under the mouse (ground, road, crossing, garage, water)
     if input.just_pressed(KeyCode::KeyG)
         && ed.mode == Mode::Build
         && let Some(b) = ed.hover.and_then(|h| map.map.blocks.get_mut(&h.cell.to_array()))
@@ -808,6 +815,7 @@ fn ui(
     mut map: ResMut<MapRes>,
     mut next: ResMut<NextState<AppState>>,
     defs: Res<crate::defs::Defs>,
+    mut graphics: ResMut<crate::graphics::Graphics>,
 ) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
@@ -843,6 +851,7 @@ fn ui(
             ui.add(egui::DragValue::new(&mut ed.level));
             ui.checkbox(&mut ed.hide_above, "hide above");
             ui.checkbox(&mut ed.textures, "textures (X)");
+            ui.checkbox(&mut graphics.eight_bit, "8-bit (F8)");
         });
         ui.separator();
 
@@ -884,7 +893,7 @@ fn ui(
                         ui.small("Left click a top face to stack on it, a side face to build next to it.");
                         ui.small("R / Shift+R: turn the block under the mouse. T / Shift+T: turn new ramps.");
                         ui.small("Empty space: builds on the edit level. Right click: remove block.");
-                        ui.small("G: change the surface of the block under the mouse: ground, road (traffic), water (drown).");
+                        ui.small("G: change the surface of the block under the mouse: ground, road (traffic), crossing, garage (repairs and upgrades: paint it with the garage floor tile, a shutter tile for the walls), water (drown).");
                         ui.small(format!(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index

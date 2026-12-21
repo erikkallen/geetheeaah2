@@ -6,7 +6,7 @@
 
 use crate::AppState;
 use crate::common::{
-    Car, Dead, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedestrian, Rng, Sinking, WALK_SPEED,
+    Car, Dead, Driving, Health, InPlay, SpawnSettings, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedestrian, Rng, Sinking, WALK_SPEED,
     Walk, blocking_cars, forward, person_outline, settle, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
@@ -29,6 +29,7 @@ impl Plugin for PedestriansPlugin {
     }
 }
 
+/// Random pedestrians, unless `SpawnSettings` says otherwise.
 const PEDESTRIANS: usize = 40;
 /// Health is this many punches (random per pedestrian, inclusive); a car, a blast or a bullet
 /// takes it all in one go.
@@ -56,16 +57,25 @@ const DEATH_SEEN: f32 = 4.0;
 const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
 const PEDESTRIAN_SPRITES: [&str; 5] = ["person_1", "person_2", "person_3", "person_4", "person_5"];
 
-/// Put people on the open ground of the start level (sidewalks, parks), not on roofs.
+/// Put people on the open ground of the start level (sidewalks, parks), not on roofs; as many
+/// as `SpawnSettings` says.
+#[allow(clippy::too_many_arguments)]
 fn spawn_pedestrians(
     mut commands: Commands,
     assets: Res<AssetServer>,
     map: Res<MapRes>,
     ed: Res<Editor>,
+    settings: Res<SpawnSettings>,
     mut rng: ResMut<Rng>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    // the sprites first: scenarios spawn their own people with them too
+    let frames = walk_frames(&mut meshes);
+    let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
+    let walk = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "walk")).collect();
+    let down = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
+    commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)) });
     let map = &map.map;
     let open: Vec<[i32; 3]> = map
         .blocks
@@ -81,29 +91,37 @@ fn spawn_pedestrians(
     if open.is_empty() {
         return;
     }
-    let frames = walk_frames(&mut meshes);
-    let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
-    let looks: Vec<_> = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "walk")).collect();
-    let down: Vec<_> = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
-    commands.insert_resource(Looks { walk: looks.clone(), down, frames: frames.clone(), lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)) });
-    for _ in 0..PEDESTRIANS {
+    for _ in 0..settings.pedestrians.unwrap_or(PEDESTRIANS) {
         let [x, y, z] = open[rng.pick(open.len())];
         let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
         if map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
             continue; // a tree trunk
         }
-        let heading = rng.range(0.0, TAU);
-        let look = rng.pick(looks.len());
-        commands.spawn((
-            InPlay,
-            Mesh3d(frames[0].clone()),
-            MeshMaterial3d(looks[look].clone()),
-            sprite::transform(pos, heading, 0.03),
-            Pedestrian { pos, heading, turn_in: rng.range(1.0, 4.0), look },
-            Walk { frames: frames.clone(), walked: 0.0, moving: false },
-            Health::new((PUNCHES_TO_KILL.0 + rng.pick(PUNCHES_TO_KILL.1 - PUNCHES_TO_KILL.0 + 1)) as f32 * crate::melee::PUNCH_DAMAGE),
-        ));
+        spawn_pedestrian(&mut commands, pos, rng.range(0.0, TAU));
     }
+}
+
+/// Spawns a pedestrian standing at `pos` (on the ground), with a random look and health. For
+/// the random crowd and for scenarios that place their own; only in play mode (it needs the
+/// sprites `spawn_pedestrians` makes). The entity is there at once, its parts follow.
+pub fn spawn_pedestrian(commands: &mut Commands, pos: Vec3, heading: f32) -> Entity {
+    let e = commands.spawn(InPlay).id();
+    commands.queue(move |world: &mut World| {
+        let mut rng = world.resource_mut::<Rng>();
+        let (turn_in, look) = (rng.range(1.0, 4.0), rng.pick(PEDESTRIAN_SPRITES.len()));
+        let punches = PUNCHES_TO_KILL.0 + rng.pick(PUNCHES_TO_KILL.1 - PUNCHES_TO_KILL.0 + 1);
+        let looks = world.resource::<Looks>();
+        let (frames, material) = (looks.frames.clone(), looks.walk[look].clone());
+        world.entity_mut(e).insert((
+            Mesh3d(frames[0].clone()),
+            MeshMaterial3d(material),
+            sprite::transform(pos, heading, 0.03),
+            Pedestrian { pos, heading, turn_in, look },
+            Walk { frames, walked: 0.0, moving: false },
+            Health::new(punches as f32 * crate::melee::PUNCH_DAMAGE),
+        ));
+    });
+    e
 }
 
 /// Pedestrian sprites, made once: walking and knocked down, per look.

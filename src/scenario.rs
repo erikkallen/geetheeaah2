@@ -8,30 +8,37 @@
 //! nothing here runs.
 //!
 //! Add a scenario: write a system below that calls `Scenario::finish`, add its name to
-//! `SCENARIOS` and register it in `ScenarioPlugin::build`.
+//! `SCENARIOS` and register it in `ScenarioPlugin::build`. To test one feature, run it on a
+//! small test map with nothing random in it (add it to `TEST_MAPS`) and place the people and
+//! cars it needs with `vehicles::spawn_car` and `pedestrians::spawn_pedestrian`: faster, and
+//! no passing car or stray pedestrian spoils the test.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon, forward, right};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, SpawnSettings, Wanted, Weapon, forward, right};
 use crate::damage::Wreck;
-use crate::editor::MapRes;
+use crate::editor::{MapFile, MapRes};
+use crate::map::CarSpawn;
+use crate::pedestrians::spawn_pedestrian;
+use crate::vehicles::spawn_car;
 use crate::events::{Busted, ShotFired};
 use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudStars, HudWeapon, HudWeaponIcon, HudWeaponText, icon_path};
 use crate::map::Surface;
 use crate::pedestrians::Panic;
-use crate::police::Police;
+use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 15] = [
+const SCENARIOS: [&str; 21] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
     "traffic",
     // 180 s of traffic in 30 s windows: every window 90% of AI cars move, over 95% on the road
     "traffic-long",
-    // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
+    // one car of each kind, set on fire at the start: all are wrecks within 8 s, or at least
+    // most after 8 s (fire, explosions, wrecks)
     "burning",
     // half health, wanted 3 and a pistol (with its icon, and the health icon) show on the HUD;
     // then a death shows "WASTED"
@@ -65,6 +72,38 @@ const SCENARIOS: [&str; 15] = [
     // one AI car made to want a bay: in 90 s it pulls into a free one, stands lined up in it for 10-40 s,
     // pulls out and drives on along the road
     "parking-ai",
+    // wanted 2, standing in a park away from the roads: officers get out and bust the player on
+    // foot within 30 s
+    "police-foot",
+    // wanted 4, standing on a sidewalk: an officer shoots and the player loses health in 40 s
+    "police-shoot",
+    // a crime far from all police leaves wanted at 0; the same crime in front of a patrol car
+    // raises it
+    "witness",
+    // wanted 3, then the player dies: wanted is 0 again
+    "wasted",
+    // a burning car on a garage cell: the menu opens, driving out closes it; back in, repair, an
+    // engine upgrade and a respray bought with the keys: health full, fire out, money paid,
+    // faster than stock, wanted level down
+    "garage",
+    // the island in the normal look (screenshot target/scenario-8bit-normal.png), then 8-bit:
+    // nearly every texture shows other pixels; back to normal: all exactly as before; then
+    // 8-bit again for the screenshot
+    "8bit",
+];
+
+/// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
+/// tools/gen_test_maps.py), with nothing random spawned (`SpawnSettings::none`). The others
+/// run on the island with everything, like the game.
+const TEST_MAPS: &[(&str, &str)] = &[
+    ("burning", "plain"),
+    ("hud", "plain"),
+    ("panic", "plain"),
+    ("busted", "plain"),
+    ("shooting", "plain"),
+    ("punching", "plain"),
+    ("pickups", "plain"),
+    ("decorations", "plain"),
 ];
 
 #[derive(Resource)]
@@ -103,6 +142,13 @@ impl Plugin for ScenarioPlugin {
     fn build(&self, app: &mut App) {
         let Ok(name) = std::env::var("SCENARIO") else { return };
         assert!(SCENARIOS.contains(&name.as_str()), "SCENARIO={name}: unknown, pick one of {SCENARIOS:?}");
+        if let Some((_, map)) = TEST_MAPS.iter().find(|(n, _)| *n == name) {
+            let file = format!("assets/maps/test/{map}.ron");
+            if let Err(e) = crate::map::Map::load(&file) {
+                panic!("SCENARIO={name}: {file}: {e} (python3 tools/gen_test_maps.py makes it)");
+            }
+            app.insert_resource(MapFile(file)).insert_resource(SpawnSettings::none());
+        }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(
@@ -121,7 +167,13 @@ impl Plugin for ScenarioPlugin {
                     decorations.run_if(is("decorations")),
                     pickups.run_if(is("pickups")),
                     decorations_map.run_if(is("decorations-map")),
-                    parking_ai.run_if(is("parking-ai")),
+                    police_foot.run_if(is("police-foot")),
+                    police_shoot.run_if(is("police-shoot")),
+                    witness.run_if(is("witness")),
+                    wasted.run_if(is("wasted")),
+                    garage.run_if(is("garage")),
+                    // nested: a tuple of systems holds at most 20
+                    (eight_bit.run_if(is("8bit")), parking_ai.run_if(is("parking-ai"))),
                     wrap_up,
                 )
                     .chain()
@@ -164,12 +216,23 @@ fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>)>, last: &mut Vec<(Entity, V
 
 fn smoke(
     time: Res<Time>,
+    map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Query<&Player>,
     cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     if last.is_empty() {
+        // the player starts outdoors: plain ground, nothing overhead
+        if let Ok(p) = player.single() {
+            let (pos, map) = (p.pos, &map.map);
+            let over = map.building_above(pos.x, pos.y, pos.z).len();
+            let surface = map.surface_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP);
+            scenario.log(&format!("start at {pos:.1} on {surface:?}, {over} blocks overhead"));
+            if over > 0 || surface != Some(Surface::Ground) {
+                return scenario.finish(&time, false, format!("bad start at {pos:.1}: on {surface:?}, {over} blocks overhead"));
+            }
+        }
         moved(&cars, &mut last);
         return;
     }
@@ -218,24 +281,38 @@ fn traffic(
 }
 
 fn burning(
+    mut commands: Commands,
     time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
     mut scenario: ResMut<Scenario>,
+    player: Single<&Player>,
     mut cars: Query<(&mut Health, Has<Wreck>), With<Car>>,
-    mut lit: Local<bool>,
+    mut step: Local<u32>,
 ) {
-    if !*lit {
-        *lit = true;
-        // low enough for every kind to catch fire; the fire does the rest
-        for (mut h, _) in &mut cars {
-            h.hp = 1.0;
+    match *step {
+        0 => {
+            // one of each kind in a row north of the player, 2.5 cells apart
+            for (i, def) in defs.vehicles.values().enumerate() {
+                let pos = player.pos + Vec3::new(i as f32 * 2.5 - 5.0, 0.0, -3.0);
+                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true });
+            }
         }
-        return;
+        1 => {
+            // low enough for every kind to catch fire; the fire does the rest
+            for (mut h, _) in &mut cars {
+                h.hp = 1.0;
+            }
+        }
+        _ => {
+            let total = cars.iter().count();
+            let wrecks = cars.iter().filter(|(_, w)| *w).count();
+            if total > 0 && wrecks == total || scenario.clock(&time) > 8.0 {
+                let t = scenario.clock(&time);
+                scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out after {t:.1} s"));
+            }
+        }
     }
-    if scenario.clock(&time) > 8.0 {
-        let total = cars.iter().count();
-        let wrecks = cars.iter().filter(|(_, w)| *w).count();
-        scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out"));
-    }
+    *step += 1;
 }
 
 fn hud(
@@ -254,8 +331,15 @@ fn hud(
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
     message: Single<(&Text, &Visibility), With<HudMessage>>,
-    mut step: Local<u32>,
+    mut step: Local<(u32, f32)>,
 ) {
+    let (step, died) = &mut *step;
+    // an icon is right when it is visible and shows that texture, loaded
+    let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
+        vis.get() && image.image == assets.load::<Image>(icon_path(name)) && images.contains(&image.image)
+    };
+    let (pistol_icon, health_icon) = (icon_ok(*weapon_icon, "icon_pistol"), icon_ok(*health_icon, "icon_health"));
+    let loaded = pistol_icon && health_icon && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
     let (e, h) = &mut *player;
     match *step {
         0 => {
@@ -264,19 +348,17 @@ fn hud(
             commands.entity(*e).insert(Weapon { kind: "pistol".into(), ammo: 12 });
             *step = 1;
         }
-        1 if scenario.clock(&time) > SETTLE => {
+        // on as soon as the icons and the map's tiles are loaded (for the screenshot)
+        1 if loaded || scenario.clock(&time) > SETTLE => {
             let unlit = stars.1.first().and_then(|&c| spans.get(c).ok()).map_or("", |s| s.0.as_str());
-            // an icon is right when it is visible and shows that texture, loaded
-            let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
-                vis.get() && image.image == assets.load::<Image>(icon_path(name)) && images.contains(&image.image)
-            };
-            let (pistol_icon, health_icon) = (icon_ok(*weapon_icon, "icon_pistol"), icon_ok(*health_icon, "icon_health"));
             let shown = format!(
                 "health {:?}, stars '{}'+'{unlit}', weapon '{}' {:?}, pistol icon {pistol_icon}, health icon {health_icon}",
                 bar.width, stars.0.0, weapon_text.0, *weapon
             );
             scenario.log(&shown);
-            let ok = bar.width == percent(50.0)
+            // the bar shows the health now: half, or less once officers (3 stars) have shot
+            let ok = bar.width == percent(100.0 * h.hp / h.max)
+                && h.hp <= h.max / 2.0
                 && stars.0.0 == "***"
                 && unlit == "**"
                 && weapon_text.0 == "PISTOL 12"
@@ -287,9 +369,10 @@ fn hud(
                 scenario.finish(&time, false, shown);
             }
             h.hp = 0.0;
+            *died = scenario.clock(&time);
             *step = 2;
         }
-        2 if scenario.clock(&time) > SETTLE + 0.5 => {
+        2 if scenario.clock(&time) > *died + 0.5 => {
             let ok = message.0.0 == "WASTED" && *message.1 != Visibility::Hidden;
             scenario.finish(&time, ok, format!("HUD values right; after dying the message is '{}' {:?}", message.0.0, message.1));
         }
@@ -297,26 +380,27 @@ fn hud(
     }
 }
 
-/// Seconds before the hud scenario checks: the HUD needs a frame, the map's textures (for a
-/// screenshot worth looking at) a few seconds.
-const SETTLE: f32 = 4.0;
+/// Seconds at most before the hud scenario checks, if the textures it waits for don't load.
+const SETTLE: f32 = 20.0;
 
-/// Where the panic scenario fires: an open ground cell with plenty of ground around it, and
-/// where everyone was when the shot was fired.
+/// Where the panic scenario fires: an open ground cell with plenty of ground around it; where
+/// everyone was when the shot was fired, and when that was.
 #[derive(Default)]
 struct PanicTest {
     at: Option<Vec3>,
     start: Vec<(Entity, Vec2)>,
+    fired: f32,
 }
 
-/// Puts six pedestrians 1.5-3 cells around a spot near the player, fires a shot there (north)
-/// and checks after 3 s who ran.
+/// Puts six pedestrians 1.5-3 cells around a spot near the player and a few far away, fires a
+/// shot there (north) and checks after 3 s who ran.
 fn panic(
+    mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Single<(Entity, &Player)>,
-    mut pedestrians: Query<(Entity, &mut Pedestrian, Has<Panic>), Without<Dead>>,
+    pedestrians: Query<(Entity, &Pedestrian, Has<Panic>), Without<Dead>>,
     mut shots: MessageWriter<ShotFired>,
     mut test: Local<PanicTest>,
 ) {
@@ -324,31 +408,39 @@ fn panic(
     let ground = |x: f32, y: f32, z: f32| map.surface_at(x, y, z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground);
     let (shooter, p) = *player;
     let Some(at) = test.at else {
-        // the open ground cell near the player with the most ground in a 3-cell square around it
+        // the open ground cell nearest the player with the most ground in a 3-cell square around it
         let open = |c: Vec3| (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))).filter(|&(dx, dz)| ground(c.x + dx as f32, c.y, c.z + dz as f32)).count();
         let cells = (-15..=15).flat_map(|dx| (-15..=15).map(move |dz| (dx, dz)));
-        let Some(at) = cells.map(|(dx, dz)| p.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(|&c| open(c)) else {
+        let near_first = |c: &Vec3| (open(*c), -(c.distance(p.pos) * 100.0) as i32);
+        let Some(at) = cells.map(|(dx, dz)| p.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(near_first) else {
             return scenario.finish(&time, false, "no open ground near the player".into());
         };
-        let mut n = 0;
-        for (_, mut ped, _) in &mut pedestrians {
-            if n == 6 {
-                break;
-            }
+        // six around it, and some far away off the shot's line (east, west, south)
+        let near = (0..6).map(|n| {
             let a = n as f32 * std::f32::consts::TAU / 6.0;
-            let spot = at + Vec3::new(a.cos(), 0.0, a.sin()) * (1.5 + n as f32 * 0.3);
+            at + Vec3::new(a.cos(), 0.0, a.sin()) * (1.5 + n as f32 * 0.3)
+        });
+        let far = [Vec3::X * 13.0, Vec3::NEG_X * 13.0, Vec3::Z * 13.0].map(|d| at + d);
+        let mut n = 0;
+        for spot in near.chain(far) {
             if let Some(y) = map.ground_at(spot.x, spot.y + 0.3, spot.z, PERSON_HEIGHT, PERSON_STEP) {
-                ped.pos = spot.with_y(y);
+                spawn_pedestrian(&mut commands, spot.with_y(y), 0.0);
                 n += 1;
             }
         }
         test.at = Some(at);
-        test.start = pedestrians.iter().map(|(e, ped, _)| (e, ped.pos.xz())).collect();
-        scenario.log(&format!("shot fired at {at}, {n} pedestrians put around it"));
-        shots.write(ShotFired { shooter, from: at, heading: 0.0 });
+        scenario.log(&format!("{n} pedestrians put around {at}"));
         return;
     };
-    if scenario.clock(&time) < 3.0 {
+    if test.start.is_empty() {
+        // they are there now
+        test.start = pedestrians.iter().map(|(e, ped, _)| (e, ped.pos.xz())).collect();
+        test.fired = scenario.clock(&time);
+        scenario.log(&format!("shot fired at {at}"));
+        shots.write(ShotFired { shooter, from: at, heading: 0.0 });
+        return;
+    }
+    if scenario.clock(&time) < test.fired + 3.0 {
         return;
     }
     let (mut near, mut ran, mut far, mut calm) = (0, 0, 0, 0);
@@ -365,17 +457,20 @@ fn panic(
             calm += !panicking as usize;
         }
     }
-    let ok = near >= 4 && ran * 10 >= near * 7 && calm == far;
+    let ok = near >= 4 && ran * 10 >= near * 7 && far >= 2 && calm == far;
     scenario.finish(&time, ok, format!("{ran}/{near} near ran >1 cell further away, {calm}/{far} far away stayed calm"));
 }
 
 /// The middle of the sidewalk cell (ground next to a road on the same level) nearest to `at`,
-/// where a person can stand: police scenarios start there, so the police can drive up.
-fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
+/// where a person can stand: police scenarios start there, so the police can drive up. With
+/// `against_wall`, only cells with a building wall beside them (the hard case for busting).
+fn sidewalk_near(map: &crate::map::Map, at: Vec3, against_wall: bool) -> Option<Vec3> {
     let road = |k: [i32; 3]| map.blocks.get(&k).is_some_and(|b| b.surface.drivable());
+    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     map.blocks
         .iter()
-        .filter(|(k, b)| b.surface == crate::map::Surface::Ground && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| road([k[0] + d.0, k[1], k[2] + d.1])))
+        .filter(|(k, b)| b.surface == crate::map::Surface::Ground && sides.iter().any(|d| road([k[0] + d.0, k[1], k[2] + d.1])))
+        .filter(|(k, _)| !against_wall || sides.iter().any(|d| map.blocks.contains_key(&[k[0] + d.0, k[1] + 1, k[2] + d.1])))
         .filter_map(|(k, _)| {
             let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
             Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
@@ -386,6 +481,7 @@ fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
 fn police(
     time: Res<Time>,
     map: Res<MapRes>,
+    ed: Res<crate::editor::Editor>,
     mut scenario: ResMut<Scenario>,
     mut wanted: ResMut<Wanted>,
     mut player: Single<&mut Player>,
@@ -396,7 +492,7 @@ fn police(
     if !*started {
         *started = true;
         wanted.level = 2;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, ed.focus.with_y(1.0), false).unwrap_or(player.pos);
         scenario.log(&format!("standing at {:.1}", player.pos));
         return;
     }
@@ -413,6 +509,7 @@ fn police(
 fn busted(
     time: Res<Time>,
     map: Res<MapRes>,
+    ed: Res<crate::editor::Editor>,
     mut scenario: ResMut<Scenario>,
     mut wanted: ResMut<Wanted>,
     respawn: Res<RespawnPoint>,
@@ -423,7 +520,8 @@ fn busted(
     if !*started {
         *started = true;
         wanted.level = 1;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, ed.focus.with_y(1.0), true).unwrap_or(player.pos);
+        scenario.log(&format!("standing against a wall at {:.1}", player.pos));
         return;
     }
     let t = scenario.clock(&time);
@@ -480,10 +578,10 @@ fn shooting(
     }
     match *step {
         Shoot::ToPickup => {
-            // let the world load and the camera settle first, for the screenshot
-            if scenario.clock(&time) < 3.0 {
-                return;
-            }
+            // a target of each kind, out of the way for now (moved into the line of fire later)
+            let aside = p.pos + Vec3::new(0.0, 0.0, -6.0);
+            spawn_pedestrian(&mut commands, aside, 0.0);
+            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true });
             let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
                 scenario.finish(&time, false, "no gun_smg pickup on the map".into());
                 return;
@@ -600,17 +698,18 @@ fn punching(
     let ahead = |p: &Player, d: f32| p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * d;
     let since = t - test.since;
     match test.step {
-        Punch::Settle if t > 3.0 => {
+        Punch::Settle if test.car.is_none() => {
+            // a parked car and a pedestrian a few cells away; the steps below move them into place
+            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true };
+            test.car = Some(spawn_car(&mut commands, car));
+            test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
+        }
+        Punch::Settle => {
             let Some(h) = clear_heading(&map.map, &player, 1.0) else {
                 return scenario.finish(&time, false, "walls all around the player".into());
             };
             test.heading = h;
             player.heading = h;
-            test.car = cars.iter().next().map(|(e, _, _)| e);
-            if let Some(car) = test.car {
-                commands.entity(car).remove::<CarAi>();
-            }
-            test.ped = pedestrians.iter().find(|p| !p.3).map(|p| p.0);
             (test.step, test.since) = (Punch::AtCar, t);
         }
         Punch::AtCar => {
@@ -660,7 +759,6 @@ fn punching(
                 return scenario.finish(&time, false, "still down after 6 s".into());
             }
         }
-        _ => {}
     }
 }
 
@@ -768,7 +866,8 @@ fn decorations(
         map.generation += 1;
     }
     let undrawn: Vec<_> = test.placed.iter().filter(|(_, i)| !drawn.iter().any(|d| d.0 == *i)).map(|(n, _)| n.as_str()).collect();
-    if scenario.clock(&time) > 3.0 {
+    // done once all are drawn; given up after 3 s
+    if undrawn.is_empty() || scenario.clock(&time) > 3.0 {
         let ok = undrawn.is_empty();
         scenario.finish(&time, ok, format!("{}/{} decorations drawn, textures loaded; not drawn: {undrawn:?}", test.placed.len() - undrawn.len(), test.placed.len()));
     }
@@ -801,6 +900,7 @@ struct PickTest {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn pickups(
+    mut commands: Commands,
     time: Res<Time>,
     mut map: ResMut<MapRes>,
     mut defs: ResMut<crate::defs::Defs>,
@@ -823,10 +923,11 @@ fn pickups(
     let (pe, p, health, armor, weapon) = &mut *player;
     let points = armor.map_or(0.0, |a| a.points);
     match test.step {
-        // let the world load and the camera settle first, for the screenshot
-        Pick::Settle if t > 3.0 => {
-            // a health pack and a vest where the player stands, half health
+        Pick::Settle => {
+            // a health pack and a vest where the player stands, half health; a pedestrian to
+            // kill later, a few cells away
             test.start = p.pos;
+            test.ped = Some(spawn_pedestrian(&mut commands, p.pos + Vec3::X * 3.0, 0.0));
             for sprite in ["health_pack", "armor_vest"] {
                 let size = defs.object(sprite).map_or(0.2, |o| o.size);
                 map.map.objects.push(crate::map::Object { pos: p.pos.into(), angle: 0.0, sprite: sprite.into(), size: [size, size], lift: 0.0, radius: 0.0, trunk: 0.0 });
@@ -874,8 +975,7 @@ fn pickups(
             let shown = sprites.iter().any(|(o, v)| o.0 == test.gun && *v != Visibility::Hidden);
             if shown {
                 scenario.log(&format!("gun back after {since:.1} s"));
-                let Some((e, _, _)) = pedestrians.iter().find(|(_, _, dead)| !dead) else { return };
-                test.ped = Some(e);
+                let Some(e) = test.ped else { return };
                 damage.write(crate::events::Damage { target: e, amount: 1000.0, source: Some(*pe) });
                 (test.step, test.since) = (Pick::Kill, t);
             } else if since > 4.0 {
@@ -1063,6 +1163,377 @@ mod tests {
         map.objects[0] = bin(0.95);
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
+    }
+}
+
+/// The open ground cell (sky above) on the player's level nearest to them with no road within
+/// 3 cells: a park where police cars can't drive up.
+fn park_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
+    let y = at.y.round() as i32 - 1;
+    let road = |x: i32, z: i32| map.blocks.get(&[x, y, z]).is_some_and(|b| b.surface.drivable());
+    map.blocks
+        .iter()
+        .filter(|&(&[x, by, z], b)| {
+            by == y
+                && b.surface == Surface::Ground
+                && (by + 1..by + 16).all(|l| !map.blocks.contains_key(&[x, l, z]))
+                && (-3..=3).all(|dx| (-3..=3).all(|dz| !road(x + dx, z + dz)))
+        })
+        .filter_map(|(k, _)| {
+            let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
+            Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
+        })
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn police_foot(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut events: MessageReader<Busted>,
+    mut player: Single<&mut Player>,
+    officers: Query<&Pedestrian, (With<Officer>, Without<Dead>)>,
+    mut last: Local<Option<Vec3>>,
+) {
+    let Some(was) = *last else {
+        let Some(park) = park_near(&map.map, player.pos) else {
+            return scenario.finish(&time, false, "no park near the player".into());
+        };
+        wanted.level = 2;
+        player.pos = park;
+        *last = Some(park);
+        scenario.log(&format!("standing in a park at {park:.1}"));
+        return;
+    };
+    let t = scenario.clock(&time);
+    if events.read().count() > 0 {
+        // where the player stood before being sent home
+        let by_officer = officers.iter().any(|o| o.pos.xz().distance(was.xz()) < 0.5);
+        return scenario.finish(&time, by_officer, format!("busted after {t:.1} s, by an officer on foot: {by_officer}"));
+    }
+    *last = Some(player.pos);
+    if t > 30.0 {
+        scenario.finish(&time, false, format!("not busted in 30 s ({} officers on foot)", officers.iter().count()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn police_shoot(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut shots: MessageReader<ShotFired>,
+    mut player: Single<(&mut Player, &Health)>,
+    officers: Query<(), With<Officer>>,
+    mut started: Local<bool>,
+    mut fired: Local<usize>,
+) {
+    let (p, h) = &mut *player;
+    if !*started {
+        *started = true;
+        wanted.level = 4;
+        p.pos = sidewalk_near(&map.map, p.pos, false).unwrap_or(p.pos);
+        return;
+    }
+    *fired += shots.read().filter(|s| officers.get(s.shooter).is_ok()).count();
+    let t = scenario.clock(&time);
+    if h.hp < h.max && *fired > 0 {
+        scenario.finish(&time, true, format!("{} officer shots, health {:.0}/{:.0} after {t:.1} s", *fired, h.hp, h.max));
+    } else if t > 40.0 {
+        scenario.finish(&time, false, format!("{} officer shots, health {:.0}/{:.0} after 40 s", *fired, h.hp, h.max));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn witness(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    wanted: Res<Wanted>,
+    player: Single<(Entity, &Player)>,
+    police: Query<(&Car, &Police), With<CarAi>>,
+    mut crimes: MessageWriter<crate::events::Crime>,
+    mut step: Local<(u32, f32)>,
+) {
+    use crate::events::{Crime, CrimeKind};
+    let (pe, _) = *player;
+    let t = scenario.clock(&time);
+    match step.0 {
+        // patrols out: a shooting at open ground far from all of them
+        0 if police.iter().count() >= 2 => {
+            let far = map.map.blocks.iter().filter(|(k, b)| b.surface == Surface::Ground && !map.map.blocks.contains_key(&[k[0], k[1] + 1, k[2]])).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).find(|at| police.iter().all(|(c, _)| c.pos.distance(*at) > 20.0));
+            let Some(at) = far else { return scenario.finish(&time, false, "no ground far from the police".into()) };
+            crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at });
+            scenario.log(&format!("unseen shooting at {at:.1}"));
+            *step = (1, t);
+        }
+        1 if t - step.1 > 1.0 => {
+            if wanted.level != 0 {
+                return scenario.finish(&time, false, format!("an unseen crime made wanted {}", wanted.level));
+            }
+            // right in front of a patrol car
+            let Some((c, _)) = police.iter().find(|(_, p)| !p.out) else { return };
+            let at = c.pos + Vec3::new(forward(c.heading).x, 0.0, forward(c.heading).y);
+            crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at });
+            scenario.log(&format!("shooting in front of a patrol car at {at:.1}"));
+            *step = (2, t);
+        }
+        2 if t - step.1 > 1.0 => {
+            scenario.finish(&time, wanted.level > 0, format!("unseen: wanted stayed 0; seen by a patrol: wanted {}", wanted.level));
+        }
+        _ if t > 30.0 => scenario.finish(&time, false, format!("stuck at step {} ({} patrol cars)", step.0, police.iter().count())),
+        _ => {}
+    }
+}
+
+fn wasted(
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    player: Single<Entity, With<Player>>,
+    mut deaths: MessageReader<crate::events::Died>,
+    mut damage: MessageWriter<crate::events::Damage>,
+    mut step: Local<(u32, f32)>,
+) {
+    let t = scenario.clock(&time);
+    let died = deaths.read().any(|d| d.entity == *player);
+    match step.0 {
+        0 => {
+            wanted.level = 3;
+            *step = (1, t);
+        }
+        1 if t > 3.0 => {
+            if wanted.level == 0 {
+                return scenario.finish(&time, false, "wanted dropped before dying".into());
+            }
+            damage.write(crate::events::Damage { target: *player, amount: 10_000.0, source: None });
+            *step = (2, t);
+        }
+        2 if died => *step = (3, t),
+        3 if t - step.1 > 1.0 => scenario.finish(&time, wanted.level == 0, format!("died at wanted 3; a second later wanted {}", wanted.level)),
+        _ if t > 20.0 => scenario.finish(&time, false, format!("stuck at step {}", step.0)),
+        _ => {}
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+enum GarageStep {
+    #[default]
+    Settle,
+    Open,
+    DriveOut,
+    Back,
+    Fire,
+    Keys,
+    Check,
+}
+
+#[derive(Default)]
+struct GarageTest {
+    step: GarageStep,
+    since: f32,
+    car: Option<Entity>,
+    door: Vec3,
+    stock: Option<crate::defs::Handling>,
+    keys: Vec<KeyCode>,
+    /// Health, maximum and burning just after the repair.
+    repaired: Option<(f32, f32, bool)>,
+}
+
+const GARAGE_MONEY: u32 = 5000;
+
+#[allow(clippy::too_many_arguments)]
+fn garage(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut driving: ResMut<crate::common::Driving>,
+    mut money: ResMut<crate::common::Money>,
+    mut wanted: ResMut<Wanted>,
+    menu: Res<crate::garage::GarageMenu>,
+    mut player: Single<&mut Visibility, With<Player>>,
+    mut cars: Query<(Entity, &mut Car, &mut Health, Has<crate::damage::Burning>, Option<&crate::garage::CarUpgrades>), Without<Wreck>>,
+    mut test: Local<GarageTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 40.0 {
+        return scenario.finish(&time, false, format!("stuck at {:?}", test.step));
+    }
+    let since = t - test.since;
+    let garage_at = |p: Vec3| map.map.surface_at(p.x, p.y, p.z, 0.3, 0.2) == Some(Surface::Garage);
+    let car = test.car.and_then(|e| cars.get_mut(e).ok());
+    let next = |test: &mut GarageTest, step| (test.step, test.since) = (step, t);
+    match (test.step, car) {
+        (GarageStep::Settle, _) if t > 3.0 => {
+            // a doorway: a garage cell with open ground beside it (no wall); face out of it
+            let doorway = map.map.blocks.iter().filter(|(k, b)| k[1] == 0 && b.surface == Surface::Garage).find_map(|(k, _)| {
+                crate::map::Dir::ALL.into_iter().find_map(|d| {
+                    let o = IVec3::from(*k) + d.step();
+                    let outside = map.map.blocks.get(&o.to_array()).is_some_and(|b| b.surface == Surface::Ground) && !map.map.blocks.contains_key(&(o + IVec3::Y).to_array());
+                    outside.then_some((*k, d))
+                })
+            });
+            let Some((cell, dir)) = doorway else { return scenario.finish(&time, false, "no garage doorway on the map".into()) };
+            let Some((e, mut c, _, _, _)) = cars.iter_mut().find(|(_, c, ..)| defs.vehicle("car_red").handling.max_speed == c.handling.max_speed) else {
+                return scenario.finish(&time, false, "no ordinary car".into());
+            };
+            test.door = Vec3::new(cell[0] as f32 + 0.5, 1.0, cell[2] as f32 + 0.5);
+            (c.pos, c.vel, c.heading) = (test.door, Vec2::ZERO, dir as usize as f32 * std::f32::consts::FRAC_PI_2);
+            commands.entity(e).remove::<CarAi>();
+            driving.0 = Some(e);
+            **player = Visibility::Hidden;
+            money.0 = GARAGE_MONEY;
+            wanted.level = 3;
+            test.car = Some(e);
+            scenario.log(&format!("car in the garage doorway at {:?}, facing {dir:?}", test.door));
+            next(&mut test, GarageStep::Open);
+        }
+        (GarageStep::Open, Some(_)) if menu.car == test.car => {
+            scenario.log("menu open; driving out");
+            keys.press(KeyCode::KeyW);
+            next(&mut test, GarageStep::DriveOut);
+        }
+        // out of the garage, the menu closes (else: stuck here)
+        (GarageStep::DriveOut, Some((_, mut c, ..))) if !garage_at(c.pos) && menu.car.is_none() => {
+            keys.release(KeyCode::KeyW);
+            scenario.log("out of the garage, menu closed; back in");
+            (c.pos, c.vel) = (test.door, Vec2::ZERO);
+            next(&mut test, GarageStep::Back);
+        }
+        (GarageStep::Back, Some((_, c, mut h, ..))) if menu.car == test.car => {
+            test.stock = Some(c.handling);
+            h.hp = 22.0; // dents and fire
+            next(&mut test, GarageStep::Fire);
+        }
+        (GarageStep::Fire, Some((_, _, h, burning, _))) if since > 0.3 => {
+            scenario.log(&format!("health {:.1}, burning {burning}; buying repair, engine, respray", h.hp));
+            if !burning {
+                return scenario.finish(&time, false, "the car didn't catch fire".into());
+            }
+            use KeyCode::{ArrowDown as D, Enter as E};
+            test.keys = vec![E, D, E, D, D, D, D, E];
+            test.keys.reverse();
+            next(&mut test, GarageStep::Keys);
+        }
+        // one key a frame: press it, let go the next frame
+        (GarageStep::Keys, Some((_, _, h, burning, _))) => {
+            // right after the repair (first key), before the police can ram it again
+            if test.keys.len() == 7 && test.repaired.is_none() {
+                test.repaired = Some((h.hp, h.max, burning));
+            }
+            let held = [KeyCode::ArrowDown, KeyCode::Enter].into_iter().find(|&k| keys.pressed(k));
+            if let Some(k) = held {
+                keys.release(k);
+            } else if let Some(k) = test.keys.pop() {
+                keys.press(k);
+            } else {
+                next(&mut test, GarageStep::Check);
+            }
+        }
+        (GarageStep::Check, Some((_, c, _, _, up))) if since > 0.3 => {
+            let (hp, max, burning) = test.repaired.unwrap_or_default();
+            let g = &defs.garage;
+            let cost = g["repair"].prices[0] + g["engine"].prices[0] + g["respray"].prices[0];
+            let stock = test.stock.unwrap();
+            let shown = format!(
+                "after the repair: health {hp:.0}/{max:.0}, burning {burning}; money {} (paid {}), max speed {} -> {}, accel {} -> {}, wanted {}, upgrades {up:?}",
+                money.0,
+                GARAGE_MONEY - money.0,
+                stock.max_speed,
+                c.handling.max_speed,
+                stock.accel,
+                c.handling.accel,
+                wanted.level
+            );
+            let ok = hp == max
+                && !burning
+                && money.0 == GARAGE_MONEY - cost
+                && c.handling.max_speed > stock.max_speed
+                && c.handling.accel > stock.accel
+                && wanted.level < 3
+                && up.is_some_and(|u| u.engine == 1 && u.paint == 1)
+                && menu.car == test.car;
+            scenario.finish(&time, ok, shown);
+        }
+        (_, None) if test.car.is_some() => scenario.finish(&time, false, format!("the car is gone at {:?}", test.step)),
+        _ => {}
+    }
+}
+
+/// Hash of the pixels of each image with an 8-bit counterpart.
+fn texture_hashes(assets: &AssetServer, images: &Assets<Image>) -> std::collections::HashMap<AssetId<Image>, u64> {
+    use std::hash::{Hash, Hasher};
+    images
+        .iter()
+        .filter(|(id, _)| assets.get_path(*id).is_some_and(|p| crate::graphics::eight_bit_path(&p.path().to_string_lossy()).is_some()))
+        .map(|(id, image)| {
+            let mut h = std::hash::DefaultHasher::new();
+            image.data.hash(&mut h);
+            (id, h.finish())
+        })
+        .collect()
+}
+
+fn eight_bit(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    mut graphics: ResMut<crate::graphics::Graphics>,
+    swap: Res<crate::graphics::Swap>,
+    mut step: Local<(u32, f32, std::collections::HashMap<AssetId<Image>, u64>)>,
+) {
+    let (step, since, before) = &mut *step;
+    let clock = scenario.clock(&time);
+    if clock > 60.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step}, swapped/pending {:?}", swap.counts()));
+    }
+    let changed = |before: &std::collections::HashMap<AssetId<Image>, u64>| {
+        let now = texture_hashes(&assets, &images);
+        before.iter().filter(|(id, h)| now.get(*id).is_some_and(|n| n != *h)).count()
+    };
+    match *step {
+        // the textures around the player loaded: hash them, normal screenshot
+        0 if clock > 3.0 && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) => {
+            *before = texture_hashes(&assets, &images);
+            scenario.log(&format!("{} textures loaded", before.len()));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-8bit-normal.png"));
+            (*step, *since) = (1, clock);
+        }
+        1 if clock > *since + 0.5 => {
+            graphics.eight_bit = true;
+            *step = 2;
+        }
+        2 | 4 if swap.counts().1 == 0 && swap.counts().0 > 0 => {
+            let (n, total) = (changed(before), before.len());
+            scenario.log(&format!("8-bit: {n}/{total} textures changed, {} swapped", swap.counts().0));
+            if total < 20 || n * 100 < total * 95 {
+                return scenario.finish(&time, false, format!("8-bit: only {n}/{total} textures changed"));
+            }
+            if *step == 4 {
+                *step = 5;
+                return scenario.finish(&time, true, format!("8-bit: {n}/{total} textures changed; back to normal restored them all"));
+            }
+            graphics.eight_bit = false;
+            *step = 3;
+        }
+        3 if swap.counts() == (0, 0) => {
+            let n = changed(before);
+            scenario.log(&format!("normal again: {n} textures differ from before"));
+            if n > 0 {
+                return scenario.finish(&time, false, format!("back to normal: {n} textures not restored"));
+            }
+            graphics.eight_bit = true;
+            *step = 4;
+        }
+        _ => {}
     }
 }
 

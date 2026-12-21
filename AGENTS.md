@@ -9,10 +9,10 @@ The code is split so features can be built in parallel without editing each othe
 - `src/schedule.rs`: the stages every frame runs through, in order: Input, Ai, Movement, Combat, Damage, Deaths, Effects, Presentation. Also registers the events and shared resources.
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
 - `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Armor`, `Money`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
-- Features, each a plugin in its own file: `player.rs`, `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
+- Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
-- Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`.
+- Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`. The 8-bit look (`graphics.rs`, F8) swaps the pixels of every loaded `textures/x.png` and `tiles.png` for those of `textures_8bit/x.png` / `tiles_8bit.png`: keep loading textures by those paths, and after adding or changing a texture or the atlas run `python3 tools/gen_textures.py --8bit` (or `tools/pixelate.py`) so the 8-bit set matches (same file names and sizes).
 - Map: `tools/gen_map.py` writes `assets/map.ron` and `assets/tiles.png`. One owner at a time.
 
 ## Rules
@@ -28,17 +28,14 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `fix/start-position`: `player.rs`.
-- `feat/police-on-foot`: `police.rs`, `tools/textures/police.py`.
-- `feat/test-maps`: `scenario.rs`, `pedestrians.rs`, `vehicles.rs`, `assets/maps/test/` (new).
-- `feat/garage`: `garage.rs` (new), `damage.rs`, `hud.rs`, `editor.rs`, `assets/defs/garage.json` (new), `tools/textures/garage.py` (new), `tools/gen_map.py`, `assets/map.ron`.
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
-- (nobody): `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
-- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above. `scenario.rs` is owned by `feat/test-maps` right now: others may still add their own scenario at the end of it.
+- `feat/carjacking`: `player.rs`, `pedestrians.rs`, `police.rs`.
+- (nobody): `scenario.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `hud.rs`, `editor.rs`, `tools/gen_map.py`, `assets/map.ron`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
+- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
 
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
-- Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs every scenario). The script runs the game on a virtual Wayland screen (headless weston), so no window appears and several agents can test at once; use it instead of plain `SCENARIO=... cargo run`. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
+- Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs every scenario). The script runs the game on a virtual Wayland screen (headless weston), so no window appears and several agents can test at once; use it instead of plain `SCENARIO=... cargo run`. Scenarios run as fast as frames can be drawn (no frame cap, game time moves 1/60 s per frame, so the game behaves exactly as at 60 fps); `SCENARIO_REALTIME=1` runs at normal speed, e.g. to rule out a timing difference. Asset loading is still real time: wait for textures to load before a screenshot. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available. A scenario that tests one feature should run on a small test map (`TEST_MAPS` in `src/scenario.rs`; maps in `assets/maps/test/`, made by `tools/gen_test_maps.py`) with nothing random spawned (`common::SpawnSettings`), and place the people and cars it needs with `pedestrians::spawn_pedestrian` and `vehicles::spawn_car`; whole-city checks stay on the island. Finish as soon as the checks pass rather than after a fixed wait.
 - Unit-test pure logic next to it (`#[cfg(test)]`); `common::tests::car_at` builds a test car.

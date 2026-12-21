@@ -4,11 +4,11 @@
 use crate::AppState;
 use crate::common::{
     Car, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, WALK_SPEED, Walk,
-    blocking_cars, forward, person_outline, right, walk_frames, walker_floor,
+    blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Died};
-use crate::map::Map;
+use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
@@ -38,15 +38,62 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-/// Where the player starts: the free spot nearest to (x, z) on the floor of `level`
-/// (the editor's edit level, so street level by default), searching outwards ring by ring.
-fn start_spot(map: &Map, x: f32, z: f32, level: i32) -> Option<Vec3> {
-    let y = level as f32 + 1.0;
-    (0..24).find_map(|r: i32| {
-        let ring = (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (dx, dz))).filter(|&(dx, dz)| dx.abs().max(dz.abs()) == r);
-        ring.map(|(dx, dz)| Vec3::new(x.floor() + dx as f32 + 0.5, y, z.floor() + dz as f32 + 0.5))
-            .find_map(|p| Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?)))
-    })
+/// How far from the editor focus a doorway still counts as "near" (cells).
+const DOOR_RANGE: f32 = 8.0;
+/// How far from the editor focus to look for a start at all (cells).
+const START_RANGE: i32 = 24;
+
+/// Where the player starts, and their heading: outdoors on the floor of `level` (the editor's
+/// edit level, so street level by default), near (x, z). Best is a sidewalk cell (plain ground
+/// next to a road, nothing overhead) in front of a building's doorway within `DOOR_RANGE`;
+/// then the nearest sidewalk; then the nearest open ground that isn't a roof. Facing the
+/// nearest road cell.
+fn start_spot(map: &Map, x: f32, z: f32, level: i32) -> Option<(Vec3, f32)> {
+    let focus = Vec2::new(x, z);
+    let sides = Dir::ALL.map(|d| d.step());
+    let road = |c: IVec3| map.is_road(c);
+    // ground floor gap in a building: an empty cell with blocks over it (a doorway, or any
+    // covered spot such as under a bridge; ponytail: good enough for the generated city)
+    let doorway = |c: IVec3| !map.blocks.contains_key(&(c + IVec3::Y).to_array()) && !map.building_above(c.x as f32 + 0.5, level as f32 + 1.0, c.z as f32 + 0.5).is_empty();
+    // (tier, distance, spot): lower tier is better
+    let mut best: Option<(u8, f32, Vec3)> = None;
+    for dx in -START_RANGE..=START_RANGE {
+        for dz in -START_RANGE..=START_RANGE {
+            let cell = IVec3::new(x.floor() as i32 + dx, level, z.floor() as i32 + dz);
+            let p = Vec3::new(cell.x as f32 + 0.5, level as f32 + 1.0, cell.z as f32 + 0.5);
+            // plain ground to stand on, at this level, with open sky above: not in a building,
+            // not on water or a road
+            let ground = map.blocks.get(&cell.to_array()).is_some_and(|b| b.surface == Surface::Ground);
+            let Some(y) = map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP).filter(|_| ground) else { continue };
+            if !map.building_above(p.x, p.y, p.z).is_empty() {
+                continue;
+            }
+            let dist = p.xz().distance(focus);
+            let tier = if sides.iter().any(|&s| road(cell + s)) {
+                if dist <= DOOR_RANGE && sides.iter().any(|&s| doorway(cell + s)) { 0 } else { 1 }
+            } else if (1..=8).any(|i| map.blocks.contains_key(&(cell - IVec3::Y * i).to_array())) {
+                // standing on something with no road beside it: likely a roof
+                // ponytail: also rules out stacked hills; only this fallback tier cares
+                continue;
+            } else {
+                2
+            };
+            if best.is_none_or(|(t, d, _)| (tier, dist) < (t, d)) {
+                best = Some((tier, dist, p.with_y(y)));
+            }
+        }
+    }
+    let (_, _, spot) = best?;
+    // face the nearest road cell on this level (north if there is none)
+    let to_road = map
+        .blocks
+        .iter()
+        .filter(|(k, b)| k[1] == level && b.surface.drivable())
+        .map(|(k, _)| Vec2::new(k[0] as f32 + 0.5, k[2] as f32 + 0.5) - spot.xz())
+        .min_by(|a, b| a.length().total_cmp(&b.length()));
+    // heading 0 = north (-z), clockwise: forward(h) = (sin h, -cos h)
+    let heading = to_road.map_or(0.0, |v| v.x.atan2(-v.y));
+    Some((spot, heading))
 }
 
 fn spawn_player(
@@ -59,15 +106,16 @@ fn spawn_player(
     mut driving: ResMut<Driving>,
 ) {
     driving.0 = None;
-    let pos = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or(ed.focus);
+    let (pos, heading) = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or((ed.focus, 0.0));
+    // ponytail: respawn where play started; a hospital comes later
     commands.insert_resource(RespawnPoint(pos));
     let frames = walk_frames(&mut meshes);
     commands.spawn((
         InPlay,
         Mesh3d(frames[0].clone()),
         MeshMaterial3d(materials.add(sprite::material(assets.load("textures/player_walk.png")))),
-        sprite::transform(pos, 0.0, 0.03),
-        Player { pos, heading: 0.0, vy: 0.0 },
+        sprite::transform(pos, heading, 0.03),
+        Player { pos, heading, vy: 0.0 },
         Walk { frames, walked: 0.0, moving: false },
         Health::new(PLAYER_HEALTH),
     ));
@@ -88,10 +136,10 @@ fn walk(
         return;
     }
     let dt = time.delta_secs();
-    // A/D turn on the spot, W/S walk forward/back along the facing direction
-    let pressed = |k| keys.pressed(k) as i32 as f32;
-    p.heading += (pressed(KeyCode::KeyD) - pressed(KeyCode::KeyA)) * PERSON_TURN * dt;
-    let throttle = pressed(KeyCode::KeyW) - pressed(KeyCode::KeyS) * BACK_FACTOR;
+    // left/right turn on the spot, up/down walk forward/back along the facing direction
+    let (ahead, turn) = movement(&keys);
+    p.heading += turn * PERSON_TURN * dt;
+    let throttle = if ahead < 0.0 { ahead * BACK_FACTOR } else { ahead };
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
     let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
@@ -213,5 +261,79 @@ fn animate_walks(mut q: Query<(&Walk, &mut Mesh3d)>) {
         if mesh.0 != w.frames[frame] {
             mesh.0 = w.frames[frame].clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::forward;
+    use crate::map::{Block, FULL, Tile};
+
+    fn block(surface: Surface) -> Block {
+        Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface, flow: 0 }
+    }
+
+    /// Ground at level 0 over x, z in 0..10, with a road along z = 0.
+    fn street() -> Map {
+        let mut map = Map::default();
+        for x in 0..10 {
+            for z in 0..10 {
+                map.blocks.insert([x, 0, z], block(if z == 0 { Surface::Road } else { Surface::Ground }));
+            }
+        }
+        map
+    }
+
+    /// A 3x3 building over x 4..7, z 2..5, two levels high, with a hollow ground floor room at
+    /// (5, 3) and a doorway at (5, 2) facing the road side.
+    fn with_building(mut map: Map) -> Map {
+        for x in 4..7 {
+            for z in 2..5 {
+                for l in 1..3 {
+                    let room = l == 1 && x == 5 && (z == 3 || z == 2);
+                    if !room {
+                        map.blocks.insert([x, l, z], block(Surface::Ground));
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    #[test]
+    fn starts_in_front_of_the_doorway_facing_the_street() {
+        let map = with_building(street());
+        // the camera looks right into the room
+        let (p, heading) = start_spot(&map, 5.5, 3.5, 0).unwrap();
+        assert_eq!(p, Vec3::new(5.5, 1.0, 1.5), "sidewalk in front of the doorway");
+        assert!(map.building_above(p.x, p.y, p.z).is_empty());
+        assert!((forward(heading) - Vec2::new(0.0, -1.0)).length() < 1e-4, "faces the road to the north");
+    }
+
+    #[test]
+    fn without_a_doorway_the_nearest_sidewalk() {
+        let mut map = with_building(street());
+        map.blocks.insert([5, 1, 2], block(Surface::Ground)); // brick up the doorway
+        let (p, _) = start_spot(&map, 8.5, 6.5, 0).unwrap();
+        assert_eq!((p.x, p.z), (8.5, 1.5));
+    }
+
+    #[test]
+    fn open_ground_without_roads_or_water() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block(Surface::Water));
+        map.blocks.insert([1, 0, 0], block(Surface::Ground));
+        let (p, heading) = start_spot(&map, 0.5, 0.5, 0).unwrap();
+        assert_eq!((p, heading), (Vec3::new(1.5, 1.0, 0.5), 0.0));
+        map.blocks.remove(&[1, 0, 0]);
+        assert_eq!(start_spot(&map, 0.5, 0.5, 0), None, "never on water");
+    }
+
+    #[test]
+    fn never_on_a_roof() {
+        // looking at the top of a building, with the edit level on its roof
+        let map = with_building(street());
+        assert_eq!(start_spot(&map, 5.5, 3.5, 2), None);
     }
 }

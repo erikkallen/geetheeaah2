@@ -23,3 +23,15 @@ def police_car(name):
 
 
 police_car("police_car")
+
+
+# --- police officer on foot: navy uniform and cap, like the pedestrians in people.py ---
+# officer.png, officer_walk.png (4 frames), officer_dead.png; officer_down.png (punched) as in
+# melee.py. Both modules have already run by now (they come earlier in GROUPS, or are imported
+# here first): only their functions are reused, with their own random streams.
+from people import person  # noqa: E402
+from melee import down  # noqa: E402
+
+NAVY, OFFICER_HAIR, OFFICER_SKIN = (35, 45, 95), (40, 30, 20), (225, 185, 145)
+person("officer", NAVY, OFFICER_HAIR, skin=OFFICER_SKIN, cap=(25, 30, 60))
+down("officer", NAVY, OFFICER_HAIR, OFFICER_SKIN)

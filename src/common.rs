@@ -152,6 +152,33 @@ pub struct Wanted {
     pub level: u32,
 }
 
+/// What gets spawned when play starts. The game spawns everything; a scenario on a test map
+/// turns the random parts off and places exactly what it needs.
+#[derive(Resource, Clone, Debug)]
+pub struct SpawnSettings {
+    /// Random pedestrians; `None` = the game's usual number (pedestrians.rs).
+    pub pedestrians: Option<usize>,
+    /// The map's AI-driven cars (vehicles.rs).
+    pub traffic: bool,
+    /// The map's parked cars (vehicles.rs).
+    pub parked_cars: bool,
+    /// Police cars on patrol while not wanted (police.rs).
+    pub police_patrols: bool,
+}
+
+impl Default for SpawnSettings {
+    fn default() -> Self {
+        SpawnSettings { pedestrians: None, traffic: true, parked_cars: true, police_patrols: true }
+    }
+}
+
+impl SpawnSettings {
+    /// Nothing random: for scenarios that place their own people and cars.
+    pub fn none() -> Self {
+        SpawnSettings { pedestrians: Some(0), traffic: false, parked_cars: false, police_patrols: false }
+    }
+}
+
 /// A weapon someone carries (weapons.rs, HUD).
 // ponytail: interface for the shooting feature; nobody carries one yet
 #[allow(dead_code)]
@@ -189,6 +216,18 @@ impl Rng {
     pub fn pick(&mut self, n: usize) -> usize {
         ((self.next() * n as f32) as usize).min(n.saturating_sub(1))
     }
+}
+
+/// Moving the player (walking and driving): the arrow keys, or WASD.
+pub const KEYS_FORWARD: [KeyCode; 2] = [KeyCode::ArrowUp, KeyCode::KeyW];
+pub const KEYS_BACK: [KeyCode; 2] = [KeyCode::ArrowDown, KeyCode::KeyS];
+pub const KEYS_LEFT: [KeyCode; 2] = [KeyCode::ArrowLeft, KeyCode::KeyA];
+pub const KEYS_RIGHT: [KeyCode; 2] = [KeyCode::ArrowRight, KeyCode::KeyD];
+
+/// (forward, right) from the movement keys, each -1, 0 or 1.
+pub fn movement(keys: &ButtonInput<KeyCode>) -> (f32, f32) {
+    let held = |ks: [KeyCode; 2]| keys.any_pressed(ks) as i32 as f32;
+    (held(KEYS_FORWARD) - held(KEYS_BACK), held(KEYS_RIGHT) - held(KEYS_LEFT))
 }
 
 pub fn forward(heading: f32) -> Vec2 {
@@ -257,6 +296,21 @@ pub mod tests {
         let def = Defs::load(DEFS_DIR).unwrap().vehicle("car_red").clone();
         let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
         Car { pos: Vec3::new(x, 1.0, z), heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling, rider: def.rider, impact: 0.0 }
+    }
+
+    #[test]
+    fn arrows_and_wasd_move_alike() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        assert_eq!(movement(&keys), (0.0, 0.0));
+        keys.press(KeyCode::ArrowUp);
+        keys.press(KeyCode::ArrowLeft);
+        assert_eq!(movement(&keys), (1.0, -1.0));
+        keys.release_all();
+        keys.press(KeyCode::KeyS);
+        keys.press(KeyCode::KeyD);
+        assert_eq!(movement(&keys), (-1.0, 1.0));
+        keys.press(KeyCode::ArrowUp); // up and down together cancel out
+        assert_eq!(movement(&keys).0, 0.0);
     }
 
     #[test]

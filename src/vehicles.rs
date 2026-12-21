@@ -3,9 +3,10 @@
 //! other. Handling, sizes and hitboxes per kind: assets/defs/vehicles.json.
 
 use crate::AppState;
-use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, floor_for, forward, right, settle};
+use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, SpawnSettings, floor_for, forward, right, settle};
 use crate::defs::Defs;
 use crate::editor::MapRes;
+use crate::map::CarSpawn;
 use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
@@ -21,22 +22,30 @@ impl Plugin for VehiclesPlugin {
     }
 }
 
-fn spawn_cars(
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    map: Res<MapRes>,
-    defs: Res<Defs>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+/// The map's cars, as far as `SpawnSettings` wants them.
+fn spawn_cars(mut commands: Commands, map: Res<MapRes>, settings: Res<SpawnSettings>) {
     for c in &map.map.cars {
+        if if c.parked { settings.parked_cars } else { settings.traffic } {
+            spawn_car(&mut commands, c.clone());
+        }
+    }
+}
+
+/// Spawns a car (AI-driven unless `parked`), for the map's cars and for scenarios that place
+/// their own. The entity is there at once; its parts are added when the commands run.
+pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
+    let e = commands.spawn(InPlay).id();
+    commands.queue(move |world: &mut World| {
         // the kind (car, truck, motorbike...) follows from the sprite
-        let def = defs.vehicle(&c.sprite);
+        let def = world.resource::<Defs>().vehicle(&c.sprite).clone();
+        let texture = world.resource::<AssetServer>().load(format!("textures/{}.png", c.sprite));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0));
+        let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
         let pos = Vec3::from(c.pos);
-        let mut car = commands.spawn((
-            InPlay,
-            Mesh3d(meshes.add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0))),
-            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", c.sprite))))),
+        let mut car = world.entity_mut(e);
+        car.insert((
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
             sprite::transform(pos, c.angle, 0.04),
             Car {
                 pos,
@@ -50,12 +59,13 @@ fn spawn_cars(
                 impact: 0.0,
             },
             Health::new(def.damage.health),
-            crate::damage::VehicleDamage::new(def),
+            crate::damage::VehicleDamage::new(&def),
         ));
         if !c.parked {
             car.insert(crate::traffic::CarAi::new(pos, c.angle));
         }
-    }
+    });
+    e
 }
 
 /// Footprint of a car as three circles along its length (front, middle, back).
@@ -86,9 +96,9 @@ fn drive(
         let h = c.handling;
         let driven = driving.0 == Some(e);
         let key = |k| (driven && keys.pressed(k)) as i32 as f32;
-        // the player's car reads the keyboard, the others what their AI driver presses
+        // the player's car reads the keyboard (arrows or WASD), the others what their AI driver presses
         let (throttle, steer) = if driven {
-            (key(KeyCode::KeyW) - key(KeyCode::KeyS), key(KeyCode::KeyD) - key(KeyCode::KeyA))
+            crate::common::movement(&keys)
         } else {
             (c.input.throttle, c.input.steer)
         };

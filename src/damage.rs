@@ -43,6 +43,23 @@ impl VehicleDamage {
     pub fn new(def: &VehicleDef) -> VehicleDamage {
         VehicleDamage { def: def.damage, size: def.size, wreck: def.wreck.clone(), effects: Vec::new(), smashed: false }
     }
+
+    /// The numbers it takes damage by (garage.rs changes them for armour upgrades).
+    pub fn def(&self) -> DamageDef {
+        self.def
+    }
+
+    pub fn set_def(&mut self, def: DamageDef) {
+        self.def = def;
+    }
+
+    /// Dents and fire off (garage.rs); the caller also removes `Burning` and heals `Health`.
+    pub fn repair(&mut self, commands: &mut Commands) {
+        for fx in self.effects.drain(..) {
+            commands.entity(fx).despawn();
+        }
+        self.smashed = false;
+    }
 }
 
 /// On fire: losing health until it explodes.
