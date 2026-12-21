@@ -2,7 +2,9 @@
 
 Sprites face up (north): cars 32x64, trucks 40x96, motorbikes 16x40, people 32x32 (dead 48x48), pickups and blood 64x64.
 Tiles and map objects (trees, lamps, phones) are 128x128; tiles are seamless.
-Usage: python3 tools/gen_textures.py [out_dir] [preview.png]
+Usage: python3 tools/gen_textures.py [--8bit] [out_dir] [preview.png]
+--8bit: afterwards also write the pixelated set, assets/textures_8bit/ and assets/tiles_8bit.png
+(tools/pixelate.py, from assets/textures and assets/tiles.png).
 
 Groups live in tools/textures/<group>.py and run in the order of GROUPS. The ones up to "coast"
 share one random sequence (seed 7) from before the split, so their order must not change and
@@ -12,6 +14,9 @@ random.Random(seed): then adding or changing one never changes another group's i
 import importlib, sys
 from pathlib import Path
 
+EIGHT_BIT = "--8bit" in sys.argv
+if EIGHT_BIT:  # before _base reads sys.argv
+    sys.argv.remove("--8bit")
 sys.path.insert(0, str(Path(__file__).parent / "textures"))
 GROUPS = ["tiles", "buildings", "cars", "people", "trees", "vehicles", "props", "pickups", "blood", "coast", "damage", "police", "weapons", "hud_icons", "melee", "decorations", "pickups_items", "garage"]
 
@@ -26,3 +31,10 @@ if len(sys.argv) > 2:  # optional contact sheet for eyeballing
     for i, f in enumerate(files):
         sheet.paste(im := Image.open(f), (i * (T + 4), 0), im)
     sheet.save(sys.argv[2])
+
+if EIGHT_BIT:
+    sys.path.insert(0, str(Path(__file__).parent))
+    import pixelate  # noqa: E402
+
+    pixelate.selfcheck()
+    pixelate.main()

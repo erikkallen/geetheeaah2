@@ -815,6 +815,7 @@ fn ui(
     mut map: ResMut<MapRes>,
     mut next: ResMut<NextState<AppState>>,
     defs: Res<crate::defs::Defs>,
+    mut graphics: ResMut<crate::graphics::Graphics>,
 ) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
@@ -850,6 +851,7 @@ fn ui(
             ui.add(egui::DragValue::new(&mut ed.level));
             ui.checkbox(&mut ed.hide_above, "hide above");
             ui.checkbox(&mut ed.textures, "textures (X)");
+            ui.checkbox(&mut graphics.eight_bit, "8-bit (F8)");
         });
         ui.separator();
 

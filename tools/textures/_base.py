@@ -2,7 +2,7 @@
 
 Sprites face up (north): cars 32x64, trucks 40x96, motorbikes 16x40, people 32x32 (dead 48x48), pickups and blood 64x64.
 Tiles and map objects (trees, lamps, phones) are 128x128; tiles are seamless.
-Usage: python3 tools/gen_textures.py [out_dir] [preview.png]
+Usage: python3 tools/gen_textures.py [--8bit] [out_dir] [preview.png]
 """
 import random, sys
 from pathlib import Path
