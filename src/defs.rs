@@ -91,6 +91,9 @@ pub struct ObjectDef {
     pub radius: f32,
     #[serde(default)]
     pub trunk: f32,
+    /// Which defs file it came from ("objects", "decorations"...): the editor groups by it.
+    #[serde(default)]
+    pub group: String,
 }
 
 /// A gun; see weapons.rs. Picked up from a map object with the same sprite.
@@ -159,7 +162,14 @@ impl Defs {
                 let Value::Object(entries) = entries else { return Err(format!("{name}: {section} must be an object")) };
                 let merged = root.entry(section.clone()).or_insert_with(|| Value::Object(Map::new()));
                 let merged = merged.as_object_mut().unwrap();
-                for (key, entry) in entries {
+                for (key, mut entry) in entries {
+                    // objects remember their file, so the editor can group its palette by it
+                    if section == "objects"
+                        && let Value::Object(fields) = &mut entry
+                    {
+                        let stem = std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+                        fields.entry("group").or_insert_with(|| Value::String(stem.into()));
+                    }
                     if merged.insert(key.clone(), entry).is_some() {
                         return Err(format!("{name}: {section}.{key} is defined in another file too"));
                     }
@@ -228,6 +238,8 @@ mod tests {
         assert_eq!(d.vehicle("truck_blue").size, [0.3125, 0.75]);
         assert_eq!(d.vehicle("no_such_sprite").sprites, car.sprites);
         assert_eq!(d.object("pine_top").unwrap().lift, 0.5);
+        // presets remember their file, for the editor's palette groups
+        assert_eq!(d.object("pine_top").unwrap().group, "objects");
         // damage: trucks override some numbers and inherit the rest
         let truck = &d.vehicles["truck"];
         assert_eq!(truck.damage.health, 180.0);

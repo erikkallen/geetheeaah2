@@ -144,6 +144,8 @@ pub struct Editor {
     /// Every image in assets/textures (except walk sheets), for the object palette.
     sprites: Vec<(String, Handle<Image>)>,
     sprite_tex: Vec<egui::TextureId>,
+    /// Objects mode: only presets whose name contains this.
+    search: String,
     tile: Tile,
     apply: Apply,
     /// Paint mode: clear faces instead of painting them.
@@ -240,6 +242,7 @@ fn setup(
         },
         sprites,
         sprite_tex: Vec::new(),
+        search: String::new(),
         tile: Tile::default(),
         apply: Apply::Face,
         clear: false,
@@ -362,7 +365,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
         ed.tool = BuildTool::Corners;
     }
     if input.just_pressed(KeyCode::Digit3) {
-        ed.tool = BuildTool::Objects;
+        (ed.mode, ed.tool) = (Mode::Build, BuildTool::Objects);
     }
     if input.just_pressed(KeyCode::Digit4) {
         ed.tool = BuildTool::Traffic;
@@ -370,8 +373,13 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     if input.just_pressed(KeyCode::Digit5) {
         ed.tool = BuildTool::Parking;
     }
+    // Tab: Build, Objects, Paint. Objects is the object tool of Build mode, shown as its own mode.
     if input.just_pressed(KeyCode::Tab) {
-        ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
+        (ed.mode, ed.tool) = match (ed.mode, ed.tool) {
+            (Mode::Build, BuildTool::Objects) => (Mode::Paint, BuildTool::Place),
+            (Mode::Build, _) => (Mode::Build, BuildTool::Objects),
+            (Mode::Paint, _) => (Mode::Build, BuildTool::Place),
+        };
     }
     // G: next surface for the block under the mouse (ground, road, water)
     if input.just_pressed(KeyCode::KeyG)
@@ -818,8 +826,16 @@ fn ui(
             next.set(AppState::Play);
         }
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut ed.mode, Mode::Build, "Build");
-            ui.selectable_value(&mut ed.mode, Mode::Paint, "Paint");
+            let objects = ed.mode == Mode::Build && ed.tool == BuildTool::Objects;
+            if ui.selectable_label(ed.mode == Mode::Build && !objects, "Build").clicked() {
+                (ed.mode, ed.tool) = (Mode::Build, if objects { BuildTool::Place } else { ed.tool });
+            }
+            if ui.selectable_label(objects, "Objects (3)").clicked() {
+                (ed.mode, ed.tool) = (Mode::Build, BuildTool::Objects);
+            }
+            if ui.selectable_label(ed.mode == Mode::Paint, "Paint").clicked() {
+                ed.mode = Mode::Paint;
+            }
             ui.small("(Tab)");
         });
         ui.horizontal(|ui| {
@@ -832,13 +848,15 @@ fn ui(
 
         match ed.mode {
             Mode::Build => {
+                // Objects shows as its own mode, without the build tools
+                if ed.tool != BuildTool::Objects {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut ed.tool, BuildTool::Place, "1 Place");
                     ui.selectable_value(&mut ed.tool, BuildTool::Corners, "2 Corners");
-                    ui.selectable_value(&mut ed.tool, BuildTool::Objects, "3 Objects");
                     ui.selectable_value(&mut ed.tool, BuildTool::Traffic, "4 Traffic");
                     ui.selectable_value(&mut ed.tool, BuildTool::Parking, "5 Parking");
                 });
+                }
                 match ed.tool {
                     BuildTool::Place => {
                         ui.horizontal(|ui| {
@@ -892,25 +910,75 @@ fn ui(
                             ui.checkbox(&mut b.random_turn, "random turn");
                             ui.add_enabled(!b.random_turn, egui::Label::new(format!("angle {:.0}° (R)", b.angle.to_degrees())));
                         });
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            egui::Grid::new("sprites").spacing([2.0, 2.0]).show(ui, |ui| {
-                                for (i, (name, _)) in ed.sprites.iter().enumerate() {
-                                    let Some(&tex) = ed.sprite_tex.get(i) else { continue };
-                                    let img = egui::Image::new(egui::load::SizedTexture::new(tex, [40.0, 40.0]));
-                                    let button = egui::Button::image(img).selected(ed.brush.sprite == *name);
-                                    if ui.add(button).on_hover_text(name).clicked() {
-                                        ed.brush.sprite = name.clone();
-                                        // presets from assets/defs.json
-                                        if let Some(o) = defs.object(name) {
-                                            (ed.brush.size, ed.brush.lift, ed.brush.radius, ed.brush.trunk) = (o.size, o.lift, o.radius, o.trunk);
+                        ui.horizontal(|ui| {
+                            ui.label("Search:");
+                            ui.text_edit_singleline(&mut ed.search);
+                        });
+                        let texture = |ed: &Editor, sprite: &str| {
+                            ed.sprites.iter().position(|(n, _)| n == sprite).and_then(|i| ed.sprite_tex.get(i).copied())
+                        };
+                        let mut picked: Option<String> = None;
+                        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                            // presets from assets/defs, grouped by the file they come from
+                            let mut groups: Vec<&str> = defs.objects.values().map(|o| o.group.as_str()).collect();
+                            groups.sort();
+                            groups.dedup();
+                            let search = ed.search.to_lowercase();
+                            for group in groups {
+                                let presets: Vec<(&String, &crate::defs::ObjectDef)> = defs
+                                    .objects
+                                    .iter()
+                                    .filter(|(name, o)| o.group == group && name.to_lowercase().contains(&search))
+                                    .collect();
+                                if presets.is_empty() {
+                                    continue;
+                                }
+                                egui::CollapsingHeader::new(format!("{group} ({})", presets.len())).default_open(true).show(ui, |ui| {
+                                    egui::Grid::new(format!("presets-{group}")).spacing([4.0, 2.0]).show(ui, |ui| {
+                                        for (i, (name, o)) in presets.iter().enumerate() {
+                                            let label = name.replace('_', " ");
+                                            let selected = ed.brush.sprite == o.sprite;
+                                            let button = match texture(ed, &o.sprite) {
+                                                Some(tex) => egui::Button::image_and_text(egui::Image::new(egui::load::SizedTexture::new(tex, [28.0, 28.0])), label),
+                                                None => egui::Button::new(label),
+                                            };
+                                            if ui.add(button.selected(selected)).clicked() {
+                                                picked = Some(o.sprite.clone());
+                                            }
+                                            if i % 2 == 1 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            // every image, for things without a preset
+                            egui::CollapsingHeader::new("All images").default_open(false).show(ui, |ui| {
+                                egui::Grid::new("sprites").spacing([2.0, 2.0]).show(ui, |ui| {
+                                    for (i, (name, _)) in ed.sprites.iter().enumerate() {
+                                        let Some(&tex) = ed.sprite_tex.get(i) else { continue };
+                                        if !name.to_lowercase().contains(&search) {
+                                            continue;
+                                        }
+                                        let img = egui::Image::new(egui::load::SizedTexture::new(tex, [40.0, 40.0]));
+                                        let button = egui::Button::image(img).selected(ed.brush.sprite == *name);
+                                        if ui.add(button).on_hover_text(name).clicked() {
+                                            picked = Some(name.clone());
+                                        }
+                                        if (i + 1) % 6 == 0 {
+                                            ui.end_row();
                                         }
                                     }
-                                    if (i + 1) % 6 == 0 {
-                                        ui.end_row();
-                                    }
-                                }
+                                });
                             });
                         });
+                        if let Some(sprite) = picked {
+                            // a preset fills the brush with its size, lift and blocking
+                            if let Some(o) = defs.object(&sprite) {
+                                (ed.brush.size, ed.brush.lift, ed.brush.radius, ed.brush.trunk) = (o.size, o.lift, o.radius, o.trunk);
+                            }
+                            ed.brush.sprite = sprite;
+                        }
                         ui.small("Left click: place. Right click: remove the nearest. Any number per block.");
                     }
                     BuildTool::Corners => {

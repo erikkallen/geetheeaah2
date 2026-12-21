@@ -33,8 +33,7 @@ Update this list when you start or finish something; one owner per file.
 - `fix/start-position`: `player.rs`.
 - `feat/decorations-map`: `tools/gen_map.py`, `assets/map.ron`.
 - `feat/police-on-foot`: `police.rs`, `tools/textures/police.py`.
-- `fix/editor-objects`: `editor.rs`.
-- (nobody): `parking.rs`, `vehicles.rs`, `world.rs`, `camera.rs`, `melee.rs`, `pedestrians.rs`, `map.rs`.
+- (nobody): `editor.rs`, `parking.rs`, `vehicles.rs`, `world.rs`, `camera.rs`, `melee.rs`, `pedestrians.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks

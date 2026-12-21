@@ -52,8 +52,9 @@ Editor:
 |---|---|
 | WASD, scroll | move and zoom the camera |
 | middle drag, Alt + drag | turn and tilt the camera |
-| Tab | switch between Build and Paint |
-| 1 - 5 | Build tools: place blocks, corners (slopes), objects, traffic directions, parking bays |
+| Tab | switch between Build, Objects and Paint |
+| 1, 2, 4, 5 | Build tools: place blocks, corners (slopes), traffic directions, parking bays |
+| 3 | Objects mode: pick a preset (trees, lights, decorations, pickups; searchable) and click to place |
 | Q / E | edit level down / up |
 | R / Shift+R | turn the block (Build) or texture (Paint) under the mouse; in the objects and parking tools, the next one you place |
 | F | flip the texture |

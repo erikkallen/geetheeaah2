@@ -30,7 +30,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/police-on-foot`: officers get out of their cars near the player, chase on foot, arrest (busted) and, at higher wanted levels, shoot.
-- `fix/editor-objects` (coordinator): Objects as its own editor mode with a named, grouped preset palette.
 - `feat/decorations-map`: the map generator places rooftop and street decorations.
 - `feat/pickups`: health, armor, guns and ammo to pick up (coming back after a while), and money: dead pedestrians drop it, the HUD shows the total.
 - `feat/traffic-lanes`: lane-following traffic AI.
@@ -38,6 +37,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `fix/editor-objects`: Objects is its own editor mode (Tab / 3) with named presets grouped by defs file and a search box.
 - `feat/decorations`: 21 rooftop and street decorations with editor presets (`c45a543`).
 - `feat/parking`: parking bays (generator, editor tool 5, painted outlines), parked cars stand in them (`9fcbb68`).
 - `feat/hud-icons`: icons for guns, ammo, health, armor, money in the HUD (`51af2d6`).
