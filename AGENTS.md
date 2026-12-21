@@ -9,7 +9,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/schedule.rs`: the stages every frame runs through, in order: Input, Ai, Movement, Combat, Damage, Deaths, Effects, Presentation. Also registers the events and shared resources.
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
 - `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Armor`, `Money`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
-- Features, each a plugin in its own file: `player.rs`, `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
+- Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
 - Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`.
@@ -29,7 +29,9 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
-- (nobody): `scenario.rs`, `pedestrians.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `hud.rs`, `editor.rs`, `tools/gen_map.py`, `assets/map.ron`, `police.rs`, `player.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
+- `feat/carjacking`: `player.rs`, `pedestrians.rs`, `police.rs`.
+- `feat/8bit`: `graphics.rs` (new), `tools/gen_textures.py`, `tools/textures/_base.py`, `assets/textures_8bit/` (new).
+- (nobody): `scenario.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `hud.rs`, `editor.rs`, `tools/gen_map.py`, `assets/map.ron`, `player.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
