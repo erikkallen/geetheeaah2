@@ -23,12 +23,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/test-maps`: small test levels and spawn control for scenarios; `punching` and `busted` made reliable with them.
 - `feat/garage`: drive into a garage for repairs and upgrades (menu, money, per-car upgrades).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
 
 ## Done
 
+- `feat/test-maps`: test map `assets/maps/test/plain.ron`, `SpawnSettings`, `spawn_car`/`spawn_pedestrian`; 8 one-feature scenarios run on it, `punching` and `busted` 5/5.
 - `feat/police-on-foot`: officers get out, chase on foot, arrest, shoot from 3 stars; 3 patrol cars; crimes only count when a cop sees them; wanted resets after WASTED; busting against walls works.
 - `fix/start-position`: play starts outdoors on the sidewalk in front of a doorway, facing the street; same respawn point (merge after `2da7899`).
 - `feat/pickups`: health, armor, guns, ammo and money; dead pedestrians drop money; HUD armor and money rows; stars hidden at wanted 0 (`cd34c9e`).
@@ -47,7 +47,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- `punching` failed 2 of 3 on main (a passing car hits the test pedestrian): being fixed in `feat/test-maps`.
 - The weapon stays after respawning.
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
