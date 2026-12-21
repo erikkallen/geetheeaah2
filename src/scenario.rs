@@ -159,12 +159,23 @@ fn moved(cars: &Query<(Entity, &Car, Has<CarAi>)>, last: &mut Vec<(Entity, Vec2)
 
 fn smoke(
     time: Res<Time>,
+    map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Query<&Player>,
     cars: Query<(Entity, &Car, Has<CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     if last.is_empty() {
+        // the player starts outdoors: plain ground, nothing overhead
+        if let Ok(p) = player.single() {
+            let (pos, map) = (p.pos, &map.map);
+            let over = map.building_above(pos.x, pos.y, pos.z).len();
+            let surface = map.surface_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP);
+            scenario.log(&format!("start at {pos:.1} on {surface:?}, {over} blocks overhead"));
+            if over > 0 || surface != Some(Surface::Ground) {
+                return scenario.finish(&time, false, format!("bad start at {pos:.1}: on {surface:?}, {over} blocks overhead"));
+            }
+        }
         moved(&cars, &mut last);
         return;
     }
@@ -365,7 +376,9 @@ fn panic(
 }
 
 /// The middle of the sidewalk cell (ground next to a road on the same level) nearest to `at`,
-/// where a person can stand: police scenarios start there, so the police can drive up.
+/// where a person can stand: police scenarios start there, so the police can drive up. They
+/// search from the editor focus rather than the start spot, so they keep testing the same
+/// place (the police can't always park beside you against a building wall).
 fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
     let road = |k: [i32; 3]| map.blocks.get(&k).is_some_and(|b| b.surface.drivable());
     map.blocks
@@ -381,6 +394,7 @@ fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
 fn police(
     time: Res<Time>,
     map: Res<MapRes>,
+    ed: Res<crate::editor::Editor>,
     mut scenario: ResMut<Scenario>,
     mut wanted: ResMut<Wanted>,
     mut player: Single<&mut Player>,
@@ -391,7 +405,7 @@ fn police(
     if !*started {
         *started = true;
         wanted.level = 2;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, ed.focus.with_y(1.0)).unwrap_or(player.pos);
         scenario.log(&format!("standing at {:.1}", player.pos));
         return;
     }
@@ -408,6 +422,7 @@ fn police(
 fn busted(
     time: Res<Time>,
     map: Res<MapRes>,
+    ed: Res<crate::editor::Editor>,
     mut scenario: ResMut<Scenario>,
     mut wanted: ResMut<Wanted>,
     respawn: Res<RespawnPoint>,
@@ -418,7 +433,7 @@ fn busted(
     if !*started {
         *started = true;
         wanted.level = 1;
-        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        player.pos = sidewalk_near(&map.map, ed.focus.with_y(1.0)).unwrap_or(player.pos);
         return;
     }
     let t = scenario.clock(&time);
