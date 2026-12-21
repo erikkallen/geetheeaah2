@@ -1,0 +1,159 @@
+"""Generate simple top-down textures into assets/textures.
+
+Sprites face up (north): cars 32x64, people 32x32. Tiles are 128x128 and seamless.
+Usage: python3 tools/gen_textures.py [out_dir] [preview.png]
+"""
+import random, sys
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent.parent / "assets/textures"
+OUT.mkdir(parents=True, exist_ok=True)
+S = 4  # supersample factor for smooth edges
+random.seed(7)
+
+
+def save(img, name, size):
+    img.resize(size, Image.LANCZOS).save(OUT / f"{name}.png")
+
+
+def noise_tile(base, var, n):
+    img = Image.new("RGBA", (T, T), base)
+    px = img.load()
+    for _ in range(n):
+        d = random.randint(-var, var)
+        px[random.randrange(T), random.randrange(T)] = tuple(max(0, min(255, v + d)) for v in base[:3]) + (255,)
+    return img
+
+
+# --- tiles (T x T, no supersampling so they stay seamless) ---
+# Scale: cars are 32px wide, a lane is 48px, a road tile is 16px sidewalk + 96px road + 16px sidewalk.
+T, M = 128, 16  # tile size, sidewalk margin on road tiles
+LINE = (235, 235, 235, 255)
+
+grass = noise_tile((76, 140, 60, 255), 22, 8000)
+px = grass.load()
+for _ in range(400):  # blades
+    x, y = random.randrange(T), random.randrange(T)
+    px[x, y] = px[x, (y + 1) % T] = (52, 110, 42, 255)
+grass.save(OUT / "grass.png")
+
+water = noise_tile((48, 110, 180, 255), 10, 4000)
+d = ImageDraw.Draw(water)
+for _ in range(14):  # wave highlights, wrap horizontally
+    x, y = random.randrange(T), random.randrange(T)
+    for o in (0, -T):
+        d.line([(x + o, y), (x + o + 10, y)], fill=(130, 180, 230, 255), width=2)
+water.save(OUT / "water.png")
+
+sidewalk = noise_tile((170, 168, 160, 255), 12, 4000)
+d = ImageDraw.Draw(sidewalk)
+for i in range(0, T, 32):  # 32px slabs; seam on top/left edge only so tiling stays even
+    d.line([(0, i), (T - 1, i)], fill=(130, 128, 122, 255))
+    d.line([(i, 0), (i, T - 1)], fill=(130, 128, 122, 255))
+sidewalk.save(OUT / "sidewalk.png")
+
+road = noise_tile((62, 62, 66, 255), 10, 5000)
+road.save(OUT / "road.png")
+
+# road autotiles: road_<dirs>.png, dirs = which edges connect (n,e,s,w).
+# Sidewalk margin, 2px curb, dashed centre line (none at 3+/4-way junctions).
+DIRS = {"n": (0, -1), "e": (1, 0), "s": (0, 1), "w": (-1, 0)}
+LO, HI, C = M, T - M - 1, T // 2  # road spans LO..HI, centre line at C-1..C
+
+
+def road_tile(conn):
+    tile = sidewalk.copy()
+    def inside(x, y):
+        if LO <= x <= HI and LO <= y <= HI:
+            return True
+        return LO <= x <= HI and ("n" in conn and y < LO or "s" in conn and y > HI) or \
+               LO <= y <= HI and ("w" in conn and x < LO or "e" in conn and x > HI)
+    tp, rp = tile.load(), road.load()
+    for y in range(T):
+        for x in range(T):
+            if inside(x, y):
+                curb = any(0 <= x + dx * k < T and 0 <= y + dy * k < T and not inside(x + dx * k, y + dy * k)
+                           for dx, dy in DIRS.values() for k in (1, 2))
+                tp[x, y] = (200, 198, 190, 255) if curb else rp[x, y]
+    if len(conn) <= 2:
+        for k in conn:  # dashes 8 on / 8 off from centre to edge; T % 16 == 0 keeps them aligned across tiles
+            dx, dy = DIRS[k]
+            for i in range(C):
+                if i % 16 < 8:
+                    x = C + dx * i - (dx < 0)
+                    y = C + dy * i - (dy < 0)
+                    for w in (-1, 0):
+                        tp[x + (w if dy else 0), y + (w if dx else 0)] = LINE
+    return tile
+
+
+for mask in range(1, 16):
+    conn = "".join(k for i, k in enumerate("nesw") if mask >> i & 1)
+    road_tile(conn).save(OUT / f"road_{conn}.png")
+
+cross = road_tile("ns")  # zebra crossing on a north-south road (pedestrians walk east-west)
+d = ImageDraw.Draw(cross)
+for x in range(LO + 6, HI - 6, 14):
+    d.rectangle([x, C - 20, x + 7, C + 19], fill=LINE)
+cross.save(OUT / "crosswalk_ns.png")
+cross.rotate(90).save(OUT / "crosswalk_ew.png")
+
+
+# --- cars (32x64, facing up) ---
+def car(name, body, roof=None):
+    w, h = 32 * S, 64 * S
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    dark = tuple(int(c * 0.6) for c in body)
+    roof = roof or tuple(min(255, int(c * 1.1)) for c in body)
+    for wx in (3 * S, 25 * S):  # wheels
+        for wy in (12 * S, 44 * S):
+            d.rounded_rectangle([wx, wy, wx + 4 * S, wy + 10 * S], S, fill=(25, 25, 25))
+    d.rounded_rectangle([5 * S, 3 * S, 27 * S, 61 * S], 6 * S, fill=body, outline=dark, width=S)
+    d.rounded_rectangle([8 * S, 17 * S, 24 * S, 23 * S], 2 * S, fill=(40, 55, 75))  # windshield
+    d.rounded_rectangle([8 * S, 23 * S, 24 * S, 44 * S], 2 * S, fill=roof)
+    d.rounded_rectangle([8 * S, 44 * S, 24 * S, 49 * S], 2 * S, fill=(40, 55, 75))  # rear window
+    for hx in (7 * S, 21 * S):
+        d.ellipse([hx, 4 * S, hx + 4 * S, 6 * S], fill=(255, 245, 190))  # headlights
+        d.rectangle([hx, 58 * S, hx + 4 * S, 59 * S], fill=(200, 30, 30))  # taillights
+    save(img, name, (32, 64))
+
+
+car("car_red", (200, 40, 40))
+car("car_blue", (40, 80, 190))
+car("car_yellow", (230, 190, 40))  # taxi-ish
+car("car_white", (230, 230, 230))
+car("car_black", (45, 45, 50), roof=(70, 70, 78))
+
+
+# --- people (32x32, facing up) ---
+def person(name, shirt, hair, skin=(230, 190, 150), cap=None):
+    w = 32 * S
+    img = Image.new("RGBA", (w, w), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for ax in (6 * S, 22 * S):  # arms/hands
+        d.ellipse([ax, 13 * S, ax + 4 * S, 21 * S], fill=shirt)
+        d.ellipse([ax, 9 * S, ax + 4 * S, 13 * S], fill=skin)
+    d.ellipse([8 * S, 12 * S, 24 * S, 22 * S], fill=shirt, outline=tuple(int(c * 0.6) for c in shirt), width=S)
+    d.ellipse([11 * S, 10 * S, 21 * S, 20 * S], fill=skin)  # head
+    d.chord([11 * S, 10 * S, 21 * S, 20 * S], 0, 180, fill=hair)  # hair on back half
+    if cap:
+        d.ellipse([11 * S, 10 * S, 21 * S, 20 * S], fill=cap)
+        d.ellipse([13 * S, 7 * S, 19 * S, 13 * S], fill=tuple(int(c * 0.7) for c in cap))  # visor
+    save(img, name, (32, 32))
+
+
+person("player", (30, 160, 90), (40, 30, 20), cap=(220, 60, 40))
+person("person_1", (60, 90, 200), (50, 35, 20))
+person("person_2", (200, 70, 140), (230, 200, 90), skin=(245, 210, 180))
+person("person_3", (240, 160, 40), (20, 20, 20), skin=(150, 100, 70))
+person("person_4", (120, 120, 120), (110, 60, 30), skin=(200, 150, 110))
+person("person_5", (150, 50, 50), (200, 200, 200), skin=(235, 195, 160))
+
+if len(sys.argv) > 2:  # optional contact sheet for eyeballing
+    files = sorted(OUT.glob("*.png"))
+    sheet = Image.new("RGBA", (len(files) * (T + 4), T), (255, 0, 255, 255))
+    for i, f in enumerate(files):
+        sheet.paste(im := Image.open(f), (i * (T + 4), 0), im)
+    sheet.save(sys.argv[2])
