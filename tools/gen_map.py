@@ -3,7 +3,7 @@
 Format: see src/map.rs. Keys are (x, level, z); +x is east, +z is south, image top of a top face is north.
 Usage: python3 tools/gen_map.py [preview.png]
 """
-import math, random, sys
+import json, math, random, sys
 from pathlib import Path
 from PIL import Image
 
@@ -183,12 +183,14 @@ for bx, bz in sorted(built):
 
 # objects: free-placed sprites (assets/textures/<sprite>.png), several may share a cell.
 objects = []
+taken = []  # (x, y, z, footprint radius) of every object, so decorations keep clear of them
 
 
-def obj(x, z, sprite, w, l=None, angle=None, lift=0.0, radius=0.0, trunk=0.0):
+def obj(x, z, sprite, w, l=None, angle=None, lift=0.0, radius=0.0, trunk=0.0, y=1.0):
     angle = random.uniform(0, 6.283) if angle is None else angle
-    objects.append(f'        (pos: ({x:.3f}, 1.0, {z:.3f}), angle: {angle:.3f}, sprite: "{sprite}", '
+    objects.append(f'        (pos: ({x:.3f}, {y:.1f}, {z:.3f}), angle: {angle:.3f}, sprite: "{sprite}", '
                    f'size: ({w:.3f}, {l or w:.3f}), lift: {lift:.2f}, radius: {radius:.2f}, trunk: {trunk:.3f}),')
+    taken.append((x, y, z, radius or max(w, l or w) / 2))
 
 
 def plant(x, z, kind, size):  # canopy about a third of a level up on a trunk
@@ -224,7 +226,9 @@ for x in range(N):
 
 # phone booths on the sidewalk ring of some city blocks, beside the side opposite the door
 OPPOSITE = {"n": (3, 1, 0), "s": (3, 5, PI), "e": (1, 3, -PI / 2), "w": (5, 3, PI / 2)}  # (lx, lz, facing out)
+heights = {}
 for bx, bz in sorted(built):
+    heights[(bx, bz)] = max(lvl for (x, lvl, z) in blocks if (x, z) == (bx * STEP + 2, bz * STEP + 2))
     if random.random() < 0.4:
         lx, lz, a = OPPOSITE[doors[(bx, bz)]]
         kind = random.choice(("phone_booth", "phone_pole"))
@@ -274,6 +278,7 @@ for x in range(N):
 BAY = (0.34, 0.8)  # width, length; must match parking::BAY_SIZE
 CURB = 0.3  # bay centre this far from the cell centre towards the road
 bays = []
+bay_spots = []  # (x, z, angle) of each bay, so decorations stay off them
 for bx, bz in sorted(built):
     x0, z0 = bx * STEP, bz * STEP
     for side, (dx, dz) in {"n": (0, -1), "s": (0, 1), "w": (-1, 0), "e": (1, 0)}.items():
@@ -283,10 +288,157 @@ for bx, bz in sorted(built):
                 continue
             px, pz = x0 + lx + 0.5 + dx * CURB, z0 + lz + 0.5 + dz * CURB
             bay_angle = 0.0 if dx else 1.5708  # length along the curb
+            bay_spots.append((px, pz, bay_angle))
             bays.append(f"        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {bay_angle}, size: ({BAY[0]}, {BAY[1]})),")
             if random.random() < 0.4:
                 angle = bay_angle + random.choice((0.0, 3.14159))  # either way round
                 cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle:.5f}, sprite: "{random.choice(CAR_SPRITES)}", parked: true),')
+
+# decorations (assets/defs/decorations.json presets) on the rooftops and along the streets. Own
+# random sequence and placed last, so everything above stays exactly as it was. Rules: ground
+# props only on sidewalk, grass or boards (never a road, crossing, doorway or the cell in front of
+# one), off the parking bays, clear of every other object; along the block ring they stand at the
+# curb (>= 0.3 from the cell centre towards the road) or against the wall, so the middle of the
+# sidewalk stays free to walk around the block. Roof props keep 0.3 from the roof edges.
+DECOR = json.loads((ROOT / "assets/defs/decorations.json").read_text())["objects"]
+drng = random.Random(11)
+SIDES = {"n": (0, -1), "e": (1, 0), "s": (0, 1), "w": (-1, 0)}
+FACE = {"n": PI, "e": -PI / 2, "s": 0.0, "w": PI / 2}  # angle that turns a sprite's front (image bottom) that way
+RING = {"n": lambda k: (k, 1), "s": lambda k: (k, 5), "w": lambda k: (1, k), "e": lambda k: (5, k)}  # side's k-th ring cell
+door_front = {(bx * STEP + RING[d](3)[0], bz * STEP + RING[d](3)[1]) for (bx, bz), d in doors.items()}  # sidewalk at the doorway
+WALKABLE = {tile(IDX[n]) for n in ("sidewalk", "grass", "planks")}
+
+
+def decor_size(name):
+    d = DECOR[name]
+    im = Image.open(TEX / f"{d['sprite']}.png")
+    return d["size"], d["size"] * im.height / im.width  # stretched to the image like the editor does
+
+
+def footprint(x, z, name, angle):  # corners of the sprite on the ground
+    w, l = decor_size(name)
+    c, s_ = math.cos(angle), math.sin(angle)
+    return [(x + u * c - v * s_, z + u * s_ + v * c) for u in (-w / 2, w / 2) for v in (-l / 2, l / 2)]
+
+
+def in_bay(px, pz, margin=0.03):
+    for bx_, bz_, a in bay_spots:
+        hx, hz = (BAY[1] / 2, BAY[0] / 2) if a else (BAY[0] / 2, BAY[1] / 2)
+        if abs(px - bx_) <= hx + margin and abs(pz - bz_) <= hz + margin:
+            return True
+    return False
+
+
+def ground_ok(px, pz):
+    cx, cz = math.floor(px), math.floor(pz)
+    return (top(cx, cz) in WALKABLE and (cx, 0, cz) not in surfaces and (cx, 1, cz) not in blocks
+            and (cx, cz) not in door_front and not in_bay(px, pz))
+
+
+def roof_ok(px, pz, lvl, edge=0.3):  # on the roof and `edge` away from its edges (and from the room's hole)
+    return all((math.floor(px + a), lvl, math.floor(pz + b)) in blocks and (math.floor(px + a), lvl + 1, math.floor(pz + b)) not in blocks
+               for a in (-edge, 0, edge) for b in (-edge, 0, edge))
+
+
+decor_count = {}
+
+
+def decorate(x, z, name, angle, y=1.0, gap=0.04):
+    """Place preset `name` if its footprint is on free ground (or roof) and clear of other objects."""
+    w, l = decor_size(name)
+    d = DECOR[name]
+    fp = d.get("radius") or max(w, l) / 2
+    corners = footprint(x, z, name, angle) + [(x, z)]
+    if y == 1.0 and not all(ground_ok(px, pz) for px, pz in corners):
+        return False
+    if y > 1.0 and not all(roof_ok(px, pz, round(y) - 1) for px, pz in corners):
+        return False
+    if any(abs(ty - y) < 0.5 and math.hypot(tx - x, tz - z) < fp + tf + gap for tx, ty, tz, tf in taken):
+        return False
+    obj(x, z, d["sprite"], w, l, angle=angle, lift=d.get("lift", 0.0), radius=d.get("radius", 0.0), trunk=d.get("trunk", 0.0), y=y)
+    decor_count[name] = decor_count.get(name, 0) + 1
+    return True
+
+
+# rooftops: a hatch, a few aircon units, vents and fans; a water tank on tall buildings; antennas,
+# dishes and skylights now and then. Biggest first, each tried at a few random spots.
+for (bx, bz), h in sorted(heights.items()):
+    x0, z0 = bx * STEP + 2, bz * STEP + 2
+    kinds = ["water_tank"] if h >= 4 and drng.random() < 0.6 else []
+    kinds += [drng.choice(("aircon_large", "aircon_unit", "aircon_unit", "aircon_small")) for _ in range(drng.randint(1, 3))]
+    kinds += ["roof_hatch"] * (drng.random() < 0.8) + ["skylight"] * drng.randint(0, 2)
+    kinds += [drng.choice(("roof_vent", "roof_fan")) for _ in range(drng.randint(0, 2))]
+    kinds += ["satellite_dish"] * (drng.random() < 0.4) + ["antenna"] * (drng.random() < 0.4)
+    for name in kinds:
+        for _ in range(25):
+            if decorate(x0 + drng.uniform(0.3, 2.7), z0 + drng.uniform(0.3, 2.7), name, drng.randrange(4) * PI / 2, y=h + 1.0):
+                break
+
+# block rings: things at the curb of the middle cell of each side but the door's (bins, mailboxes,
+# newspaper boxes; a bus shelter on a few sides along the main roads), a hydrant and trash at some
+# corners, bollards at a few corner tips, planters beside some doors, a dumpster against the wall.
+MAIN = {24, 30}  # the roads through the middle of the island
+shelters = 0
+for bx, bz in sorted(built):
+    x0, z0 = bx * STEP, bz * STEP
+    door = doors[(bx, bz)]
+    cell = RING
+    for side, (dx, dz) in SIDES.items():
+        along = (abs(dz), abs(dx))  # direction along the curb
+        lx, lz = cell[side](3)
+        cx, cz = x0 + lx + 0.5, z0 + lz + 0.5
+        if side == door:
+            if drng.random() < 0.4:  # planters against the wall either side of the door
+                for k in (2, 4):
+                    px, pz = cell[side](k)
+                    decorate(x0 + px + 0.5 - dx * 0.3, z0 + pz + 0.5 - dz * 0.3, drng.choice(("planter", "planter_round")), FACE[side])
+            continue
+        road_line = x0 + lx + dx if dx else z0 + lz + dz
+        if shelters < 3 and road_line in MAIN and is_road(x0 + lx + dx, z0 + lz + dz) and drng.random() < 0.5:
+            if decorate(cx + dx * 0.22, cz + dz * 0.22, "bus_shelter", FACE[side] + PI):  # open side to the road
+                shelters += 1
+                continue
+        r = drng.random()
+        props = [] if r < 0.25 else ["trash_can"] if r < 0.4 else ["mailbox"] if r < 0.55 else ["newspaper_box", drng.choice(("trash_can", "trash_can_full"))] if r < 0.75 else [drng.choice(("trash_can_full", "mailbox")), "newspaper_box"]
+        for i, name in enumerate(props):
+            off = (i - (len(props) - 1) / 2) * 0.24 + drng.uniform(-0.05, 0.05)
+            decorate(cx + dx * 0.36 + along[0] * off, cz + dz * 0.36 + along[1] * off, name, FACE[side] + PI)  # facing the sidewalk
+        if drng.random() < 0.3:  # dumpster against the wall, beside the building
+            px, pz = cell[side](drng.choice((2, 4)))
+            decorate(x0 + px + 0.5 - dx * 0.3, z0 + pz + 0.5 - dz * 0.3, "dumpster", FACE[side] + PI)
+    for lx, lz in ((1, 1), (5, 1), (1, 5), (5, 5)):
+        ox, oz = (-1 if lx == 1 else 1), (-1 if lz == 1 else 1)  # towards the corner tip
+        cx, cz = x0 + lx + 0.5, z0 + lz + 0.5
+        r = drng.random()
+        if r < 0.3:  # hydrant at the curb on one of the two streets
+            if drng.random() < 0.5:
+                decorate(cx + ox * 0.36, cz - oz * 0.2, "hydrant", drng.uniform(0, 2 * PI))
+            else:
+                decorate(cx - ox * 0.2, cz + oz * 0.36, "hydrant", drng.uniform(0, 2 * PI))
+        elif r < 0.5:
+            decorate(cx + ox * 0.36, cz - oz * 0.22, drng.choice(("trash_can", "trash_can_full")), 0.0)
+        elif r < 0.62:  # bollards around the corner tip
+            for u, v in ((0.4, 0.12), (0.36, 0.36), (0.12, 0.4)):
+                decorate(cx + ox * u, cz + oz * v, "bollard", 0.0, gap=0.02)
+
+# parks: benches facing a quarter turn, with a bin beside some; the quay: benches facing the
+# marina between the lamps, a planter at each end
+for bx, bz in sorted(parks):
+    for _ in range(5):
+        for _ in range(25):
+            x, z = bx * STEP + drng.uniform(1.3, 5.7), bz * STEP + drng.uniform(1.3, 5.7)
+            a = drng.randrange(4) * PI / 2
+            if decorate(x, z, "bench", a, gap=0.12):
+                if drng.random() < 0.5:
+                    side = (math.sin(a + PI / 2) * 0.25, -math.cos(a + PI / 2) * 0.25)
+                    decorate(x + side[0], z + side[1], drng.choice(("trash_can", "trash_can_full")), 0.0)
+                break
+for z in range(BASIN_Z[0] + 1, BASIN_Z[1], 3):
+    if decorate(QUAY_X[1] + 0.35, z + 0.5, "bench", -PI / 2) and drng.random() < 0.5:
+        decorate(QUAY_X[1] + 0.35, z + 0.85, "trash_can", 0.0)
+for z in BASIN_Z:
+    decorate(QUAY_X[0] + 0.5, z + 0.5, "planter", 0.0)
+print("decorations:", ", ".join(f"{n} {c}" for n, c in sorted(decor_count.items())))
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
