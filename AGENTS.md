@@ -32,8 +32,7 @@ Update this list when you start or finish something; one owner per file.
 - `feat/pickups`: `pickups.rs` (new), `weapons.rs`, `hud.rs`, `damage.rs`, `tools/textures/pickups_items.py`, `assets/defs/pickups.json`.
 - `fix/start-position`: `player.rs`.
 - `feat/decorations`: `tools/textures/decorations.py`, `assets/defs/decorations.json`.
-- `feat/parking`: `parking.rs` (new), `vehicles.rs`, `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`.
-- (nobody): `world.rs`, `camera.rs`, `police.rs`, `melee.rs`, `pedestrians.rs`, `editor.rs`, `map.rs`.
+- (nobody): `parking.rs`, `vehicles.rs`, `tools/gen_map.py`, `assets/map.ron`, `world.rs`, `camera.rs`, `police.rs`, `melee.rs`, `pedestrians.rs`, `editor.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
