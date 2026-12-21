@@ -15,11 +15,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 - `feat/traffic-lanes`: lane-following traffic AI.
 - `feat/hud-icons`: HUD icons for guns, ammo, health, armor (textures, and shown in the HUD).
-- `fix/start-position`: play starts outdoors in front of a building, facing the street.
 - `feat/punching`: punch pedestrians (not cars). They fall and get up after a while; 3-5 punches kill them, with a beaten-to-death sprite different from being run over.
 
 ## Done
 
+- `fix/start-position`: play starts outdoors on the sidewalk in front of a building's doorway, facing the street.
 - Restructure for parallel work (`a255776`).
 - `feat/hud`: health, wanted stars, weapon and ammo, speed, WASTED and BUSTED (`daf5247`).
 - `feat/pedestrian-panic`: pedestrians flee from shots, explosions and deaths (`3336061`).
@@ -28,7 +28,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- `SCENARIO=busted` failed once in six runs on main (not busted within 40 s).
+- `SCENARIO=busted` is flaky (not busted within 40 s): once in six runs on main in a window, 2 of 4 on `tools/scenario.sh` (headless weston), with the same code and spot.
 - The wanted level stays after dying; the weapon stays after respawning.
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
+- Police on foot can't always bust you when you stand against a building wall (e.g. in front of a doorway): approaching head-on they creep in so slowly that `chase` takes them for wedged and backs them up; at an angle their nose keeps bouncing off the wall corner. So `SCENARIO=police`/`busted` keep standing on the sidewalk nearest the editor focus (as before), not at the start spot in front of a doorway, where busted failed nearly every run. (A tried fix, not counting a car within 1 cell as wedged, only fixed the head-on case.)
