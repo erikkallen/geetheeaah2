@@ -7,6 +7,7 @@ mod damage;
 mod defs;
 mod editor;
 mod events;
+mod hud;
 mod map;
 mod pedestrians;
 mod player;
@@ -50,6 +51,7 @@ fn main() {
             damage::DamagePlugin,
             world::WorldPlugin,
             camera::CameraPlugin,
+            hud::HudPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run();
