@@ -1,6 +1,7 @@
-//! In-game level editor: place boxes and ramps, paint faces, rotate/flip tiles, save/load.
+//! In-game level editor. Build mode: stack and remove boxes and ramps. Paint mode: paint the face
+//! under the mouse, with rotate/flip. Save/load to RON.
 
-use crate::map::{ATLAS_TILES, Block, Dir, Map, Shape, TOP, Tile, build_mesh};
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, Map, Tile, build_mesh, raycast};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -23,6 +24,7 @@ impl Plugin for EditorPlugin {
                     camera_follow,
                     draw_cursor,
                     rebuild_mesh,
+                    show_textures,
                 )
                     .chain(),
             );
@@ -37,73 +39,99 @@ pub struct MapRes {
 }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Tool {
-    Place,
+enum Mode {
+    /// Left click: add a block on the face under the mouse. Right click: remove the block.
+    Build,
+    /// Left click/drag: paint (or clear) faces. Right click: pick the tile.
     Paint,
-    ClearFace,
-    Pick,
-    Erase,
 }
 
 #[derive(PartialEq, Clone, Copy)]
 enum ShapeKind {
-    Cube,
-    SolidRamp,
-    SurfaceRamp,
+    Box,
+    Ramp,
 }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Target {
-    Top,
-    Side(Dir),
+enum BuildTool {
+    /// Left: add a block against the face under the mouse. Right: remove it.
+    Place,
+    /// Left/right: raise/lower the top corner nearest the mouse. Shift: all four.
+    Corners,
+}
+
+/// Which faces of the clicked block a paint click changes.
+#[derive(PartialEq, Clone, Copy)]
+enum Apply {
+    Face,
     AllSides,
     All,
 }
 
-impl Target {
-    fn faces(self) -> Vec<usize> {
+impl Apply {
+    fn faces(self, hit: &Hit) -> Vec<usize> {
         match self {
-            Target::Top => vec![TOP],
-            Target::Side(d) => vec![d.face()],
-            Target::AllSides => Dir::ALL.iter().map(|d| d.face()).collect(),
-            Target::All => (0..5).collect(),
+            Apply::Face => hit.face().into_iter().collect(),
+            Apply::AllSides => (1..5).collect(),
+            Apply::All => (0..5).collect(),
         }
     }
 }
 
 #[derive(Resource)]
 struct Editor {
+    mode: Mode,
+    /// Floor used when clicking empty space, and the cut-off for `hide_above`.
     level: i32,
-    tool: Tool,
+    tool: BuildTool,
     shape: ShapeKind,
     ramp_dir: Dir,
+    /// New blocks get side walls; off = surface only (top face).
+    walls: bool,
+    /// Corner tool moves the matching corners of neighbouring blocks too.
+    shared: bool,
+    /// Corner tool: the grid point under the mouse, for the marker.
+    corner_marker: Option<Vec3>,
     tile: Tile,
-    target: Target,
+    apply: Apply,
+    /// Paint mode: clear faces instead of painting them.
+    clear: bool,
     collides: bool,
     hide_above: bool,
+    textures: bool,
     focus: Vec3,
     distance: f32,
     /// Camera turn around the vertical axis, radians (0 = north up).
     yaw: f32,
     /// Camera tilt from straight down, radians.
     pitch: f32,
-    cursor: Option<IVec3>,
+    /// Block and face under the mouse.
+    hover: Option<Hit>,
+    /// Where a build click would add a block.
+    place: Option<IVec3>,
     status: String,
     atlas: Handle<Image>,
     atlas_tex: Option<egui::TextureId>,
 }
 
 impl Editor {
-    fn new_block(&self) -> Block {
-        let t = Some(self.tile);
-        let (shape, faces) = match self.shape {
-            ShapeKind::Cube => (Shape::Cube, [t; 5]),
-            ShapeKind::SolidRamp => (Shape::Ramp { dir: self.ramp_dir, solid: true }, [t; 5]),
-            ShapeKind::SurfaceRamp => {
-                (Shape::Ramp { dir: self.ramp_dir, solid: false }, [t, None, None, None, None])
+    /// New block in the current shape. Copies the textures of `like` (the block it was built
+    /// against, so stacking a building keeps its walls); faces it lacks get the paint tile.
+    fn new_block(&self, like: Option<&Block>) -> Block {
+        let mut faces = [Some(self.tile); 5];
+        if let Some(b) = like {
+            for (f, src) in faces.iter_mut().zip(b.faces) {
+                *f = src.or(*f);
             }
+        }
+        let corners = match self.shape {
+            ShapeKind::Box => [FULL; 4],
+            ShapeKind::Ramp => Block::ramp(self.ramp_dir),
         };
-        Block { shape, faces, collides: self.collides }
+        if !self.walls {
+            faces = [faces[0], None, None, None, None];
+        }
+        Block { corners, faces, collides: self.collides }
     }
 }
 
@@ -126,19 +154,26 @@ fn setup(
     let focus = map.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n;
     commands.insert_resource(MapRes { map, generation: 1 });
     commands.insert_resource(Editor {
+        mode: Mode::Build,
         level: 0,
-        tool: Tool::Place,
-        shape: ShapeKind::Cube,
+        tool: BuildTool::Place,
+        shape: ShapeKind::Box,
         ramp_dir: Dir::North,
+        walls: true,
+        shared: true,
+        corner_marker: None,
         tile: Tile::default(),
-        target: Target::Top,
+        apply: Apply::Face,
+        clear: false,
         collides: true,
         hide_above: false,
+        textures: true,
         focus,
         distance: 25.0,
         yaw: 0.0,
         pitch: 0.0,
-        cursor: None,
+        hover: None,
+        place: None,
         status,
         atlas: atlas.clone(),
         atlas_tex: None,
@@ -161,12 +196,12 @@ fn setup(
     commands.spawn(Camera3d::default());
     commands.spawn((
         DirectionalLight { shadow_maps_enabled: true, illuminance: 6000.0, ..default() },
-        Transform::from_xyz(4.0, 10.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(6.0, 6.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commands.insert_resource(GlobalAmbientLight { brightness: 600.0, ..default() });
+    commands.insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() });
 }
 
-fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor>) {
+fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor>, mut map: ResMut<MapRes>) {
     let mut pan = Vec3::ZERO;
     for (k, d) in [
         (KeyCode::KeyW, Vec3::NEG_Z),
@@ -190,25 +225,39 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     if input.just_pressed(KeyCode::KeyQ) {
         ed.level -= 1;
     }
+    let shift = input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if input.just_pressed(KeyCode::KeyR) {
-        ed.tile.rot = (ed.tile.rot + 1) % 4;
+        match (ed.mode, ed.hover) {
+            // build: turn the block under the mouse (Shift: the other way)
+            (Mode::Build, Some(h)) => {
+                if let Some(b) = map.map.blocks.get_mut(&h.cell.to_array()) {
+                    for _ in 0..if shift { 3 } else { 1 } {
+                        *b = b.rotated();
+                    }
+                    map.generation += 1;
+                }
+            }
+            (Mode::Build, None) => {}
+            (Mode::Paint, _) => ed.tile.rot = (ed.tile.rot + if shift { 3 } else { 1 }) % 4,
+        }
     }
     if input.just_pressed(KeyCode::KeyF) {
         ed.tile.flip = !ed.tile.flip;
     }
     if input.just_pressed(KeyCode::KeyT) {
-        ed.ramp_dir = ed.ramp_dir.rotated(1);
+        ed.ramp_dir = ed.ramp_dir.rotated(if shift { 3 } else { 1 });
     }
-    for (k, tool) in [
-        (KeyCode::Digit1, Tool::Place),
-        (KeyCode::Digit2, Tool::Paint),
-        (KeyCode::Digit3, Tool::ClearFace),
-        (KeyCode::Digit4, Tool::Pick),
-        (KeyCode::Digit5, Tool::Erase),
-    ] {
-        if input.just_pressed(k) {
-            ed.tool = tool;
-        }
+    if input.just_pressed(KeyCode::Digit1) {
+        ed.tool = BuildTool::Place;
+    }
+    if input.just_pressed(KeyCode::Digit2) {
+        ed.tool = BuildTool::Corners;
+    }
+    if input.just_pressed(KeyCode::Tab) {
+        ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
+    }
+    if input.just_pressed(KeyCode::KeyX) {
+        ed.textures = !ed.textures;
     }
 }
 
@@ -242,21 +291,6 @@ fn camera_follow(ed: Res<Editor>, mut cam: Single<&mut Transform, With<Camera3d>
     **cam = Transform::from_translation(eye).looking_at(ed.focus, rot * Vec3::NEG_Z);
 }
 
-/// Cell under the mouse at the current edit level (ray hits the floor of that level).
-fn cursor_cell(
-    window: &Window,
-    cam: (&Camera, &GlobalTransform),
-    level: i32,
-) -> Option<IVec3> {
-    let ray = cam.0.viewport_to_world(cam.1, window.cursor_position()?).ok()?;
-    let t = (level as f32 - ray.origin.y) / ray.direction.y;
-    if !t.is_finite() || t < 0.0 {
-        return None;
-    }
-    let p = ray.origin + *ray.direction * t;
-    Some(IVec3::new(p.x.floor() as i32, level, p.z.floor() as i32))
-}
-
 fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -265,48 +299,91 @@ fn click(
     mut ed: ResMut<Editor>,
     mut map: ResMut<MapRes>,
 ) {
-    let cell = cursor_cell(&window, *cam, ed.level);
-    ed.cursor = cell;
-    let Some(c) = cell else { return };
-    let key = c.to_array();
+    let ray = window.cursor_position().and_then(|p| cam.0.viewport_to_world(cam.1, p).ok());
+    let Some(ray) = ray else {
+        (ed.hover, ed.place) = (None, None);
+        return;
+    };
+    let max_level = ed.hide_above.then_some(ed.level);
+    let hover = raycast(&map.map, ray.origin, *ray.direction, max_level);
+    // build against the face under the mouse; over empty space, on the floor of the edit level
+    let place = match hover {
+        Some(h) if h.normal != IVec3::ZERO => Some(h.cell + h.normal),
+        Some(_) => None,
+        None => {
+            let t = (ed.level as f32 - ray.origin.y) / ray.direction.y;
+            (t.is_finite() && t > 0.0).then(|| {
+                let p = ray.origin + *ray.direction * t;
+                IVec3::new(p.x.floor() as i32, ed.level, p.z.floor() as i32)
+            })
+        }
+    };
+    (ed.hover, ed.place) = (hover, place);
+    // corner tool: the grid point nearest the mouse on the hovered block
+    let vertex = hover.map(|h| (h.point.x.round() as i32, h.point.z.round() as i32));
+    ed.corner_marker = hover.zip(vertex).and_then(|(h, (vx, vz))| {
+        let b = map.map.blocks.get(&h.cell.to_array())?;
+        let i = (0..4).find(|&i| Map::vertex(h.cell, i) == (vx, vz))?;
+        Some(Vec3::new(vx as f32, h.cell.y as f32 + b.height(i), vz as f32))
+    });
     if rotating(&mouse, &keys) {
         return;
     }
 
-    let erase = mouse.pressed(MouseButton::Right) || (ed.tool == Tool::Erase && mouse.pressed(MouseButton::Left));
-    if erase {
-        if map.map.blocks.remove(&key).is_some() {
-            map.generation += 1;
-        }
-        return;
-    }
-    if !mouse.pressed(MouseButton::Left) {
-        return;
-    }
-
-    let faces = ed.target.faces();
-    let changed = match ed.tool {
-        Tool::Place => {
-            let b = ed.new_block();
-            map.map.blocks.insert(key, b) != Some(b)
-        }
-        Tool::Paint | Tool::ClearFace => {
-            let tile = (ed.tool == Tool::Paint).then_some(ed.tile);
-            map.map.blocks.get_mut(&key).is_some_and(|b| {
-                let before = *b;
-                for f in faces {
-                    b.faces[f] = tile;
+    let changed = match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Corners => {
+            let delta = if mouse.just_pressed(MouseButton::Left) {
+                1
+            } else if mouse.just_pressed(MouseButton::Right) {
+                -1
+            } else {
+                0
+            };
+            match (hover, vertex) {
+                (Some(h), Some(v)) if delta != 0 => {
+                    if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+                        (0..4).fold(false, |any, i| map.map.move_corner(h.cell, Map::vertex(h.cell, i), delta, ed.shared) | any)
+                    } else {
+                        map.map.move_corner(h.cell, v, delta, ed.shared)
+                    }
                 }
-                *b != before
-            })
-        }
-        Tool::Pick => {
-            if let Some(t) = map.map.blocks.get(&key).and_then(|b| faces.iter().find_map(|&f| b.faces[f])) {
-                ed.tile = t;
+                _ => false,
             }
-            false
         }
-        Tool::Erase => false,
+        Mode::Build => {
+            // single clicks: holding the button would keep stacking towards the camera
+            if mouse.just_pressed(MouseButton::Left) && let Some(p) = place {
+                let like = hover.and_then(|h| map.map.blocks.get(&h.cell.to_array()));
+                let b = ed.new_block(like);
+                map.map.blocks.insert(p.to_array(), b) != Some(b)
+            } else if mouse.just_pressed(MouseButton::Right) && let Some(h) = hover {
+                map.map.blocks.remove(&h.cell.to_array()).is_some()
+            } else {
+                false
+            }
+        }
+        Mode::Paint => {
+            let Some(h) = hover else { return };
+            if mouse.just_pressed(MouseButton::Right) {
+                let b = map.map.blocks.get(&h.cell.to_array());
+                if let Some(t) = b.and_then(|b| ed.apply.faces(&h).iter().find_map(|&f| b.faces[f])) {
+                    ed.tile = t;
+                }
+                false
+            } else if mouse.pressed(MouseButton::Left) {
+                let tile = (!ed.clear).then_some(ed.tile);
+                let faces = ed.apply.faces(&h);
+                map.map.blocks.get_mut(&h.cell.to_array()).is_some_and(|b| {
+                    let before = *b;
+                    for f in faces {
+                        b.faces[f] = tile;
+                    }
+                    *b != before
+                })
+            } else {
+                false
+            }
+        }
     };
     // only touch the resource mutably on a real change
     if changed {
@@ -323,9 +400,54 @@ fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
         Vec2::ONE,
         Color::srgba(1.0, 1.0, 1.0, 0.15),
     );
-    if let Some(c) = ed.cursor {
-        let colour = if ed.tool == Tool::Erase { Color::srgb(1.0, 0.3, 0.3) } else { Color::srgb(1.0, 0.9, 0.2) };
-        gizmos.cube(Transform::from_translation(c.as_vec3() + Vec3::splat(0.5)).with_scale(Vec3::splat(1.02)), colour);
+    let cell = |c: IVec3| Transform::from_translation(c.as_vec3() + Vec3::splat(0.5));
+    match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Corners => {
+            if let Some(p) = ed.corner_marker {
+                gizmos.sphere(Isometry3d::from_translation(p), 0.12, Color::srgb(1.0, 0.6, 0.1));
+            }
+        }
+        Mode::Build => {
+            if let Some(h) = ed.hover {
+                gizmos.cube(cell(h.cell).with_scale(Vec3::splat(1.01)), Color::srgba(1.0, 0.3, 0.3, 0.6));
+            }
+            if let Some(p) = ed.place {
+                gizmos.cube(cell(p).with_scale(Vec3::splat(0.98)), Color::srgb(1.0, 0.9, 0.2));
+                if ed.shape == ShapeKind::Ramp {
+                    // uphill arrow, so the ramp direction is clear however the view is turned
+                    let c = cell(p).translation;
+                    let up = ed.ramp_dir.normal() * 0.4;
+                    gizmos.arrow(c - up, c + up + Vec3::Y * 0.3, Color::srgb(1.0, 0.9, 0.2));
+                }
+            }
+        }
+        Mode::Paint => {
+            if let Some(h) = ed.hover {
+                // a flat box just outside the face under the mouse
+                let n = h.normal.as_vec3();
+                let t = cell(h.cell);
+                gizmos.cube(
+                    t.with_translation(t.translation + n * 0.51).with_scale(Vec3::ONE - n.abs() * 0.99),
+                    Color::srgb(0.3, 0.9, 1.0),
+                );
+            }
+        }
+    }
+}
+
+/// Textures on/off: off shows plain shaded blocks, handy to read the shapes.
+fn show_textures(
+    ed: Res<Editor>,
+    mut shown: Local<Option<bool>>,
+    mat: Single<&MeshMaterial3d<StandardMaterial>, With<MapMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if *shown == Some(ed.textures) {
+        return;
+    }
+    *shown = Some(ed.textures);
+    if let Some(mut m) = materials.get_mut(&mat.0) {
+        m.base_color_texture = ed.textures.then(|| ed.atlas.clone());
     }
 }
 
@@ -358,81 +480,97 @@ fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes
 
     egui::Window::new("Editor").default_pos([10.0, 10.0]).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            for (t, name) in [
-                (Tool::Place, "1 Place"),
-                (Tool::Paint, "2 Paint"),
-                (Tool::ClearFace, "3 Clear face"),
-                (Tool::Pick, "4 Pick"),
-                (Tool::Erase, "5 Erase"),
-            ] {
-                ui.selectable_value(&mut ed.tool, t, name);
-            }
+            ui.selectable_value(&mut ed.mode, Mode::Build, "Build");
+            ui.selectable_value(&mut ed.mode, Mode::Paint, "Paint");
+            ui.small("(Tab)");
         });
         ui.horizontal(|ui| {
             ui.label("Level (Q/E):");
             ui.add(egui::DragValue::new(&mut ed.level));
             ui.checkbox(&mut ed.hide_above, "hide above");
+            ui.checkbox(&mut ed.textures, "textures (X)");
         });
-
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Shape:");
-            ui.selectable_value(&mut ed.shape, ShapeKind::Cube, "Box");
-            ui.selectable_value(&mut ed.shape, ShapeKind::SolidRamp, "Solid ramp");
-            ui.selectable_value(&mut ed.shape, ShapeKind::SurfaceRamp, "Surface ramp");
-        });
-        ui.horizontal(|ui| {
-            ui.label("Ramp rises to (T):");
-            for d in Dir::ALL {
-                ui.selectable_value(&mut ed.ramp_dir, d, format!("{d:?}"));
-            }
-        });
-        ui.checkbox(&mut ed.collides, "Collides");
 
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Faces:");
-            ui.selectable_value(&mut ed.target, Target::Top, "Top");
-            for d in Dir::ALL {
-                ui.selectable_value(&mut ed.target, Target::Side(d), format!("{d:?}"));
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut ed.target, Target::AllSides, "All sides");
-            ui.selectable_value(&mut ed.target, Target::All, "All");
-        });
-
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(format!("Tile {}", ed.tile.index));
-            // preview with the current rotation/flip
-            let r = tile_rect(ed.tile.index);
-            let uv = if ed.tile.flip {
-                egui::Rect::from_min_max(egui::pos2(r.max.x, r.min.y), egui::pos2(r.min.x, r.max.y))
-            } else {
-                r
-            };
-            ui.add(
-                egui::Image::new(egui::load::SizedTexture::new(atlas, [48.0, 48.0]))
-                    .uv(uv)
-                    .rotate(ed.tile.rot as f32 * std::f32::consts::FRAC_PI_2, egui::Vec2::splat(0.5)),
-            );
-            if ui.button("Rotate (R)").clicked() {
-                ed.tile.rot = (ed.tile.rot + 1) % 4;
-            }
-            ui.checkbox(&mut ed.tile.flip, "Flip (F)");
-        });
-        egui::Grid::new("tiles").spacing([2.0, 2.0]).show(ui, |ui| {
-            for i in 0..(ATLAS_TILES * ATLAS_TILES) as u16 {
-                let img = egui::Image::new(egui::load::SizedTexture::new(atlas, [28.0, 28.0])).uv(tile_rect(i));
-                if ui.add(egui::Button::image(img).selected(ed.tile.index == i)).clicked() {
-                    ed.tile.index = i;
-                }
-                if (i as u32 + 1) % ATLAS_TILES == 0 {
-                    ui.end_row();
+        match ed.mode {
+            Mode::Build => {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut ed.tool, BuildTool::Place, "1 Place");
+                    ui.selectable_value(&mut ed.tool, BuildTool::Corners, "2 Corners");
+                });
+                match ed.tool {
+                    BuildTool::Place => {
+                        ui.horizontal(|ui| {
+                            ui.label("Shape:");
+                            ui.selectable_value(&mut ed.shape, ShapeKind::Box, "Box");
+                            ui.selectable_value(&mut ed.shape, ShapeKind::Ramp, "Ramp");
+                            ui.checkbox(&mut ed.walls, "walls");
+                            ui.checkbox(&mut ed.collides, "collides");
+                        });
+                        ui.add_enabled_ui(ed.shape == ShapeKind::Ramp, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Ramp rises to (T):");
+                                for d in Dir::ALL {
+                                    ui.selectable_value(&mut ed.ramp_dir, d, format!("{d:?}"));
+                                }
+                            });
+                        });
+                        ui.small("Left click a top face to stack on it, a side face to build next to it.");
+                        ui.small("R / Shift+R: turn the block under the mouse. T / Shift+T: turn new ramps.");
+                        ui.small("Empty space: builds on the edit level. Right click: remove block.");
+                        ui.small(format!(
+                            "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
+                            ed.tile.index
+                        ));
+                    }
+                    BuildTool::Corners => {
+                        ui.checkbox(&mut ed.shared, "move joined neighbours too");
+                        ui.small(format!("Left/right click: raise/lower the nearest corner by 1/{FULL} level."));
+                        ui.small("Shift+click: the whole top of the block.");
+                    }
                 }
             }
-        });
+            Mode::Paint => {
+                ui.horizontal(|ui| {
+                    ui.label("Apply to:");
+                    ui.selectable_value(&mut ed.apply, Apply::Face, "Face");
+                    ui.selectable_value(&mut ed.apply, Apply::AllSides, "All sides");
+                    ui.selectable_value(&mut ed.apply, Apply::All, "Whole block");
+                    ui.checkbox(&mut ed.clear, "clear instead");
+                });
+                ui.horizontal(|ui| {
+                    ui.label(format!("Tile {}", ed.tile.index));
+                    // preview with the current rotation/flip
+                    let r = tile_rect(ed.tile.index);
+                    let uv = if ed.tile.flip {
+                        egui::Rect::from_min_max(egui::pos2(r.max.x, r.min.y), egui::pos2(r.min.x, r.max.y))
+                    } else {
+                        r
+                    };
+                    ui.add(
+                        egui::Image::new(egui::load::SizedTexture::new(atlas, [48.0, 48.0]))
+                            .uv(uv)
+                            .rotate(ed.tile.rot as f32 * std::f32::consts::FRAC_PI_2, egui::Vec2::splat(0.5)),
+                    );
+                    if ui.button("Rotate (R, Shift+R)").clicked() {
+                        ed.tile.rot = (ed.tile.rot + 1) % 4;
+                    }
+                    ui.checkbox(&mut ed.tile.flip, "Flip (F)");
+                });
+                egui::Grid::new("tiles").spacing([2.0, 2.0]).show(ui, |ui| {
+                    for i in 0..(ATLAS_TILES * ATLAS_TILES) as u16 {
+                        let img = egui::Image::new(egui::load::SizedTexture::new(atlas, [28.0, 28.0])).uv(tile_rect(i));
+                        if ui.add(egui::Button::image(img).selected(ed.tile.index == i)).clicked() {
+                            ed.tile.index = i;
+                        }
+                        if (i as u32 + 1) % ATLAS_TILES == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+                ui.small("Left click/drag: paint the face under the mouse. Right click: pick its tile.");
+            }
+        }
 
         ui.separator();
         ui.horizontal(|ui| {
@@ -460,7 +598,7 @@ fn ui(mut contexts: EguiContexts, mut ed: ResMut<Editor>, mut map: ResMut<MapRes
             }
             ui.small("middle-drag or Alt+drag: turn/tilt");
         });
-        ui.small("WASD pan · scroll zoom · left click use tool · right click erase");
+        ui.small("WASD pan · scroll zoom");
     });
     Ok(())
 }

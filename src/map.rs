@@ -1,15 +1,28 @@
-//! Block map: data model, save/load and mesh building. No Bevy systems here,
+//! Block map: data model, save/load, picking and mesh building. No Bevy systems here,
 //! so the editor and (later) the game share exactly the same code.
+//!
+//! Every block has four top-corner heights, so one shape covers boxes, ramps, corner slopes
+//! and flat plates. A block without side faces is a "surface only" block.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
-use bevy::math::Vec3;
+use bevy::math::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Tileset is a square grid of ATLAS_TILES x ATLAS_TILES tiles.
 // ponytail: fixed atlas layout, put it in the map file when tilesets differ
 pub const ATLAS_TILES: u32 = 8;
+
+/// Corner heights are in steps of 1/FULL of a level; FULL = a full box.
+pub const FULL: u8 = 8;
+
+/// Corner indices into `Block::corners`, with their (x, z) position in the cell.
+pub const NW: usize = 0;
+pub const NE: usize = 1;
+pub const SE: usize = 2;
+pub const SW: usize = 3;
+pub const CORNER_POS: [(i32, i32); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Dir {
@@ -32,6 +45,15 @@ impl Dir {
     pub fn face(self) -> usize {
         self as usize + 1
     }
+
+    pub fn normal(self) -> Vec3 {
+        [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X][self as usize]
+    }
+
+    /// The two top corners of this side, left then right as seen from outside.
+    pub fn corners(self) -> (usize, usize) {
+        [(NE, NW), (SE, NE), (SW, SE), (NW, SW)][self as usize]
+    }
 }
 
 /// Face indices into `Block::faces`.
@@ -47,20 +69,51 @@ pub struct Tile {
     pub flip: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shape {
-    Cube,
-    /// Rises towards `dir`. `solid`: wedge with back and side walls; otherwise only the sloped surface.
-    Ramp { dir: Dir, solid: bool },
+fn full() -> [u8; 4] {
+    [FULL; 4]
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Block {
-    pub shape: Shape,
+    /// Top-corner heights NW, NE, SE, SW in 1/FULL of a level. Missing in a file = full box.
+    #[serde(default = "full")]
+    pub corners: [u8; 4],
     /// top, north, east, south, west. `None` = face not drawn.
     pub faces: [Option<Tile>; 5],
     /// For the physics step later; a street lamp would be `false`.
     pub collides: bool,
+}
+
+impl Block {
+    pub fn height(&self, corner: usize) -> f32 {
+        self.corners[corner] as f32 / FULL as f32
+    }
+
+    pub fn max_height(&self) -> f32 {
+        *self.corners.iter().max().unwrap() as f32 / FULL as f32
+    }
+
+    /// Turned a quarter clockwise (seen from above): corners, walls and the top texture turn with it.
+    pub fn rotated(mut self) -> Block {
+        let c = self.corners;
+        self.corners = [c[SW], c[NW], c[NE], c[SE]];
+        let f = self.faces;
+        for d in Dir::ALL {
+            self.faces[d.rotated(1).face()] = f[d.face()];
+        }
+        if let Some(t) = &mut self.faces[TOP] {
+            t.rot = (t.rot + 1) % 4;
+        }
+        self
+    }
+
+    /// Corners for a ramp that rises a full level towards `dir`.
+    pub fn ramp(dir: Dir) -> [u8; 4] {
+        let (l, r) = dir.corners();
+        let mut c = [0; 4];
+        (c[l], c[r]) = (FULL, FULL);
+        c
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -79,6 +132,130 @@ impl Map {
         let text = ron::ser::to_string_pretty(self, Default::default()).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| e.to_string())
     }
+
+    /// Move the top corner of the block at `cell` that sits on grid point `vertex` (x, z) by
+    /// `delta` steps. `shared`: also move the blocks at the same level that meet that point at
+    /// the same height, so a slope stays joined. Returns whether anything changed.
+    pub fn move_corner(&mut self, cell: IVec3, vertex: (i32, i32), delta: i8, shared: bool) -> bool {
+        let corner_of = |c: IVec3| (0..4).find(|&i| (c.x + CORNER_POS[i].0, c.z + CORNER_POS[i].1) == vertex);
+        let Some(b) = self.blocks.get(&cell.to_array()) else { return false };
+        let Some(i) = corner_of(cell) else { return false };
+        let old = b.corners[i];
+        let new = (old as i16 + delta as i16).clamp(0, FULL as i16) as u8;
+        if new == old {
+            return false;
+        }
+        let cells = if shared {
+            [(-1, -1), (0, -1), (-1, 0), (0, 0)].map(|(dx, dz)| IVec3::new(vertex.0 + dx, cell.y, vertex.1 + dz)).to_vec()
+        } else {
+            vec![cell]
+        };
+        for c in cells {
+            if let Some(b) = self.blocks.get_mut(&c.to_array())
+                && let Some(j) = corner_of(c)
+                && b.corners[j] == old
+            {
+                b.corners[j] = new;
+            }
+        }
+        true
+    }
+
+    /// The grid point (x, z) of a corner of `cell`.
+    pub fn vertex(cell: IVec3, corner: usize) -> (i32, i32) {
+        (cell.x + CORNER_POS[corner].0, cell.z + CORNER_POS[corner].1)
+    }
+}
+
+/// A block under a ray, where the ray hit it and the outward normal of that side.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Hit {
+    pub cell: IVec3,
+    /// Zero when the ray starts inside the block.
+    pub normal: IVec3,
+    pub point: Vec3,
+}
+
+impl Hit {
+    /// Index into `Block::faces`; `None` for the bottom (never drawn) or no face.
+    pub fn face(&self) -> Option<usize> {
+        match self.normal.to_array() {
+            [0, 1, 0] => Some(TOP),
+            [0, 0, -1] => Some(Dir::North.face()),
+            [1, 0, 0] => Some(Dir::East.face()),
+            [0, 0, 1] => Some(Dir::South.face()),
+            [-1, 0, 0] => Some(Dir::West.face()),
+            _ => None,
+        }
+    }
+}
+
+/// Ray against an axis-aligned box: distance along the ray and the normal of the side it enters.
+fn ray_box(o: Vec3, d: Vec3, min: Vec3, max: Vec3) -> Option<(f32, IVec3)> {
+    let (mut near, mut far, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, IVec3::ZERO);
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            if o[a] < min[a] || o[a] > max[a] {
+                return None;
+            }
+            continue;
+        }
+        let (t1, t2) = ((min[a] - o[a]) / d[a], (max[a] - o[a]) / d[a]);
+        let (n, f) = (t1.min(t2), t1.max(t2));
+        if n > near {
+            near = n;
+            normal = IVec3::ZERO;
+            normal[a] = if d[a] > 0.0 { -1 } else { 1 };
+        }
+        far = far.min(f);
+    }
+    if far < near.max(0.0) {
+        return None;
+    }
+    if near < 0.0 {
+        return Some((0.0, IVec3::ZERO)); // started inside
+    }
+    Some((near, normal))
+}
+
+/// First block along the ray. Blocks above `max_level` are ignored. Walks the grid
+/// (Amanatides & Woo) and tests each block as a box as tall as its highest corner.
+// ponytail: sloped tops are picked as flat at their highest corner; test the triangles if that feels off
+pub fn raycast(map: &Map, origin: Vec3, dir: Vec3, max_level: Option<i32>) -> Option<Hit> {
+    let mut cell = origin.floor().as_ivec3();
+    let step = IVec3::new(dir.x.signum() as i32, dir.y.signum() as i32, dir.z.signum() as i32);
+    let axis = |o: f32, d: f32, c: i32| {
+        if d == 0.0 {
+            return (f32::INFINITY, f32::INFINITY);
+        }
+        let boundary = if d > 0.0 { c as f32 + 1.0 } else { c as f32 };
+        ((boundary - o) / d, 1.0 / d.abs())
+    };
+    let (mut tx, dx) = axis(origin.x, dir.x, cell.x);
+    let (mut ty, dy) = axis(origin.y, dir.y, cell.y);
+    let (mut tz, dz) = axis(origin.z, dir.z, cell.z);
+    for _ in 0..1024 {
+        if max_level.is_none_or(|m| cell.y <= m)
+            && let Some(b) = map.blocks.get(&cell.to_array())
+        {
+            let min = cell.as_vec3();
+            let max = min + Vec3::new(1.0, b.max_height(), 1.0);
+            if let Some((t, normal)) = ray_box(origin, dir, min, max) {
+                return Some(Hit { cell, normal, point: origin + dir * t });
+            }
+        }
+        if tx < ty && tx < tz {
+            cell.x += step.x;
+            tx += dx;
+        } else if ty < tz {
+            cell.y += step.y;
+            ty += dy;
+        } else {
+            cell.z += step.z;
+            tz += dz;
+        }
+    }
+    None
 }
 
 /// UV (0..1 within a tile, v pointing down) for one corner, after flip and rotation.
@@ -108,96 +285,51 @@ struct MeshData {
 }
 
 impl MeshData {
-    /// Quad from its bottom-left corner plus right and up edges, as seen from outside.
-    fn quad(&mut self, bl: Vec3, right: Vec3, up: Vec3, tile: Tile) {
-        let n = right.cross(up).normalize();
+    /// Triangle, counter-clockwise seen from outside. `uv` is within the tile (0..1).
+    fn tri(&mut self, p: [Vec3; 3], uv: [(f32, f32); 3], n: Vec3, tile: Tile) {
         let base = self.pos.len() as u32;
-        for (p, (u, v)) in [
-            (bl, (0.0, 1.0)),
-            (bl + right, (1.0, 1.0)),
-            (bl + right + up, (1.0, 0.0)),
-            (bl + up, (0.0, 0.0)),
-        ] {
-            self.pos.push(p.into());
+        for i in 0..3 {
+            self.pos.push(p[i].into());
             self.normal.push(n.into());
-            self.uv.push(tile_uv(tile, u, v));
-        }
-        self.idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-
-    /// The bottom-right triangle (bl, br, tr) or bottom-left one (bl, br, tl) of a quad.
-    fn tri(&mut self, bl: Vec3, right: Vec3, up: Vec3, tile: Tile, keep_right: bool) {
-        let n = right.cross(up).normalize();
-        let base = self.pos.len() as u32;
-        let third = if keep_right { (bl + right + up, (1.0, 0.0)) } else { (bl + up, (0.0, 0.0)) };
-        for (p, (u, v)) in [(bl, (0.0, 1.0)), (bl + right, (1.0, 1.0)), third] {
-            self.pos.push(p.into());
-            self.normal.push(n.into());
-            self.uv.push(tile_uv(tile, u, v));
+            self.uv.push(tile_uv(tile, uv[i].0, uv[i].1));
         }
         self.idx.extend([base, base + 1, base + 2]);
     }
 }
 
-/// (bottom-left corner, right, up) of a side face of the unit cell at the origin.
-fn side(dir: Dir) -> (Vec3, Vec3, Vec3) {
-    match dir {
-        Dir::North => (Vec3::new(1., 0., 0.), Vec3::NEG_X, Vec3::Y),
-        Dir::East => (Vec3::new(1., 0., 1.), Vec3::NEG_Z, Vec3::Y),
-        Dir::South => (Vec3::new(0., 0., 1.), Vec3::X, Vec3::Y),
-        Dir::West => (Vec3::new(0., 0., 0.), Vec3::Z, Vec3::Y),
-    }
-}
-
-/// Rotate a point of the unit cell around its vertical centre line, `steps` quarter turns clockwise.
-fn rot_point(p: Vec3, steps: u8) -> Vec3 {
-    let (mut dx, mut dz) = (p.x - 0.5, p.z - 0.5);
-    for _ in 0..steps {
-        (dx, dz) = (-dz, dx);
-    }
-    Vec3::new(dx + 0.5, p.y, dz + 0.5)
-}
-
-fn rot_vec(v: Vec3, steps: u8) -> Vec3 {
-    rot_point(v + Vec3::new(0.5, 0., 0.5), steps) - Vec3::new(0.5, 0., 0.5)
-}
-
 fn add_block(m: &mut MeshData, at: Vec3, b: &Block) {
-    match b.shape {
-        Shape::Cube => {
-            if let Some(t) = b.faces[TOP] {
-                m.quad(at + Vec3::new(0., 1., 1.), Vec3::X, Vec3::NEG_Z, t);
-            }
-            for d in Dir::ALL {
-                if let Some(t) = b.faces[d.face()] {
-                    let (bl, r, u) = side(d);
-                    m.quad(at + bl, r, u, t);
-                }
-            }
+    let corner = |i: usize| {
+        let (x, z) = CORNER_POS[i];
+        (Vec3::new(x as f32, b.height(i), z as f32), (x as f32, z as f32))
+    };
+    if let Some(t) = b.faces[TOP] {
+        // fold along the diagonal whose ends are closest in height, so pulling up one
+        // corner tilts only that corner's triangle
+        let tris = if b.corners[NW].abs_diff(b.corners[SE]) <= b.corners[NE].abs_diff(b.corners[SW]) {
+            [[SW, SE, NW], [SE, NE, NW]]
+        } else {
+            [[SW, SE, NE], [SW, NE, NW]]
+        };
+        for tri in tris {
+            let [(a, ua), (b, ub), (c, uc)] = tri.map(corner);
+            let n = (b - a).cross(c - a).normalize();
+            m.tri([at + a, at + b, at + c], [ua, ub, uc], n, t);
         }
-        Shape::Ramp { dir, solid } => {
-            // Built as a ramp rising to the north, then turned to face `dir`.
-            let s = dir as u8;
-            let face = |local: Dir| b.faces[local.rotated(s).face()];
-            let q = |m: &mut MeshData, bl: Vec3, r: Vec3, u: Vec3, t| {
-                m.quad(at + rot_point(bl, s), rot_vec(r, s), rot_vec(u, s), t)
-            };
-            if let Some(t) = b.faces[TOP] {
-                q(m, Vec3::new(0., 0., 1.), Vec3::X, Vec3::new(0., 1., -1.), t);
-            }
-            if solid {
-                if let Some(t) = face(Dir::North) {
-                    let (bl, r, u) = side(Dir::North);
-                    q(m, bl, r, u, t);
-                }
-                for (local, keep_right) in [(Dir::East, true), (Dir::West, false)] {
-                    if let Some(t) = face(local) {
-                        let (bl, r, u) = side(local);
-                        m.tri(at + rot_point(bl, s), rot_vec(r, s), rot_vec(u, s), t, keep_right);
-                    }
-                }
-            }
+    }
+    for d in Dir::ALL {
+        let Some(t) = b.faces[d.face()] else { continue };
+        let (l, r) = d.corners();
+        let (hl, hr) = (b.height(l), b.height(r));
+        if hl == 0.0 && hr == 0.0 {
+            continue;
         }
+        let (tl, _) = corner(l);
+        let (tr, _) = corner(r);
+        let (bl, br) = (tl.with_y(0.0), tr.with_y(0.0));
+        // texture keeps its scale: a lower wall shows the bottom part of the tile
+        let n = d.normal();
+        m.tri([at + bl, at + br, at + tr], [(0.0, 1.0), (1.0, 1.0), (1.0, 1.0 - hr)], n, t);
+        m.tri([at + bl, at + tr, at + tl], [(0.0, 1.0), (1.0, 1.0 - hr), (0.0, 1.0 - hl)], n, t);
     }
 }
 
@@ -222,8 +354,14 @@ pub fn build_mesh(map: &Map, max_level: Option<i32>) -> Mesh {
 mod tests {
     use super::*;
 
-    fn block(shape: Shape) -> Block {
-        Block { shape, faces: [Some(Tile::default()); 5], collides: true }
+    fn block(corners: [u8; 4]) -> Block {
+        Block { corners, faces: [Some(Tile::default()); 5], collides: true }
+    }
+
+    fn mesh(b: Block) -> MeshData {
+        let mut m = MeshData::default();
+        add_block(&mut m, Vec3::ZERO, &b);
+        m
     }
 
     #[test]
@@ -240,38 +378,107 @@ mod tests {
 
     #[test]
     fn faces_point_outwards() {
-        for shape in [
-            Shape::Cube,
-            Shape::Ramp { dir: Dir::East, solid: true },
-            Shape::Ramp { dir: Dir::South, solid: false },
-        ] {
-            let mut m = MeshData::default();
-            add_block(&mut m, Vec3::ZERO, &block(shape));
-            // a bit low, so the ramp slope (which passes through the cell centre) counts as outside
-            let centre = Vec3::new(0.5, 0.4, 0.5);
+        for corners in [full(), Block::ramp(Dir::East), [0, FULL, 0, 0], [3, 5, 1, 0], [0; 4]] {
+            let m = mesh(block(corners));
+            let centre = Vec3::new(0.5, -0.5, 0.5); // below the cell, so every top counts as outside
             for tri in m.idx.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(m.pos[tri[i] as usize]));
-                let n = (b - a).cross(c - a);
-                // winding must match the stored normal and face away from the cell centre
-                assert!(n.dot(m.normal[tri[0] as usize].into()) > 0.0, "{shape:?}");
-                assert!(n.dot((a + b + c) / 3.0 - centre) > 0.0, "{shape:?}");
+                let n = Vec3::from(m.normal[tri[0] as usize]);
+                // winding matches the normal (or the triangle is a zero-area wall tip)
+                assert!((b - a).cross(c - a).dot(n) >= -1e-6, "{corners:?}");
+                assert!(n.dot((a + b + c) / 3.0 - centre) > 0.0, "{corners:?}");
             }
-            let verts = match shape {
-                Shape::Cube => 20,
-                Shape::Ramp { solid: true, .. } => 4 + 4 + 3 + 3,
-                Shape::Ramp { solid: false, .. } => 4,
-            };
-            assert_eq!(m.pos.len(), verts, "{shape:?}");
         }
     }
 
     #[test]
+    fn triangle_counts() {
+        assert_eq!(mesh(block(full())).idx.len() / 3, 2 + 4 * 2);
+        // ramp: the low side has no wall
+        assert_eq!(mesh(block(Block::ramp(Dir::North))).idx.len() / 3, 2 + 3 * 2);
+        // flat plate: only the top
+        assert_eq!(mesh(block([0; 4])).idx.len() / 3, 2);
+    }
+
+    #[test]
+    fn one_corner_up_keeps_rest_flat() {
+        let m = mesh(Block { faces: [Some(Tile::default()), None, None, None, None], ..block([0, FULL, 0, 0]) });
+        let normals: Vec<Vec3> = m.normal.iter().step_by(3).map(|&n| n.into()).collect();
+        assert_eq!(normals.len(), 2);
+        assert!(normals.contains(&Vec3::Y), "the triangle away from the raised corner stays flat");
+    }
+
+    #[test]
     fn ramp_rises_towards_dir() {
-        let mut m = MeshData::default();
-        add_block(&mut m, Vec3::ZERO, &block(Shape::Ramp { dir: Dir::East, solid: false }));
+        let m = mesh(Block { faces: [Some(Tile::default()), None, None, None, None], ..block(Block::ramp(Dir::East)) });
         for p in &m.pos {
             assert_eq!(p[1], p[0], "east ramp: height equals x");
         }
+    }
+
+    #[test]
+    fn raycast_finds_face() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block(full()));
+        map.blocks.insert([0, 1, 0], block(full()));
+        let down = raycast(&map, Vec3::new(0.5, 10.0, 0.5), Vec3::NEG_Y, None).unwrap();
+        assert_eq!((down.cell, down.face()), (IVec3::new(0, 1, 0), Some(TOP)));
+        assert!((down.point.y - 2.0).abs() < 1e-5);
+        let hidden = raycast(&map, Vec3::new(0.5, 10.0, 0.5), Vec3::NEG_Y, Some(0)).unwrap();
+        assert_eq!(hidden.cell, IVec3::ZERO);
+        let east = raycast(&map, Vec3::new(-5.0, 0.5, 0.5), Vec3::new(1.0, 0.0, 0.05).normalize(), None).unwrap();
+        assert_eq!((east.cell, east.face()), (IVec3::ZERO, Some(Dir::West.face())));
+        assert_eq!(raycast(&map, Vec3::new(5.5, 10.0, 0.5), Vec3::NEG_Y, None), None);
+    }
+
+    #[test]
+    fn raycast_uses_block_height() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], block([2; 4])); // quarter-height plate
+        let down = raycast(&map, Vec3::new(0.5, 10.0, 0.5), Vec3::NEG_Y, None).unwrap();
+        assert!((down.point.y - 0.25).abs() < 1e-5);
+        // a ray at half height passes over it
+        assert_eq!(raycast(&map, Vec3::new(-5.0, 0.5, 0.5), Vec3::X, None), None);
+    }
+
+    #[test]
+    fn rotate_block() {
+        let mut b = block(Block::ramp(Dir::North));
+        b.faces[Dir::West.face()] = None;
+        let r = b.rotated();
+        assert_eq!(r.corners, Block::ramp(Dir::East));
+        assert_eq!(r.faces[Dir::North.face()], None, "the missing west wall is now north");
+        assert_eq!(r.faces[TOP].unwrap().rot, 1);
+        assert_eq!(b.rotated().rotated().rotated().rotated(), b);
+    }
+
+    #[test]
+    fn move_shared_corner() {
+        let mut map = Map::default();
+        for (x, z) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            map.blocks.insert([x, 0, z], block([0; 4]));
+        }
+        map.blocks.insert([2, 0, 1], block([0; 4]));
+        let at = |map: &Map, x, z| map.blocks[&[x, 0, z]].corners;
+
+        // the middle point of the 2x2 patch: one corner of each of the four blocks
+        assert!(map.move_corner(IVec3::ZERO, (1, 1), 3, true));
+        assert_eq!(at(&map, 0, 0), [0, 0, 3, 0]);
+        assert_eq!(at(&map, 1, 0), [0, 0, 0, 3]);
+        assert_eq!(at(&map, 0, 1), [0, 3, 0, 0]);
+        assert_eq!(at(&map, 1, 1), [3, 0, 0, 0]);
+        assert_eq!(at(&map, 2, 0 + 1), [0; 4], "not touching that point");
+
+        // unshared: only the clicked block; clamped at FULL
+        assert!(map.move_corner(IVec3::ZERO, (1, 1), 100, false));
+        assert_eq!(at(&map, 0, 0)[SE], FULL);
+        assert_eq!(at(&map, 1, 1)[NW], 3);
+        assert!(!map.move_corner(IVec3::ZERO, (1, 1), 1, false), "already full");
+
+        // shared only moves neighbours at the same height as the clicked corner
+        assert!(map.move_corner(IVec3::ZERO, (1, 1), -1, true));
+        assert_eq!(at(&map, 0, 0)[SE], FULL - 1);
+        assert_eq!(at(&map, 1, 1)[NW], 3);
     }
 
     #[test]
@@ -280,12 +487,14 @@ mod tests {
         assert!(!map.blocks.is_empty());
         let max = map.blocks.values().flat_map(|b| b.faces).flatten().map(|t| t.index).max().unwrap();
         assert!((max as u32) < ATLAS_TILES * ATLAS_TILES);
+        // old files have no corners: they load as full boxes
+        assert!(map.blocks.values().all(|b| b.corners == full()));
     }
 
     #[test]
     fn ron_round_trip() {
         let mut map = Map::default();
-        map.blocks.insert([1, 2, -3], block(Shape::Ramp { dir: Dir::West, solid: true }));
+        map.blocks.insert([1, 2, -3], block([1, 2, 3, 4]));
         let text = ron::to_string(&map).unwrap();
         assert_eq!(ron::from_str::<Map>(&text).unwrap(), map);
     }
