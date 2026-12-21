@@ -8,6 +8,7 @@ mod defs;
 mod editor;
 mod events;
 mod garage;
+mod graphics;
 mod hud;
 mod map;
 mod melee;
@@ -59,6 +60,7 @@ fn main() -> AppExit {
         .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))
         .add_systems(Update, toggle_play)
         .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
+        .add_plugins(graphics::GraphicsPlugin)
         // gameplay features, one plugin each
         .add_plugins((
             player::PlayerPlugin,

@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 19] = [
+const SCENARIOS: [&str; 20] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -83,6 +83,10 @@ const SCENARIOS: [&str; 19] = [
     // engine upgrade and a respray bought with the keys: health full, fire out, money paid,
     // faster than stock, wanted level down
     "garage",
+    // the island in the normal look (screenshot target/scenario-8bit-normal.png), then 8-bit:
+    // nearly every texture shows other pixels; back to normal: all exactly as before; then
+    // 8-bit again for the screenshot
+    "8bit",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -165,6 +169,7 @@ impl Plugin for ScenarioPlugin {
                     witness.run_if(is("witness")),
                     wasted.run_if(is("wasted")),
                     garage.run_if(is("garage")),
+                    eight_bit.run_if(is("8bit")),
                     wrap_up,
                 )
                     .chain()
@@ -1452,6 +1457,77 @@ fn garage(
             scenario.finish(&time, ok, shown);
         }
         (_, None) if test.car.is_some() => scenario.finish(&time, false, format!("the car is gone at {:?}", test.step)),
+        _ => {}
+    }
+}
+
+/// Hash of the pixels of each image with an 8-bit counterpart.
+fn texture_hashes(assets: &AssetServer, images: &Assets<Image>) -> std::collections::HashMap<AssetId<Image>, u64> {
+    use std::hash::{Hash, Hasher};
+    images
+        .iter()
+        .filter(|(id, _)| assets.get_path(*id).is_some_and(|p| crate::graphics::eight_bit_path(&p.path().to_string_lossy()).is_some()))
+        .map(|(id, image)| {
+            let mut h = std::hash::DefaultHasher::new();
+            image.data.hash(&mut h);
+            (id, h.finish())
+        })
+        .collect()
+}
+
+fn eight_bit(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    mut graphics: ResMut<crate::graphics::Graphics>,
+    swap: Res<crate::graphics::Swap>,
+    mut step: Local<(u32, f32, std::collections::HashMap<AssetId<Image>, u64>)>,
+) {
+    let (step, since, before) = &mut *step;
+    let clock = scenario.clock(&time);
+    if clock > 60.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step}, swapped/pending {:?}", swap.counts()));
+    }
+    let changed = |before: &std::collections::HashMap<AssetId<Image>, u64>| {
+        let now = texture_hashes(&assets, &images);
+        before.iter().filter(|(id, h)| now.get(*id).is_some_and(|n| n != *h)).count()
+    };
+    match *step {
+        // the textures around the player loaded: hash them, normal screenshot
+        0 if clock > 3.0 && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) => {
+            *before = texture_hashes(&assets, &images);
+            scenario.log(&format!("{} textures loaded", before.len()));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-8bit-normal.png"));
+            (*step, *since) = (1, clock);
+        }
+        1 if clock > *since + 0.5 => {
+            graphics.eight_bit = true;
+            *step = 2;
+        }
+        2 | 4 if swap.counts().1 == 0 && swap.counts().0 > 0 => {
+            let (n, total) = (changed(before), before.len());
+            scenario.log(&format!("8-bit: {n}/{total} textures changed, {} swapped", swap.counts().0));
+            if total < 20 || n * 100 < total * 95 {
+                return scenario.finish(&time, false, format!("8-bit: only {n}/{total} textures changed"));
+            }
+            if *step == 4 {
+                *step = 5;
+                return scenario.finish(&time, true, format!("8-bit: {n}/{total} textures changed; back to normal restored them all"));
+            }
+            graphics.eight_bit = false;
+            *step = 3;
+        }
+        3 if swap.counts() == (0, 0) => {
+            let n = changed(before);
+            scenario.log(&format!("normal again: {n} textures differ from before"));
+            if n > 0 {
+                return scenario.finish(&time, false, format!("back to normal: {n} textures not restored"));
+            }
+            graphics.eight_bit = true;
+            *step = 4;
+        }
         _ => {}
     }
 }

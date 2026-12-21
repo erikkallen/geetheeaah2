@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = "all" ]; then
     # the names in the SCENARIOS list
-    set -- $(sed -n '/^const SCENARIOS/,/^];/p' src/scenario.rs | grep -oP '^\s*"\K[a-z_-]+(?=",)')
+    set -- $(sed -n '/^const SCENARIOS/,/^];/p' src/scenario.rs | grep -oP '^\s*"\K[a-z0-9_-]+(?=",)')
 fi
 [ $# -gt 0 ] || { echo "usage: tools/scenario.sh <scenario>... | all"; exit 2; }
 

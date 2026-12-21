@@ -12,7 +12,7 @@ The code is split so features can be built in parallel without editing each othe
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
-- Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`.
+- Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`. The 8-bit look (`graphics.rs`, F8) swaps the pixels of every loaded `textures/x.png` and `tiles.png` for those of `textures_8bit/x.png` / `tiles_8bit.png`: keep loading textures by those paths, and after adding or changing a texture or the atlas run `python3 tools/gen_textures.py --8bit` (or `tools/pixelate.py`) so the 8-bit set matches (same file names and sizes).
 - Map: `tools/gen_map.py` writes `assets/map.ron` and `assets/tiles.png`. One owner at a time.
 
 ## Rules
