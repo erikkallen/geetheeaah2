@@ -11,16 +11,19 @@
 //! `SCENARIOS` and register it in `ScenarioPlugin::build`.
 
 use crate::AppState;
-use crate::common::{Car, Health, Player, Wanted, Weapon};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, Wanted, Weapon};
 use crate::damage::Wreck;
 use crate::editor::MapRes;
+use crate::events::ShotFired;
 use crate::hud::{HudHealth, HudMessage, HudStars, HudWeapon};
+use crate::map::Surface;
+use crate::pedestrians::Panic;
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 4] = [
+const SCENARIOS: [&str; 5] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -29,6 +32,9 @@ const SCENARIOS: [&str; 4] = [
     "burning",
     // half health, wanted 3 and a pistol show on the HUD; then a death shows "WASTED"
     "hud",
+    // pedestrians around a shot: after 3 s most of those in earshot ran >1 cell further away,
+    // and nobody far away panicked
+    "panic",
 ];
 
 #[derive(Resource)]
@@ -71,7 +77,14 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(
                 Update,
-                (smoke.run_if(is("smoke")), traffic.run_if(is("traffic")), burning.run_if(is("burning")), hud.run_if(is("hud")), wrap_up)
+                (
+                    smoke.run_if(is("smoke")),
+                    traffic.run_if(is("traffic")),
+                    burning.run_if(is("burning")),
+                    hud.run_if(is("hud")),
+                    panic.run_if(is("panic")),
+                    wrap_up,
+                )
                     .chain()
                     .after(Stage::Presentation)
                     .run_if(in_state(AppState::Play)),
@@ -222,3 +235,71 @@ fn hud(
 /// Seconds before the hud scenario checks: the HUD needs a frame, the map's textures (for a
 /// screenshot worth looking at) a few seconds.
 const SETTLE: f32 = 4.0;
+
+/// Where the panic scenario fires: an open ground cell with plenty of ground around it, and
+/// where everyone was when the shot was fired.
+#[derive(Default)]
+struct PanicTest {
+    at: Option<Vec3>,
+    start: Vec<(Entity, Vec2)>,
+}
+
+/// Puts six pedestrians 1.5-3 cells around a spot near the player, fires a shot there (north)
+/// and checks after 3 s who ran.
+fn panic(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    player: Single<(Entity, &Player)>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, Has<Panic>), Without<Dead>>,
+    mut shots: MessageWriter<ShotFired>,
+    mut test: Local<PanicTest>,
+) {
+    let map = &map.map;
+    let ground = |x: f32, y: f32, z: f32| map.surface_at(x, y, z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground);
+    let (shooter, p) = *player;
+    let Some(at) = test.at else {
+        // the open ground cell near the player with the most ground in a 3-cell square around it
+        let open = |c: Vec3| (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))).filter(|&(dx, dz)| ground(c.x + dx as f32, c.y, c.z + dz as f32)).count();
+        let cells = (-15..=15).flat_map(|dx| (-15..=15).map(move |dz| (dx, dz)));
+        let Some(at) = cells.map(|(dx, dz)| p.pos.floor() + Vec3::new(dx as f32 + 0.5, 0.0, dz as f32 + 0.5)).filter(|&c| ground(c.x, c.y, c.z)).max_by_key(|&c| open(c)) else {
+            return scenario.finish(&time, false, "no open ground near the player".into());
+        };
+        let mut n = 0;
+        for (_, mut ped, _) in &mut pedestrians {
+            if n == 6 {
+                break;
+            }
+            let a = n as f32 * std::f32::consts::TAU / 6.0;
+            let spot = at + Vec3::new(a.cos(), 0.0, a.sin()) * (1.5 + n as f32 * 0.3);
+            if let Some(y) = map.ground_at(spot.x, spot.y + 0.3, spot.z, PERSON_HEIGHT, PERSON_STEP) {
+                ped.pos = spot.with_y(y);
+                n += 1;
+            }
+        }
+        test.at = Some(at);
+        test.start = pedestrians.iter().map(|(e, ped, _)| (e, ped.pos.xz())).collect();
+        scenario.log(&format!("shot fired at {at}, {n} pedestrians put around it"));
+        shots.write(ShotFired { shooter, from: at, heading: 0.0 });
+        return;
+    };
+    if scenario.clock(&time) < 3.0 {
+        return;
+    }
+    let (mut near, mut ran, mut far, mut calm) = (0, 0, 0, 0);
+    for &(e, start) in &test.start {
+        let Ok((_, ped, panicking)) = pedestrians.get(e) else { continue };
+        let d0 = start.distance(at.xz());
+        // the shot went north (-z): far away and well off its line
+        let off_line = (start.x - at.x).abs() > 3.0 || start.y > at.z;
+        if d0 < 4.5 {
+            near += 1;
+            ran += (ped.pos.xz().distance(at.xz()) > d0 + 1.0) as usize;
+        } else if d0 > 12.0 && off_line {
+            far += 1;
+            calm += !panicking as usize;
+        }
+    }
+    let ok = near >= 4 && ran * 10 >= near * 7 && calm == far;
+    scenario.finish(&time, ok, format!("{ran}/{near} near ran >1 cell further away, {calm}/{far} far away stayed calm"));
+}
