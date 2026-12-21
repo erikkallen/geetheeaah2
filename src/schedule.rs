@@ -5,7 +5,7 @@
 //! systems run in any order (or in parallel) unless a feature orders its own systems.
 
 use crate::AppState;
-use crate::common::{Driving, Rng, Wanted};
+use crate::common::{Driving, Money, Rng, Wanted};
 use crate::events::{Busted, Crime, Damage, Died, Exploded, Punched, ShotFired};
 use bevy::prelude::*;
 
@@ -52,6 +52,7 @@ impl Plugin for CorePlugin {
         .init_resource::<Driving>()
         .init_resource::<Rng>()
         .init_resource::<Wanted>()
+        .init_resource::<Money>()
         .add_message::<Damage>()
         .add_message::<Died>()
         .add_message::<Exploded>()

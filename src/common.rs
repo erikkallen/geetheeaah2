@@ -59,6 +59,19 @@ impl Health {
     }
 }
 
+/// Body armour (pickups.rs): damage comes off it before `Health` (damage.rs). Only the player
+/// wears it, after picking some up.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Armor {
+    pub points: f32,
+    pub max: f32,
+}
+
+/// The player's cash: picked up from the map and from dead pedestrians (pickups.rs), shown on
+/// the HUD.
+#[derive(Resource, Default, Debug)]
+pub struct Money(pub u32);
+
 /// A walking sprite (player or pedestrian): walk-cycle frames, advanced by distance walked.
 #[derive(Component)]
 pub struct Walk {
