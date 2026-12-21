@@ -4,6 +4,17 @@
       "sprites": ["car_red", "car_blue", "car_yellow", "car_white", "car_black"],
       "size": [0.25, 0.5],
       "hitbox": [0.22, 0.47],
+      "wreck": "wreck_car",
+      "damage": {
+        "health": 100,
+        "min_crash_speed": 2.0,
+        "crash_damage": 10,
+        "smash_below": 60,
+        "burn_below": 25,
+        "burn_rate": 8,
+        "explode_radius": 1.2,
+        "explode_damage": 70
+      },
       "handling": {
         "max_speed": 7.0,
         "reverse_speed": 2.5,
@@ -48,6 +59,8 @@
       "sprites": ["truck_cargo", "truck_blue"],
       "size": [0.3125, 0.75],
       "hitbox": [0.29, 0.72],
+      "wreck": "wreck_truck",
+      "damage": { "health": 180, "burn_rate": 5, "explode_radius": 1.6, "explode_damage": 90 },
       "handling": {
         "max_speed": 5.0,
         "accel": 2.0,
@@ -64,6 +77,9 @@
       "sprites": ["motorbike", "motorbike_red"],
       "size": [0.125, 0.3125],
       "hitbox": [0.1, 0.3],
+      "wreck": "wreck_motorbike",
+      "damage": { "health": 50, "burn_below": 15, "burn_rate": 10, "explode_radius": 0.8, "explode_damage": 40 },
+      "rider": true,
       "handling": {
         "max_speed": 9.0,
         "reverse_speed": 1.0,

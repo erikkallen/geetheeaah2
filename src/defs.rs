@@ -47,6 +47,32 @@ pub struct VehicleDef {
     /// Collision width and length.
     pub hitbox: [f32; 2],
     pub handling: Handling,
+    /// The driver shows, sitting on top (motorbikes); otherwise they're hidden inside.
+    #[serde(default)]
+    pub rider: bool,
+    pub damage: Damage,
+    /// Texture left after it explodes.
+    pub wreck: String,
+}
+
+/// How a vehicle takes damage, catches fire and explodes; see damage.rs.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Damage {
+    pub health: f32,
+    /// Crashes slower than this (closing speed, cells per second) do no damage...
+    pub min_crash_speed: f32,
+    /// ...faster ones cost this much health per cell per second above it.
+    pub crash_damage: f32,
+    /// Below this health it shows dents and cracked glass.
+    pub smash_below: f32,
+    /// At or below this health it catches fire...
+    pub burn_below: f32,
+    /// ...and then loses this much health per second until it explodes at 0.
+    pub burn_rate: f32,
+    /// The explosion hurts cars and kills people within this distance (cells).
+    pub explode_radius: f32,
+    /// Damage to a car right next to it, less further out.
+    pub explode_damage: f32,
 }
 
 /// Editor presets: picking the sprite fills the object brush with these.
@@ -137,6 +163,12 @@ mod tests {
         assert_eq!(d.vehicle("truck_blue").size, [0.3125, 0.75]);
         assert_eq!(d.vehicle("no_such_sprite").sprites, car.sprites);
         assert_eq!(d.object("pine_top").unwrap().lift, 0.5);
+        // damage: trucks override some numbers and inherit the rest
+        let truck = &d.vehicles["truck"];
+        assert_eq!(truck.damage.health, 180.0);
+        assert_eq!(truck.damage.burn_below, car.damage.burn_below);
+        assert_eq!(truck.wreck, "wreck_truck");
+        assert_eq!(sports.wreck, "wreck_car");
     }
 
     #[test]

@@ -15,14 +15,22 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// Drive on the right: lane centre this far from the road's middle.
 const LANE: f32 = 0.19;
 const CRUISE_SPEED: f32 = 2.2;
-/// Slow down to this for corners.
-const CORNER_SPEED: f32 = 1.0;
+/// Slow down to this for corners and junctions: slow enough to turn inside the road.
+const CORNER_SPEED: f32 = 0.8;
+/// Start slowing for a junction this far before reaching it.
+const JUNCTION_AHEAD: f32 = 1.3;
 /// A waypoint counts as reached this close.
 const WAYPOINT_REACHED: f32 = 0.45;
 /// Brake for anything this far ahead in the lane.
 const LOOK_AHEAD: f32 = 1.0;
 /// At a junction, keep going straight this often (when possible).
 const STRAIGHT_ON: f32 = 0.6;
+/// Waypoint further round than this (behind the car, e.g. after a bump): pick a new route.
+const BEHIND: f32 = 1.9;
+/// Throttle on but not moving (against a curb, a parked car) for this long: back up...
+const STUCK_TIME: f32 = 1.2;
+/// ...for this long, wheels turned the other way.
+const BACK_UP_TIME: f32 = 0.8;
 
 const PEDESTRIANS: usize = 40;
 /// A car going faster than this kills whoever it hits.
@@ -65,6 +73,10 @@ pub(crate) struct CarAi {
     /// The road cell it's heading for, and the direction it's travelling in.
     cell: IVec3,
     dir: Dir,
+    /// Seconds pressing the throttle without getting anywhere.
+    stuck: f32,
+    /// Seconds of backing up left (getting unstuck).
+    backing_up: f32,
 }
 
 fn heading_of(d: Dir) -> f32 {
@@ -81,7 +93,17 @@ impl CarAi {
     pub fn new(pos: Vec3, heading: f32) -> CarAi {
         let cell = IVec3::new(pos.x.floor() as i32, (pos.y - 0.5).floor() as i32, pos.z.floor() as i32);
         let dir = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { cell, dir }
+        CarAi { cell, dir, stuck: 0.0, backing_up: 0.0 }
+    }
+
+    /// Knocked off the route (the waypoint ended up behind): start again from where the car
+    /// is and the way it points, if the road goes on that way. At a dead end the waypoint is
+    /// behind on purpose (turning round), so the route stays.
+    fn replan(&mut self, map: &Map, pos: Vec3, heading: f32) {
+        let fresh = CarAi::new(pos, heading);
+        if map.exits(fresh.cell).contains(&fresh.dir) {
+            (self.cell, self.dir) = (fresh.cell + fresh.dir.step(), fresh.dir);
+        }
     }
 
     /// The point to steer for: the target cell's centre, shifted into the right-hand lane.
@@ -115,6 +137,7 @@ impl CarAi {
 /// whatever is in the lane ahead (cars, people, you).
 // ponytail: checks every car against everything, fine for a few dozen
 pub(crate) fn traffic(
+    time: Res<Time>,
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
@@ -122,10 +145,11 @@ pub(crate) fn traffic(
     pedestrians: Query<(Entity, &Pedestrian), Without<Dead>>,
     mut cars: Query<(Entity, &mut Car, Option<&mut CarAi>), Without<Sinking>>,
 ) {
-    let mut obstacles: Vec<(Entity, Vec2)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz())).collect();
-    obstacles.extend(pedestrians.iter().map(|(e, p)| (e, p.pos.xz())));
+    // what to brake for; cars carry their heading, so oncoming ones can be told apart
+    let mut obstacles: Vec<(Entity, Vec2, Option<f32>)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz(), Some(c.heading))).collect();
+    obstacles.extend(pedestrians.iter().map(|(e, p)| (e, p.pos.xz(), None)));
     if driving.0.is_none() {
-        obstacles.push((player.0, player.1.pos.xz()));
+        obstacles.push((player.0, player.1.pos.xz(), None));
     }
     for (e, mut c, ai) in &mut cars {
         let Some(mut ai) = ai else { continue };
@@ -133,28 +157,56 @@ pub(crate) fn traffic(
         if pos.distance(ai.waypoint()) < WAYPOINT_REACHED {
             ai.advance(&map.map, &mut rng);
         }
-        let to = ai.waypoint() - pos;
-        let turn = wrap(to.x.atan2(-to.y) - c.heading);
+        let bearing = |ai: &CarAi| {
+            let to = ai.waypoint() - pos;
+            wrap(to.x.atan2(-to.y) - c.heading)
+        };
+        if bearing(&ai).abs() > BEHIND {
+            ai.replan(&map.map, c.pos, c.heading);
+        }
+        let turn = bearing(&ai);
         let (fwd, side) = (forward(c.heading), right(c.heading));
         let speed = c.vel.dot(fwd);
-        let blocked = obstacles.iter().any(|&(other, at)| {
+        let in_lane = |at: Vec2| {
             let rel = at - pos;
             let (ahead, beside) = (rel.dot(fwd), rel.dot(side).abs());
-            other != e && ahead > 0.05 && ahead < LOOK_AHEAD && beside < 0.3
-        });
-        // a corner is where the road's direction differs from where the car points
+            ahead > 0.05 && ahead < LOOK_AHEAD && beside < 0.3
+        };
+        // a car coming at us in our lane: don't wait for each other forever, both keep right
+        let facing = |h: Option<f32>| h.is_some_and(|h| wrap(h - c.heading).abs() > 2.0);
+        let oncoming = obstacles.iter().any(|&(o, at, h)| o != e && facing(h) && in_lane(at));
+        let blocked = obstacles.iter().any(|&(o, at, h)| o != e && !facing(h) && in_lane(at));
+        // slow down before turning, and before junctions (where it may turn), so the turn fits
+        // inside the road instead of running wide onto the sidewalk
         let cornering = wrap(heading_of(ai.dir) - c.heading).abs() > 0.3;
+        let exits = map.map.exits(ai.cell);
+        let junction = (exits.len() >= 3 || !exits.contains(&ai.dir)) && pos.distance(ai.waypoint()) < JUNCTION_AHEAD;
         let cruise = CRUISE_SPEED.min(c.handling.max_speed);
-        let target = if blocked { 0.0 } else if cornering { CORNER_SPEED.min(cruise) } else { cruise };
+        let slow = CORNER_SPEED.min(cruise);
+        let target = if blocked { 0.0 } else if cornering || junction || oncoming { slow } else { cruise };
         let throttle = if target == 0.0 && speed < 0.05 { 0.0 } else { ((target - speed) * 1.5).clamp(-1.0, 1.0) };
-        c.input = Pedals { throttle, steer: (turn * 2.5).clamp(-1.0, 1.0) };
+        let keep_right = if oncoming { 0.6 } else { 0.0 };
+        let steer = (turn * 2.5 + keep_right).clamp(-1.0, 1.0);
+        // wedged against something that isn't traffic: back up with the wheels the other way
+        let dt = time.delta_secs();
+        ai.stuck = if throttle > 0.3 && speed.abs() < 0.1 { ai.stuck + dt } else { 0.0 };
+        if ai.stuck > STUCK_TIME {
+            (ai.stuck, ai.backing_up) = (0.0, BACK_UP_TIME);
+        }
+        c.input = if ai.backing_up > 0.0 {
+            ai.backing_up -= dt;
+            // full lock the other way: backing up swings the nose towards the route
+            Pedals { throttle: -0.8, steer: if turn >= 0.0 { -1.0 } else { 1.0 } }
+        } else {
+            Pedals { throttle, steer }
+        };
     }
 }
 
 /// Someone out for a walk: wanders, keeps off roads (crossings are fine) and out of the water.
 #[derive(Component)]
 pub(crate) struct Pedestrian {
-    pos: Vec3,
+    pub pos: Vec3,
     heading: f32,
     /// Seconds until the next random change of direction.
     turn_in: f32,
@@ -268,22 +320,33 @@ pub(crate) fn run_over(
 ) {
     for (e, p) in &pedestrians {
         let hit = cars.iter().any(|c| c.speed().abs() > RUN_OVER_SPEED && c.covers(p.pos.xz(), PERSON_RADIUS));
-        if !hit {
-            continue;
+        if hit {
+            kill(&mut commands, &assets, &mut meshes, &mut materials, e, p);
         }
-        let name = PEDESTRIAN_SPRITES[p.look];
-        let mut body = commands.entity(e);
-        body.insert(Dead).remove::<Walk>();
-        if std::path::Path::new(&format!("assets/textures/{name}_dead.png")).exists() {
-            body.insert((
-                Mesh3d(meshes.add(sprite::quad(32.0 * PX, 32.0 * PX, 0.0, 1.0))),
-                MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_dead.png"))))),
-            ));
-        } else {
-            // ponytail: placeholder until the dead sprites exist
-            let tinted = StandardMaterial { base_color: Color::srgb(0.6, 0.1, 0.1), ..sprite::material(assets.load(format!("textures/{name}_walk.png"))) };
-            body.insert(MeshMaterial3d(materials.add(tinted)));
-        }
+    }
+}
+
+/// Dead (run over, blown up): lies still where it was, on `<sprite>_dead.png` (48x48, with blood).
+pub(crate) fn kill(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    e: Entity,
+    p: &Pedestrian,
+) {
+    let name = PEDESTRIAN_SPRITES[p.look];
+    let mut body = commands.entity(e);
+    body.insert(Dead).remove::<Walk>();
+    if std::path::Path::new(&format!("assets/textures/{name}_dead.png")).exists() {
+        body.insert((
+            Mesh3d(meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0))),
+            MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_dead.png"))))),
+        ));
+    } else {
+        // ponytail: placeholder for a look without a dead sprite
+        let tinted = StandardMaterial { base_color: Color::srgb(0.6, 0.1, 0.1), ..sprite::material(assets.load(format!("textures/{name}_walk.png"))) };
+        body.insert(MeshMaterial3d(materials.add(tinted)));
     }
 }
 
@@ -321,12 +384,12 @@ mod tests {
         let map = road_map(&[(1, 2), (1, 1), (0, 1), (2, 1)]);
         let mut rng = Rng(99);
         for _ in 0..20 {
-            let mut ai = CarAi { cell: IVec3::new(1, 0, 1), dir: Dir::North };
+            let mut ai = CarAi { cell: IVec3::new(1, 0, 1), dir: Dir::North, stuck: 0.0, backing_up: 0.0 };
             ai.advance(&map, &mut rng);
             assert!(matches!(ai.dir, Dir::East | Dir::West), "{:?}", ai.dir);
         }
         // dead end: turn around
-        let mut ai = CarAi { cell: IVec3::new(0, 0, 1), dir: Dir::West };
+        let mut ai = CarAi { cell: IVec3::new(0, 0, 1), dir: Dir::West, stuck: 0.0, backing_up: 0.0 };
         ai.advance(&map, &mut rng);
         assert_eq!((ai.cell, ai.dir), (IVec3::new(1, 0, 1), Dir::East));
     }
@@ -338,17 +401,30 @@ mod tests {
         map.blocks.get_mut(&[1, 0, 1]).unwrap().flow = Dir::East.bit();
         let mut rng = Rng(7);
         for _ in 0..20 {
-            let mut ai = CarAi { cell: IVec3::new(1, 0, 1), dir: Dir::North };
+            let mut ai = CarAi { cell: IVec3::new(1, 0, 1), dir: Dir::North, stuck: 0.0, backing_up: 0.0 };
             ai.advance(&map, &mut rng);
             assert_eq!(ai.dir, Dir::East);
         }
     }
 
     #[test]
+    fn knocked_off_route_picks_up_the_road_it_faces() {
+        // a straight east-west road; the car aimed west, got spun round and now faces east
+        let map = road_map(&[(0, 0), (1, 0), (2, 0), (3, 0)]);
+        let mut ai = CarAi { cell: IVec3::new(0, 0, 0), dir: Dir::West, stuck: 0.0, backing_up: 0.0 };
+        ai.replan(&map, Vec3::new(1.5, 1.0, 0.5), FRAC_PI_2);
+        assert_eq!((ai.cell, ai.dir), (IVec3::new(2, 0, 0), Dir::East));
+        // at the dead end facing off the road: keep the planned turn-around
+        let mut ai = CarAi { cell: IVec3::new(2, 0, 0), dir: Dir::West, stuck: 0.0, backing_up: 0.0 };
+        ai.replan(&map, Vec3::new(3.5, 1.0, 0.5), FRAC_PI_2);
+        assert_eq!((ai.cell, ai.dir), (IVec3::new(2, 0, 0), Dir::West));
+    }
+
+    #[test]
     fn keeps_right() {
-        let north = CarAi { cell: IVec3::new(0, 0, 0), dir: Dir::North };
+        let north = CarAi { cell: IVec3::new(0, 0, 0), dir: Dir::North, stuck: 0.0, backing_up: 0.0 };
         assert!(north.waypoint().x > 0.5, "heading north, the lane is east of the middle");
-        let west = CarAi { cell: IVec3::new(0, 0, 0), dir: Dir::West };
+        let west = CarAi { cell: IVec3::new(0, 0, 0), dir: Dir::West, stuck: 0.0, backing_up: 0.0 };
         assert!(west.waypoint().y < 0.5, "heading west, the lane is north of the middle");
     }
 }

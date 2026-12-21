@@ -1,3 +1,4 @@
+mod damage;
 mod defs;
 mod editor;
 mod map;

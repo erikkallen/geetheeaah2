@@ -25,7 +25,11 @@ impl Plugin for PlayPlugin {
                     drive,
                     crate::npc::wander,
                     crate::npc::run_over,
+                    crate::damage::take_damage,
+                    crate::damage::explode,
+                    crate::damage::animate_effects,
                     sink,
+                    ride,
                     animate,
                     roofs,
                     follow_camera,
@@ -100,6 +104,10 @@ pub(crate) struct Car {
     /// What the AI driver presses; the player's car reads the keyboard instead.
     pub input: Pedals,
     pub handling: Handling,
+    /// The driver sits on top, visible (motorbikes).
+    rider: bool,
+    /// Hardest crash this frame (closing speed), for damage.rs to turn into damage.
+    pub impact: f32,
 }
 
 impl Car {
@@ -146,7 +154,7 @@ pub(crate) struct Driving(pub Option<Entity>);
 /// Where the player comes back after drowning.
 // ponytail: the start spot; a hospital object can take over later
 #[derive(Resource)]
-struct RespawnPoint(Vec3);
+pub(crate) struct RespawnPoint(pub Vec3);
 
 /// In the water, going under; seconds so far.
 #[derive(Component)]
@@ -215,7 +223,10 @@ fn spawn(
                 steer: 0.0,
                 input: Pedals::default(),
                 handling: def.handling,
+                rider: def.rider,
+                impact: 0.0,
             },
+            crate::damage::Health::new(def),
         ));
         if !c.parked {
             car.insert(crate::npc::CarAi::new(pos, c.angle));
@@ -332,7 +343,7 @@ fn drive(
     let dt = time.delta_secs();
     // where everyone was at the start of the frame, for car-to-car bumps
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz(), c.heading, c.half, c.vel)).collect();
-    let mut pushes: Vec<(Entity, Vec2)> = Vec::new();
+    let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     for (e, mut c, mut t) in &mut cars {
         let h = c.handling;
         let driven = driving.0 == Some(e);
@@ -393,10 +404,15 @@ fn drive(
                     if closing > 0.0 {
                         let j = closing * (1.0 + BOUNCE) / 2.0;
                         c.vel -= n * j;
-                        pushes.push((o.0, n * j));
+                        c.impact = c.impact.max(closing);
+                        pushes.push((o.0, n * j, closing));
                     }
                 }
-                (None, _) => c.vel = vel * -0.3,
+                // into a wall or off a ledge: bounce back
+                (None, _) => {
+                    c.impact = c.impact.max(speed.abs());
+                    c.vel = vel * -0.3;
+                }
             }
         }
         if let Some(floor) = floor_for(&map.map, c.pos, &[], h.height, h.step) {
@@ -407,9 +423,10 @@ fn drive(
             commands.entity(e).insert(Sinking(0.0));
         }
     }
-    for (e, push) in pushes {
+    for (e, push, closing) in pushes {
         if let Ok((_, mut c, _)) = cars.get_mut(e) {
             c.vel += push;
+            c.impact = c.impact.max(closing);
         }
     }
 }
@@ -453,6 +470,15 @@ fn sink(
     }
 }
 
+/// On a motorbike (a vehicle with a rider) you stay visible, sitting on it.
+fn ride(driving: Res<Driving>, cars: Query<&Car>, player: Single<(&mut Transform, &mut Visibility), With<Player>>) {
+    let Some(c) = driving.0.and_then(|e| cars.get(e).ok()).filter(|c| c.rider) else { return };
+    let (mut t, mut vis) = player.into_inner();
+    *vis = Visibility::Inherited;
+    // a bit smaller than walking, so the bike shows around them
+    *t = sprite::transform(c.pos, c.heading, 0.06).with_scale(Vec3::splat(0.8));
+}
+
 /// E: get into the nearest car in reach, or out of the one you're driving.
 fn enter_exit(
     mut commands: Commands,
@@ -460,7 +486,7 @@ fn enter_exit(
     map: Res<MapRes>,
     mut driving: ResMut<Driving>,
     player: Single<(&mut Player, &mut Visibility), Without<Sinking>>,
-    cars: Query<(Entity, &Car), Without<Sinking>>,
+    cars: Query<(Entity, &Car), (Without<Sinking>, Without<crate::damage::Wreck>)>,
 ) {
     if !keys.just_pressed(KeyCode::KeyE) {
         return;
@@ -556,7 +582,7 @@ mod tests {
     fn car_at(x: f32, z: f32, heading: f32) -> Car {
         let def = Defs::load(crate::defs::DEFS_FILE).unwrap().vehicle("car_red").clone();
         let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
-        Car { pos: Vec3::new(x, 1.0, z), heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling }
+        Car { pos: Vec3::new(x, 1.0, z), heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling, rider: def.rider, impact: 0.0 }
     }
 
     #[test]
