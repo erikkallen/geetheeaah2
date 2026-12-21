@@ -8,24 +8,24 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `fix/speeds` (after the two above): cars and the player move far too fast. Retune walking, running and every vehicle kind (`assets/defs/vehicles.json`, `player.rs`), and the AI cruise speeds to match. Check that the speeds feel right at the play camera's zoom; the scenarios still pass.
-- `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`): you can get away from the police.
+- `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`; also make the flaky `police` scenario reliable, it fails about 1 in 3: cars stay ~6 cells away): you can get away from the police.
   - Police only know where you are when one of them sees you: line of sight from a car or officer (`map::raycast`, about 8 cells; more for a car on the same road). Otherwise they go to your last known position and search around it (search patrol) instead of homing in from anywhere on the map.
   - Cooldown: not seen for 20 s, the HUD stars blink; 10 s more unseen, one star goes. At 5 stars they never stop looking.
   - Outrunning: a fast car (sports car, upgraded engine) can lose a police car (police cars stay below the fastest cars' top speed).
   - Check: scenarios for losing them by hiding (stars blink, then drop), and that at 5 stars they don't.
 - `feat/stamina` (after `fix/speeds`; `player.rs`, `police.rs`, `hud.rs`, `pickups.rs`): officers on foot run as fast as the player walks, so you only get away by running, and running uses stamina: a stamina bar in the HUD that drains while running and refills while walking or standing. A pill pickup gives a burst of stamina (and a texture for it). Pedestrians run slightly slower than the player, so you can catch them to punch.
 - `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
-- `feat/crash-damage` (`damage.rs`, `vehicles.rs`, `decorations`): cars get hurt by every real bump, counted per hit: the 1st hit shows dents, the 3rd or 4th a small flame, the 6th a big flame, and 3 s later it explodes. Applies to bumps into walls, objects and other cars (light touches below a minimum speed don't count). Knockable by a car (they don't stop it): trash cans and bins (`trash_can`, `trash_can_full`) fall over or fly off and leave litter; hydrants (`hydrant`) break off and leave a water puddle (a flat decal you can walk and drive through, not water you drown in; a short water spray where it stood is a nice extra). Everything else stays solid: bollards, phone booths and phone poles, newspaper boxes, benches, lights, dumpsters.
-- `feat/pickups-map` (`tools/gen_map.py`, `pickups.rs`): the generator places pickups on the map (health, armor, guns, ammo, pills, some cash) in sensible spots: parks, alleys, roofs reachable by stairs or ramps. Pickups bob up and down and glow softly so they catch the eye.
 
 ## In progress
 
-- `feat/carjacking`: taking an occupied car throws the driver out (knocked down, then flees or fights back).
+- `fix/speeds`: retune walking, running and vehicle speeds (much slower).
+- `feat/crash-damage`: hit-counted car damage (dents, small flame, big flame, boom); cars knock over trash cans (litter) and hydrants (puddle).
+- `feat/pickups-map`: the generator places pickups; pickups bob and glow.
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
+- `feat/carjacking`: E at an occupied car pulls the driver out (tumble, knocked down, flees); police crews get out and arrest you (`7cf6eb6`).
 - `feat/8bit`: switchable 8-bit look: F8 or the editor checkbox swaps all textures in place; `gen_textures.py --8bit` / `tools/pixelate.py` make the set (`b567731`).
 - `feat/test-maps`: test map `plain`, `SpawnSettings`, `spawn_car`/`spawn_pedestrian` helpers; 8 scenarios on the test map; `punching` and `busted` 5/5.
 - `feat/garage`: 3 garages on the map; repair, engine, brakes, grip, armour, respray for money; per-car `CarUpgrades` (`a2a126f`).
