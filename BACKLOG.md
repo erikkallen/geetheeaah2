@@ -8,9 +8,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/pickups` (after `feat/hud-icons`): items lying around to pick up by walking over them, as map objects placed in the editor and by the map generator. Health (heals), armor (a new `Armor` that takes damage before `Health`, shown in the HUD), and more guns and ammo. Pickups come back after a while. Move the gun pickup code from `weapons.rs` into a general `pickups.rs`; new textures in their own group; item data in `assets/defs/pickups.json`.
-  - Money: dead pedestrians drop money (random amount, as a pickup at the body, which stays a while). The player picks it up by walking over it; the total is a `Money` resource and the HUD shows it.
-
+- `feat/decorations-map` (after `feat/decorations` and `feat/parking`): the map generator places the decorations: aircon units, vents, water tanks and antennas on roofs; trash cans, mailboxes, benches, hydrants and bollards along the streets (off the driving lanes and doorways).
 - `feat/garage` (after `feat/pickups`, which brings money): a garage to repair and upgrade cars.
   - Where: a building with a garage door, marked in the map as a special area (a block surface or flag, e.g. `Surface::Garage`, placed in the editor). Driving into it stops the car and opens a menu (bevy_ui, keyboard-driven).
   - Menu: repair (back to full health, removes dents and fire), and upgrades such as engine (speed and acceleration), brakes, grip, armour (more health, less crash damage), and a respray (new colour, which also lowers the wanted level). Each costs money.
@@ -25,14 +23,16 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `feat/pickups`: health, armor, guns and ammo to pick up (coming back after a while), and money: dead pedestrians drop it, the HUD shows the total.
+- `feat/decorations`: street and rooftop decorations as map objects: textures and editor presets now; placing them in the generated map after `feat/parking` (which owns the generator).
 - `feat/parking`: parking bays in the map, parked cars spawn in them (AI pulling in: after `feat/traffic-lanes`).
 - `feat/traffic-lanes`: lane-following traffic AI.
-- `feat/hud-icons`: HUD icons for guns, ammo, health, armor (textures, and shown in the HUD).
 - `fix/start-position`: play starts outdoors in front of a building, facing the street.
-- `feat/punching`: punch pedestrians (not cars). They fall and get up after a while; 3-5 punches kill them, with a beaten-to-death sprite different from being run over.
 
 ## Done
 
+- `feat/hud-icons`: icons for guns, ammo, health, armor, money in the HUD (`51af2d6`).
+- `feat/punching`: punch pedestrians down; 3-5 punches kill, with their own death sprite (`451fa53`).
 - Restructure for parallel work (`a255776`).
 - `feat/hud`: health, wanted stars, weapon and ammo, speed, WASTED and BUSTED (`daf5247`).
 - `feat/pedestrian-panic`: pedestrians flee from shots, explosions and deaths (`3336061`).
