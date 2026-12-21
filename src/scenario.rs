@@ -11,21 +11,27 @@
 //! `SCENARIOS` and register it in `ScenarioPlugin::build`.
 
 use crate::AppState;
-use crate::common::{Car, Health, Player};
+use crate::common::{Car, Health, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Wanted};
 use crate::damage::Wreck;
 use crate::editor::MapRes;
+use crate::events::Busted;
+use crate::police::Police;
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 3] = [
+const SCENARIOS: [&str; 5] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
     "traffic",
     // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
     "burning",
+    // wanted 2 at the start, standing still: police cars turn up and one gets within 2 cells in 25 s
+    "police",
+    // wanted 1 at the start, standing still: the police stop next to the player and bust them in 40 s
+    "busted",
 ];
 
 #[derive(Resource)]
@@ -68,7 +74,7 @@ impl Plugin for ScenarioPlugin {
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(
                 Update,
-                (smoke.run_if(is("smoke")), traffic.run_if(is("traffic")), burning.run_if(is("burning")), wrap_up)
+                (smoke.run_if(is("smoke")), traffic.run_if(is("traffic")), burning.run_if(is("burning")), police.run_if(is("police")), busted.run_if(is("busted")), wrap_up)
                     .chain()
                     .after(Stage::Presentation)
                     .run_if(in_state(AppState::Play)),
@@ -173,5 +179,71 @@ fn burning(
         let total = cars.iter().count();
         let wrecks = cars.iter().filter(|(_, w)| *w).count();
         scenario.finish(&time, total > 0 && wrecks * 2 >= total, format!("{wrecks}/{total} cars burnt out"));
+    }
+}
+
+/// The middle of the sidewalk cell (ground next to a road on the same level) nearest to `at`,
+/// where a person can stand: police scenarios start there, so the police can drive up.
+fn sidewalk_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
+    let road = |k: [i32; 3]| map.blocks.get(&k).is_some_and(|b| b.surface.drivable());
+    map.blocks
+        .iter()
+        .filter(|(k, b)| b.surface == crate::map::Surface::Ground && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| road([k[0] + d.0, k[1], k[2] + d.1])))
+        .filter_map(|(k, _)| {
+            let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
+            Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
+        })
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+}
+
+fn police(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut player: Single<&mut Player>,
+    police: Query<&Car, With<Police>>,
+    mut started: Local<bool>,
+    mut seen: Local<usize>,
+) {
+    if !*started {
+        *started = true;
+        wanted.level = 2;
+        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        scenario.log(&format!("standing at {:.1}", player.pos));
+        return;
+    }
+    *seen = (*seen).max(police.iter().count());
+    let nearest = police.iter().map(|c| c.pos.xz().distance(player.pos.xz())).fold(f32::INFINITY, f32::min);
+    let t = scenario.clock(&time);
+    if nearest < 2.0 {
+        scenario.finish(&time, true, format!("{} police cars out, one {nearest:.2} cells away after {t:.1} s", *seen));
+    } else if t > 25.0 {
+        scenario.finish(&time, false, format!("{} police cars out, nearest {nearest:.1} cells away after 25 s", *seen));
+    }
+}
+
+fn busted(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    respawn: Res<RespawnPoint>,
+    mut events: MessageReader<Busted>,
+    mut player: Single<&mut Player>,
+    mut started: Local<bool>,
+) {
+    if !*started {
+        *started = true;
+        wanted.level = 1;
+        player.pos = sidewalk_near(&map.map, player.pos).unwrap_or(player.pos);
+        return;
+    }
+    let t = scenario.clock(&time);
+    if events.read().count() > 0 {
+        let home = player.pos.distance(respawn.0) < 0.01;
+        scenario.finish(&time, home && wanted.level == 0, format!("busted after {t:.1} s, back home: {home}, wanted {}", wanted.level));
+    } else if t > 40.0 {
+        scenario.finish(&time, false, format!("not busted in 40 s (wanted {})", wanted.level));
     }
 }

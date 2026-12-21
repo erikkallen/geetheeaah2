@@ -10,6 +10,7 @@ mod events;
 mod map;
 mod pedestrians;
 mod player;
+mod police;
 mod scenario;
 mod schedule;
 mod sprite;
@@ -50,6 +51,7 @@ fn main() {
             damage::DamagePlugin,
             world::WorldPlugin,
             camera::CameraPlugin,
+            police::PolicePlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run();
