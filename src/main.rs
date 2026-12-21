@@ -12,6 +12,7 @@ mod map;
 mod melee;
 mod parking;
 mod pedestrians;
+mod pickups;
 mod player;
 mod police;
 mod scenario;
@@ -61,6 +62,7 @@ fn main() -> AppExit {
             weapons::WeaponsPlugin,
             melee::MeleePlugin,
             parking::ParkingPlugin,
+            pickups::PickupsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run()

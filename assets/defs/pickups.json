@@ -1,0 +1,16 @@
+{
+  "pickups": {
+    "pistol": { "sprite": "gun_pistol", "kind": "weapon", "respawn": 30 },
+    "shotgun": { "sprite": "gun_shotgun", "kind": "weapon", "respawn": 30 },
+    "smg": { "sprite": "gun_smg", "kind": "weapon", "respawn": 30 },
+    "ammo": { "sprite": "ammo", "kind": "ammo", "respawn": 20, "icon": "icon_ammo" },
+    "health": { "sprite": "health_pack", "kind": "health", "amount": 50, "respawn": 30, "icon": "icon_health" },
+    "armor": { "sprite": "armor_vest", "kind": "armor", "amount": 50, "respawn": 45, "icon": "icon_armor" },
+    "cash": { "sprite": "cash", "kind": "money", "amount": 100, "respawn": 60, "icon": "icon_money" }
+  },
+  "objects": {
+    "health_pack": { "extends": "gun_pistol", "sprite": "health_pack" },
+    "armor_vest": { "extends": "gun_pistol", "sprite": "armor_vest" },
+    "cash": { "extends": "gun_pistol", "sprite": "cash" }
+  }
+}

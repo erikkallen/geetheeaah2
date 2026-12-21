@@ -1,4 +1,4 @@
-//! Weapons: picking up guns and ammo from the map, and shooting (Left Ctrl, on foot).
+//! Weapons: shooting (Left Ctrl, on foot). Guns and ammo are picked up in pickups.rs.
 //!
 //! A shot is hitscan: each pellet flies along the player's heading (plus some spread) and hits
 //! the nearest pedestrian, car or wall in range. Hits send `Damage`; damage.rs and the victim's
@@ -6,10 +6,9 @@
 //! `ShotFired` (pedestrians panic) and shooting is a `Crime` (police). Numbers per gun:
 //! assets/defs/weapons.json.
 
-use crate::AppState;
 use crate::common::{Car, Dead, Driving, Health, InPlay, PERSON_RADIUS, Pedestrian, Player, Rng, Sinking, Weapon, forward, right};
 use crate::defs::Defs;
-use crate::editor::{MapRes, ObjectSprite};
+use crate::editor::MapRes;
 use crate::events::{Crime, CrimeKind, Damage, ShotFired};
 use crate::map::{Map, raycast};
 use crate::schedule::Stage;
@@ -20,22 +19,14 @@ pub struct WeaponsPlugin;
 
 impl Plugin for WeaponsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PickedUp>()
-            .add_systems(Startup, load_effects)
-            .add_systems(Update, (pick_up, fire).chain().in_set(Stage::Combat))
-            .add_systems(Update, fade.in_set(Stage::Effects))
-            // in the editor too: shows the picked-up items again after playing
-            .add_systems(Update, hide_picked)
-            .add_systems(OnExit(AppState::Play), |mut picked: ResMut<PickedUp>| picked.0.clear());
+        app.add_systems(Startup, load_effects)
+            .add_systems(Update, fire.in_set(Stage::Combat))
+            .add_systems(Update, fade.in_set(Stage::Effects));
     }
 }
 
 /// The fire button (Space jumps, E enters cars, Shift runs).
 pub const FIRE_KEY: KeyCode = KeyCode::ControlLeft;
-/// Map objects with this sprite refill the gun you hold.
-const AMMO_SPRITE: &str = "ammo";
-/// Walk this close to an item (centre to centre) to pick it up.
-const PICKUP_RANGE: f32 = 0.2;
 /// Things more than this far above or below the shooter (another level) are out of reach.
 const LEVEL_REACH: f32 = 0.6;
 /// Where the gun is, from the player's feet: a bit ahead, to the right, at hip height.
@@ -49,11 +40,6 @@ const FLASH_SIZE: f32 = 0.18;
 const TRACER_WIDTH: f32 = 0.025;
 /// Shooting is reported to the police at most this often (seconds).
 const CRIME_EVERY: f32 = 1.0;
-
-/// Map objects (index into `Map::objects`) picked up this session. The map itself never
-/// changes in play mode; these are only hidden until going back to the editor.
-#[derive(Resource, Default)]
-pub struct PickedUp(pub Vec<usize>);
 
 /// Meshes and materials for the shot effects, made once.
 #[derive(Resource)]
@@ -80,56 +66,6 @@ fn load_effects(mut commands: Commands, assets: Res<AssetServer>, mut meshes: Re
         flash: (meshes.add(sprite::quad(1.0, 1.0, 0.0, 1.0)), flash),
         tracer: (meshes.add(sprite::quad(1.0, 1.0, 0.0, 1.0)), tracer),
     });
-}
-
-/// The weapon held after picking up the item with `sprite`, or `None` if it isn't one (or is
-/// ammo without a gun to load it into: then it stays where it is). The same gun again or an
-/// ammo box adds that gun's ammo; another gun replaces the one held.
-pub fn after_pickup(held: Option<&Weapon>, sprite: &str, defs: &Defs) -> Option<Weapon> {
-    if sprite == AMMO_SPRITE {
-        let held = held?;
-        let ammo = held.ammo + defs.weapons.get(&held.kind)?.ammo;
-        return Some(Weapon { kind: held.kind.clone(), ammo });
-    }
-    let (kind, def) = defs.weapons.iter().find(|(_, w)| w.sprite == sprite)?;
-    let ammo = match held {
-        Some(h) if h.kind == *kind => h.ammo + def.ammo,
-        _ => def.ammo,
-    };
-    Some(Weapon { kind: kind.clone(), ammo })
-}
-
-/// Walking over a gun or ammo picks it up; one item per frame.
-fn pick_up(
-    mut commands: Commands,
-    map: Res<MapRes>,
-    defs: Res<Defs>,
-    driving: Res<Driving>,
-    mut picked: ResMut<PickedUp>,
-    player: Single<(Entity, &Player, Option<&Weapon>), Without<Sinking>>,
-) {
-    let (e, p, held) = *player;
-    if driving.0.is_some() {
-        return;
-    }
-    for (i, o) in map.map.objects.iter().enumerate() {
-        let at = Vec3::from(o.pos);
-        if picked.0.contains(&i) || at.xz().distance(p.pos.xz()) > PICKUP_RANGE || (at.y - p.pos.y).abs() > LEVEL_REACH {
-            continue;
-        }
-        if let Some(w) = after_pickup(held, &o.sprite, &defs) {
-            commands.entity(e).insert(w);
-            picked.0.push(i);
-            return;
-        }
-    }
-}
-
-/// Picked-up items are hidden; everything else shows (sync_objects may respawn the sprites).
-fn hide_picked(picked: Res<PickedUp>, mut sprites: Query<(&ObjectSprite, &mut Visibility)>) {
-    for (o, mut vis) in &mut sprites {
-        vis.set_if_neq(if picked.0.contains(&o.0) { Visibility::Hidden } else { Visibility::Inherited });
-    }
 }
 
 /// Distance along a ray (`dir` normalised) to where it enters a circle; 0 if it starts inside.
@@ -267,7 +203,6 @@ fn fade(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Fade
 mod tests {
     use super::*;
     use crate::common::tests::car_at;
-    use crate::defs::DEFS_DIR;
 
     #[test]
     fn rays_hit_the_near_side_of_circles_and_cars() {
@@ -283,21 +218,5 @@ mod tests {
         assert!(car.covers(Vec2::new(t + 0.01, 0.0), 0.0));
         assert_eq!(ray_car(Vec2::ZERO, -east, &car), None, "behind");
         assert_eq!(ray_car(Vec2::new(0.0, 1.0), east, &car), None, "passes behind its back");
-    }
-
-    #[test]
-    fn pickups_give_replace_and_refill() {
-        let defs = Defs::load(DEFS_DIR).unwrap();
-        let ammo_of = |k: &str| defs.weapons[k].ammo;
-        assert_eq!(after_pickup(None, "ammo", &defs).map(|w| w.kind), None, "ammo without a gun stays");
-        assert_eq!(after_pickup(None, "tree_top", &defs).map(|w| w.kind), None);
-        let pistol = after_pickup(None, "gun_pistol", &defs).unwrap();
-        assert_eq!((pistol.kind.as_str(), pistol.ammo), ("pistol", ammo_of("pistol")));
-        let more = after_pickup(Some(&pistol), "ammo", &defs).unwrap();
-        assert_eq!(more.ammo, 2 * ammo_of("pistol"));
-        assert_eq!(after_pickup(Some(&more), "gun_pistol", &defs).unwrap().ammo, 3 * ammo_of("pistol"));
-        let smg = after_pickup(Some(&more), "gun_smg", &defs).unwrap();
-        assert_eq!((smg.kind.as_str(), smg.ammo), ("smg", ammo_of("smg")), "another gun replaces it");
-        assert!(defs.weapons["shotgun"].pellets > 1);
     }
 }

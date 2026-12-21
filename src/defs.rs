@@ -118,6 +118,34 @@ pub struct WeaponDef {
     pub icon: Option<String>,
 }
 
+/// An item lying on the map that the player picks up by walking over it; see pickups.rs.
+#[derive(Deserialize, Clone, Debug)]
+pub struct PickupDef {
+    /// The map object sprite that is this item.
+    pub sprite: String,
+    pub kind: PickupKind,
+    /// Health, armor points or money it gives (weapons and ammo: see `WeaponDef::ammo`).
+    #[serde(default)]
+    pub amount: f32,
+    /// Seconds until it is back after being picked up.
+    pub respawn: f32,
+    /// HUD icon texture of what it gives (e.g. "icon_armor").
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PickupKind {
+    /// The gun in assets/defs "weapons" with the same sprite.
+    Weapon,
+    /// More ammo for the gun held.
+    Ammo,
+    Health,
+    Armor,
+    Money,
+}
+
 fn one() -> u32 {
     1
 }
@@ -127,6 +155,7 @@ pub struct Defs {
     pub vehicles: BTreeMap<String, VehicleDef>,
     pub objects: BTreeMap<String, ObjectDef>,
     pub weapons: BTreeMap<String, WeaponDef>,
+    pub pickups: BTreeMap<String, PickupDef>,
 }
 
 impl Defs {
@@ -177,12 +206,17 @@ impl Defs {
             }
         }
         let root = Value::Object(root);
-        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")? })
+        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")?, pickups: section(&root, "pickups")? })
     }
 
     /// The vehicle kind using this sprite; "car" when none lists it.
     pub fn vehicle(&self, sprite: &str) -> &VehicleDef {
         self.vehicles.values().find(|v| v.sprites.iter().any(|s| s == sprite)).unwrap_or(&self.vehicles["car"])
+    }
+
+    /// The pickup that map objects with this sprite are, if any.
+    pub fn pickup(&self, sprite: &str) -> Option<&PickupDef> {
+        self.pickups.values().find(|p| p.sprite == sprite)
     }
 
     pub fn object(&self, sprite: &str) -> Option<&ObjectDef> {

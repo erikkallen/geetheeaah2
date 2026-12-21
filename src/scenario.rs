@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 11] = [
+const SCENARIOS: [&str; 12] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -52,6 +52,10 @@ const SCENARIOS: [&str; 11] = [
     // one of each preset in assets/defs/decorations.json on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
+    // a health pickup heals, an armor pickup gives armor that takes damage first, a gun pickup
+    // still works and comes back after its respawn time, a dead pedestrian drops money that
+    // adds to Money and shows on the HUD
+    "pickups",
 ];
 
 #[derive(Resource)]
@@ -106,6 +110,7 @@ impl Plugin for ScenarioPlugin {
                     punching.run_if(is("punching")),
                     parking.run_if(is("parking")),
                     decorations.run_if(is("decorations")),
+                    pickups.run_if(is("pickups")),
                     wrap_up,
                 )
                     .chain()
@@ -748,5 +753,132 @@ fn decorations(
     if scenario.clock(&time) > 3.0 {
         let ok = undrawn.is_empty();
         scenario.finish(&time, ok, format!("{}/{} decorations drawn, textures loaded; not drawn: {undrawn:?}", test.placed.len() - undrawn.len(), test.placed.len()));
+    }
+}
+
+/// Steps of the pickups scenario.
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+enum Pick {
+    #[default]
+    Settle,
+    HealthAndArmor,
+    Hurt,
+    Gun,
+    GunBack,
+    Kill,
+    Money,
+}
+
+/// What the pickups scenario tracks.
+#[derive(Default)]
+struct PickTest {
+    step: Pick,
+    since: f32,
+    start: Vec3,
+    gun: usize,
+    ped: Option<Entity>,
+    dropped: u32,
+    drop_at: Vec3,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn pickups(
+    time: Res<Time>,
+    mut map: ResMut<MapRes>,
+    mut defs: ResMut<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    money: Res<crate::common::Money>,
+    mut player: Single<(Entity, &mut Player, &mut Health, Option<&crate::common::Armor>, Option<&Weapon>)>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, Has<Dead>)>,
+    drops: Query<&crate::pickups::MoneyDrop>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Visibility)>,
+    hud_money: Single<&Text, With<crate::hud::HudMoney>>,
+    hud_armor: Single<&Node, With<crate::hud::HudArmorRow>>,
+    mut damage: MessageWriter<crate::events::Damage>,
+    mut test: Local<PickTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 30.0 {
+        return scenario.finish(&time, false, format!("stuck at {:?}", test.step));
+    }
+    let since = t - test.since;
+    let (pe, p, health, armor, weapon) = &mut *player;
+    let points = armor.map_or(0.0, |a| a.points);
+    match test.step {
+        // let the world load and the camera settle first, for the screenshot
+        Pick::Settle if t > 3.0 => {
+            // a health pack and a vest where the player stands, half health
+            test.start = p.pos;
+            for sprite in ["health_pack", "armor_vest"] {
+                let size = defs.object(sprite).map_or(0.2, |o| o.size);
+                map.map.objects.push(crate::map::Object { pos: p.pos.into(), angle: 0.0, sprite: sprite.into(), size: [size, size], lift: 0.0, radius: 0.0, trunk: 0.0 });
+            }
+            map.generation += 1;
+            health.hp = 40.0;
+            (test.step, test.since) = (Pick::HealthAndArmor, t);
+        }
+        Pick::HealthAndArmor if since > 0.5 => {
+            let (heal, vest) = (defs.pickup("health_pack").unwrap().amount, defs.pickup("armor_vest").unwrap().amount);
+            scenario.log(&format!("health {}/{}, armor {points}, armor row {:?}", health.hp, health.max, hud_armor.display));
+            if health.hp != (40.0 + heal).min(health.max) || points != vest || hud_armor.display != Display::Flex {
+                return scenario.finish(&time, false, format!("health {} armor {points} after the pickups", health.hp));
+            }
+            damage.write(crate::events::Damage { target: *pe, amount: vest + 10.0, source: None });
+            (test.step, test.since) = (Pick::Hurt, t);
+        }
+        Pick::Hurt if since > 0.3 => {
+            let before = (40.0 + defs.pickup("health_pack").unwrap().amount).min(health.max);
+            scenario.log(&format!("after a hit of armor + 10: health {}, armor {points}", health.hp));
+            if points != 0.0 || health.hp != before - 10.0 {
+                return scenario.finish(&time, false, format!("armor didn't take the hit first: health {} armor {points}", health.hp));
+            }
+            // the gun: comes back after 2 s instead of its usual time
+            let Some(gun) = map.map.objects.iter().position(|o| o.sprite == "gun_pistol") else {
+                return scenario.finish(&time, false, "no gun_pistol pickup on the map".into());
+            };
+            if let Some(def) = defs.pickups.values_mut().find(|d| d.sprite == "gun_pistol") {
+                def.respawn = 2.0;
+            }
+            test.gun = gun;
+            p.pos = Vec3::from(map.map.objects[gun].pos);
+            (test.step, test.since) = (Pick::Gun, t);
+        }
+        Pick::Gun if since > 0.3 => {
+            let hidden = sprites.iter().any(|(o, v)| o.0 == test.gun && *v == Visibility::Hidden);
+            scenario.log(&format!("weapon {:?}, gun sprite hidden {hidden}", weapon.map(|w| (&w.kind, w.ammo))));
+            if weapon.is_none_or(|w| w.kind != "pistol") || !hidden {
+                return scenario.finish(&time, false, "the gun pickup didn't work".into());
+            }
+            p.pos = test.start; // step off, or it is picked up again as soon as it is back
+            (test.step, test.since) = (Pick::GunBack, t);
+        }
+        Pick::GunBack => {
+            let shown = sprites.iter().any(|(o, v)| o.0 == test.gun && *v != Visibility::Hidden);
+            if shown {
+                scenario.log(&format!("gun back after {since:.1} s"));
+                let Some((e, _, _)) = pedestrians.iter().find(|(_, _, dead)| !dead) else { return };
+                test.ped = Some(e);
+                damage.write(crate::events::Damage { target: e, amount: 1000.0, source: Some(*pe) });
+                (test.step, test.since) = (Pick::Kill, t);
+            } else if since > 4.0 {
+                return scenario.finish(&time, false, "the gun didn't come back".into());
+            }
+        }
+        Pick::Kill if since > 0.3 => {
+            let Some((_, ped, dead)) = test.ped.and_then(|e| pedestrians.get_mut(e).ok()) else { return };
+            let Some(drop) = drops.iter().find(|d| d.pos.xz().distance(ped.pos.xz()) < 0.01) else {
+                return scenario.finish(&time, false, format!("no money by the body (dead {dead})"));
+            };
+            scenario.log(&format!("the body dropped $ {}", drop.amount));
+            (test.dropped, test.drop_at) = (drop.amount, drop.pos);
+            p.pos = drop.pos;
+            (test.step, test.since) = (Pick::Money, t);
+        }
+        Pick::Money if since > 1.0 => {
+            let shown = &hud_money.0;
+            let ok = money.0 == test.dropped && drops.iter().all(|d| d.pos != test.drop_at) && *shown == crate::hud::money_text(test.dropped) && hud_armor.display == Display::None;
+            scenario.finish(&time, ok, format!("money {} (dropped {}), HUD shows '{shown}', armor row {:?}", money.0, test.dropped, hud_armor.display));
+        }
+        _ => {}
     }
 }

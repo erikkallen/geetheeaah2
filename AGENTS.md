@@ -8,9 +8,9 @@ The code is split so features can be built in parallel without editing each othe
 - `src/main.rs`: app setup and the list of feature plugins (one line each).
 - `src/schedule.rs`: the stages every frame runs through, in order: Input, Ai, Movement, Combat, Damage, Deaths, Effects, Presentation. Also registers the events and shared resources.
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
-- `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
-- Features, each a plugin in its own file: `player.rs`, `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`.
-- Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `sprite.rs`.
+- `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Armor`, `Money`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
+- Features, each a plugin in its own file: `player.rs`, `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
+- Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
 - Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`.
 - Map: `tools/gen_map.py` writes `assets/map.ron` and `assets/tiles.png`. One owner at a time.
