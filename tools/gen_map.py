@@ -268,28 +268,33 @@ for x in range(N):
             px, pz, angle = x + 0.5, z + 0.5 + lane, (1.5708 if heading == 0 else -1.5708)
         cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}", parked: false),')
 
-# parked cars: on the sidewalk along the curb, off the road (AI traffic queues behind anything in its lane).
-# Cells 2 and 4 of each side of a city block; trees stand on 1 and 5, phones on 3.
+# parking bays: lay-bys painted on the sidewalk along the curb, so they never touch a road cell
+# and parked cars stay out of the traffic lanes. Cells 2 and 4 of each side of a city block
+# (trees stand on 1 and 5, phones and doors on 3); about 4 in 10 have a parked car in them.
+BAY = (0.34, 0.8)  # width, length; must match parking::BAY_SIZE
+CURB = 0.3  # bay centre this far from the cell centre towards the road
+bays = []
 for bx, bz in sorted(built):
     x0, z0 = bx * STEP, bz * STEP
     for side, (dx, dz) in {"n": (0, -1), "s": (0, 1), "w": (-1, 0), "e": (1, 0)}.items():
         for k in (2, 4):
-            if random.random() > 0.3:
-                continue
             lx, lz = {"n": (k, 1), "s": (k, 5), "w": (1, k), "e": (5, k)}[side]
             if not is_road(x0 + lx + dx, z0 + lz + dz):
                 continue
-            px, pz = x0 + lx + 0.5 + dx * 0.22, z0 + lz + 0.5 + dz * 0.22  # snug against the curb
-            angle = random.choice((0.0, 3.14159)) if dx else random.choice((1.5708, -1.5708))
-            cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{random.choice(CAR_SPRITES)}", parked: true),')
+            px, pz = x0 + lx + 0.5 + dx * CURB, z0 + lz + 0.5 + dz * CURB
+            bay_angle = 0.0 if dx else 1.5708  # length along the curb
+            bays.append(f"        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {bay_angle}, size: ({BAY[0]}, {BAY[1]})),")
+            if random.random() < 0.4:
+                angle = bay_angle + random.choice((0.0, 3.14159))  # either way round
+                cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle:.5f}, sprite: "{random.choice(CAR_SPRITES)}", parked: true),')
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
     lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}{walk}),")
-lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", ")", ""]
+lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
-print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {N}x{N} cells")
+print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, {N}x{N} cells")
 
 if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars) at 32px per cell
     cell, off, W = 32, SEA + 2, N + 2 * (SEA + 2)

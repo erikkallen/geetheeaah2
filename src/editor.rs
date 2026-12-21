@@ -2,7 +2,7 @@
 //! under the mouse, with rotate/flip. Save/load to RON.
 
 use crate::AppState;
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, Surface, Tile, build_mesh, raycast};
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, raycast};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
 use std::collections::{BTreeSet, HashMap};
@@ -82,6 +82,8 @@ enum BuildTool {
     /// Road traffic directions. Left near a cell's edge: allow/forbid leaving that way.
     /// Right: back to automatic.
     Traffic,
+    /// Parking bays. Left: paint one where the mouse is (R turns it). Right: remove the one under the mouse.
+    Parking,
 }
 
 /// The side of a cell nearest to (fx, fz) within it.
@@ -321,7 +323,7 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     if input.just_pressed(KeyCode::KeyR) {
         match (ed.mode, ed.hover) {
             // objects: turn the next object by 45 degrees
-            (Mode::Build, _) if ed.tool == BuildTool::Objects => {
+            (Mode::Build, _) if matches!(ed.tool, BuildTool::Objects | BuildTool::Parking) => {
                 let turn = std::f32::consts::FRAC_PI_4 * if shift { -1.0 } else { 1.0 };
                 ed.brush.angle = (ed.brush.angle + turn).rem_euclid(std::f32::consts::TAU);
                 ed.brush.random_turn = false;
@@ -364,6 +366,9 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     }
     if input.just_pressed(KeyCode::Digit4) {
         ed.tool = BuildTool::Traffic;
+    }
+    if input.just_pressed(KeyCode::Digit5) {
+        ed.tool = BuildTool::Parking;
     }
     if input.just_pressed(KeyCode::Tab) {
         ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
@@ -491,6 +496,21 @@ fn click(
                 } else if mouse.just_pressed(MouseButton::Right) && b.flow != 0 {
                     b.flow = 0;
                     true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        },
+        Mode::Build if ed.tool == BuildTool::Parking => match hover {
+            Some(h) if h.face() == Some(crate::map::TOP) => {
+                let at = ground_point(&map.map, &h);
+                if mouse.just_pressed(MouseButton::Left) {
+                    map.map.parking.push(ParkingSpace { pos: at.to_array(), angle: ed.brush.angle, size: crate::parking::BAY_SIZE });
+                    true
+                } else if mouse.just_pressed(MouseButton::Right) {
+                    let hit = map.map.parking.iter().position(|b| b.covers(at.xz()));
+                    hit.map(|i| map.map.parking.remove(i)).is_some()
                 } else {
                     false
                 }
@@ -629,6 +649,13 @@ fn draw_cursor(ed: Res<Editor>, map: Res<MapRes>, mut gizmos: Gizmos) {
                     let up = Vec3::new(ed.brush.angle.sin(), 0.0, -ed.brush.angle.cos()) * ed.brush.size / 2.0;
                     gizmos.arrow(p, p + up, Color::srgb(0.4, 1.0, 0.4));
                 }
+            }
+        }
+        Mode::Build if ed.tool == BuildTool::Parking => {
+            if let Some(h) = ed.hover.filter(|h| h.face() == Some(crate::map::TOP)) {
+                let bay = ParkingSpace { pos: h.point.to_array(), angle: ed.brush.angle, size: crate::parking::BAY_SIZE };
+                let c = bay.corners().map(|c| Vec3::new(c.x, h.point.y + 0.02, c.y));
+                gizmos.linestrip([c[0], c[1], c[2], c[3], c[0]], Color::srgb(1.0, 0.9, 0.2));
             }
         }
         Mode::Build if ed.tool == BuildTool::Corners => {
@@ -810,6 +837,7 @@ fn ui(
                     ui.selectable_value(&mut ed.tool, BuildTool::Corners, "2 Corners");
                     ui.selectable_value(&mut ed.tool, BuildTool::Objects, "3 Objects");
                     ui.selectable_value(&mut ed.tool, BuildTool::Traffic, "4 Traffic");
+                    ui.selectable_value(&mut ed.tool, BuildTool::Parking, "5 Parking");
                 });
                 match ed.tool {
                     BuildTool::Place => {
@@ -843,6 +871,11 @@ fn ui(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index
                         ));
+                    }
+                    BuildTool::Parking => {
+                        ui.label(format!("bay angle {:.0}° (R / Shift+R)", ed.brush.angle.to_degrees()));
+                        ui.small("Left click: paint a parking bay. Right click: remove the bay under the mouse.");
+                        ui.small("Keep bays off the road: AI traffic doesn't know about them yet.");
                     }
                     BuildTool::Traffic => {
                         ui.small("Arrows: where traffic may go from each road cell (white automatic, cyan set by hand).");

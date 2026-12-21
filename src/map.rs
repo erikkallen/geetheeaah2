@@ -237,6 +237,17 @@ pub struct Object {
     pub trunk: f32,
 }
 
+/// A parking bay painted on the ground, one car each. Its length runs along `angle`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ParkingSpace {
+    /// On the ground, at the centre of the bay.
+    pub pos: [f32; 3],
+    /// Radians, 0 = the bay's length points north, clockwise seen from above.
+    pub angle: f32,
+    /// Width and length, in cells.
+    pub size: [f32; 2],
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 pub struct Map {
     /// Key: [x, level, z]. One level is one block (1 unit) high.
@@ -245,6 +256,9 @@ pub struct Map {
     pub cars: Vec<CarSpawn>,
     #[serde(default)]
     pub objects: Vec<Object>,
+    /// Painted parking bays (parking.rs draws them; parked cars stand in them).
+    #[serde(default)]
+    pub parking: Vec<ParkingSpace>,
 }
 
 impl Map {
