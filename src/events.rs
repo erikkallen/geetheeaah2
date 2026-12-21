@@ -57,6 +57,16 @@ pub enum CrimeKind {
     Shooting,
     /// Killed someone.
     Murder,
+    /// Punched someone.
+    Assault,
+}
+
+/// `target` (a pedestrian) was punched by `by` (melee.rs), on top of the `Damage`: they fall
+/// down, and if it kills them they lie there beaten, not run over.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Punched {
+    pub target: Entity,
+    pub by: Entity,
 }
 
 /// The police caught `player`: they are back at the respawn point, on foot, not wanted and
