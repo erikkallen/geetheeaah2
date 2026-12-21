@@ -15,6 +15,7 @@ mod schedule;
 mod sprite;
 mod traffic;
 mod vehicles;
+mod weapons;
 mod world;
 
 use bevy::prelude::*;
@@ -50,6 +51,7 @@ fn main() {
             damage::DamagePlugin,
             world::WorldPlugin,
             camera::CameraPlugin,
+            weapons::WeaponsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run();

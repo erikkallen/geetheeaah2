@@ -1,0 +1,31 @@
+{
+  "weapons": {
+    "pistol": {
+      "sprite": "gun_pistol",
+      "damage": 20,
+      "shots_per_second": 3,
+      "spread": 0.04,
+      "pellets": 1,
+      "range": 8,
+      "ammo": 24
+    },
+    "smg": {
+      "sprite": "gun_smg",
+      "damage": 10,
+      "shots_per_second": 10,
+      "spread": 0.12,
+      "pellets": 1,
+      "range": 7,
+      "ammo": 90
+    },
+    "shotgun": {
+      "sprite": "gun_shotgun",
+      "damage": 12,
+      "shots_per_second": 1.2,
+      "spread": 0.4,
+      "pellets": 7,
+      "range": 4.5,
+      "ammo": 10
+    }
+  }
+}
