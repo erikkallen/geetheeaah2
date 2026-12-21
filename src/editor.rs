@@ -2,7 +2,7 @@
 //! under the mouse, with rotate/flip. Save/load to RON.
 
 use crate::AppState;
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, Tile, build_mesh, raycast};
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, Surface, Tile, build_mesh, raycast};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
 use std::collections::{BTreeSet, HashMap};
@@ -79,6 +79,20 @@ enum BuildTool {
     Corners,
     /// Left: put the chosen sprite where the mouse is. Right: remove the nearest one.
     Objects,
+    /// Road traffic directions. Left near a cell's edge: allow/forbid leaving that way.
+    /// Right: back to automatic.
+    Traffic,
+}
+
+/// The side of a cell nearest to (fx, fz) within it.
+fn nearest_side(fx: f32, fz: f32) -> Dir {
+    let (dx, dz) = (fx - 0.5, fz - 0.5);
+    match (dx.abs() > dz.abs(), dx > 0.0, dz > 0.0) {
+        (true, true, _) => Dir::East,
+        (true, false, _) => Dir::West,
+        (false, _, true) => Dir::South,
+        (false, _, false) => Dir::North,
+    }
 }
 
 /// Settings for new objects.
@@ -133,8 +147,8 @@ pub struct Editor {
     /// Paint mode: clear faces instead of painting them.
     clear: bool,
     collides: bool,
-    /// New blocks can be walked and driven on (off for water).
-    water: bool,
+    /// Surface of new blocks.
+    surface: Surface,
     hide_above: bool,
     textures: bool,
     /// Where the camera looks; the game starts here.
@@ -170,7 +184,7 @@ impl Editor {
         if !self.walls {
             faces = [faces[0], None, None, None, None];
         }
-        Block { corners, faces, collides: self.collides, water: self.water }
+        Block { corners, faces, collides: self.collides, surface: self.surface, flow: 0 }
     }
 }
 
@@ -228,7 +242,7 @@ fn setup(
         apply: Apply::Face,
         clear: false,
         collides: true,
-        water: false,
+        surface: Surface::Ground,
         hide_above: false,
         textures: true,
         focus,
@@ -348,16 +362,19 @@ fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor
     if input.just_pressed(KeyCode::Digit3) {
         ed.tool = BuildTool::Objects;
     }
+    if input.just_pressed(KeyCode::Digit4) {
+        ed.tool = BuildTool::Traffic;
+    }
     if input.just_pressed(KeyCode::Tab) {
         ed.mode = if ed.mode == Mode::Build { Mode::Paint } else { Mode::Build };
     }
-    // G: make the block under the mouse water or not
+    // G: next surface for the block under the mouse (ground, road, water)
     if input.just_pressed(KeyCode::KeyG)
         && ed.mode == Mode::Build
         && let Some(b) = ed.hover.and_then(|h| map.map.blocks.get_mut(&h.cell.to_array()))
     {
-        b.water = !b.water;
-        ed.status = format!("block is water: {}", b.water);
+        b.surface = b.surface.next();
+        ed.status = format!("block surface: {:?}", b.surface);
         map.generation += 1;
     }
     if input.just_pressed(KeyCode::KeyX) {
@@ -460,6 +477,26 @@ fn click(
     }
 
     let changed = match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Traffic => match hover {
+            Some(h) if map.map.is_road(h.cell) => {
+                let (fx, fz) = (h.point.x - h.cell.x as f32, h.point.z - h.cell.z as f32);
+                let side = nearest_side(fx, fz);
+                let auto: u8 = map.map.exits(h.cell).iter().map(|d| d.bit()).sum();
+                let b = map.map.blocks.get_mut(&h.cell.to_array()).unwrap();
+                if mouse.just_pressed(MouseButton::Left) {
+                    // the first change starts from what was automatic
+                    // ponytail: removing the last exit makes it automatic again (0 means automatic)
+                    b.flow = if b.flow == 0 { auto } else { b.flow } ^ side.bit();
+                    true
+                } else if mouse.just_pressed(MouseButton::Right) && b.flow != 0 {
+                    b.flow = 0;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        },
         Mode::Build if ed.tool == BuildTool::Objects => match hover {
             Some(h) if h.face() == Some(crate::map::TOP) => {
                 let at = ground_point(&map.map, &h);
@@ -550,7 +587,7 @@ fn click(
     }
 }
 
-fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
+fn draw_cursor(ed: Res<Editor>, map: Res<MapRes>, mut gizmos: Gizmos) {
     let size = 40;
     let centre = Vec3::new(ed.focus.x.round(), ed.level as f32 + 0.01, ed.focus.z.round());
     gizmos.grid(
@@ -561,6 +598,25 @@ fn draw_cursor(ed: Res<Editor>, mut gizmos: Gizmos) {
     );
     let cell = |c: IVec3| Transform::from_translation(c.as_vec3() + Vec3::splat(0.5));
     match ed.mode {
+        Mode::Build if ed.tool == BuildTool::Traffic => {
+            // where traffic may go from each road cell near the camera; cyan = set by hand
+            let near = |k: &[i32; 3]| (k[0] as f32 - ed.focus.x).abs() < 25.0 && (k[2] as f32 - ed.focus.z).abs() < 25.0;
+            for (&k, b) in map.map.blocks.iter().filter(|(k, b)| b.surface.drivable() && near(k)) {
+                let cell = IVec3::from_array(k);
+                let centre = cell.as_vec3() + Vec3::new(0.5, b.max_height() + 0.03, 0.5);
+                let colour = if b.flow == 0 { Color::srgba(1.0, 1.0, 1.0, 0.5) } else { Color::srgb(0.2, 0.9, 1.0) };
+                for d in map.map.exits(cell) {
+                    gizmos.arrow(centre, centre + d.normal() * 0.42, colour);
+                }
+            }
+            if let Some(h) = ed.hover.filter(|h| map.map.is_road(h.cell)) {
+                let side = nearest_side(h.point.x - h.cell.x as f32, h.point.z - h.cell.z as f32);
+                let centre = h.cell.as_vec3() + Vec3::new(0.5, h.point.y - h.cell.y as f32 + 0.05, 0.5);
+                gizmos.line(centre + side.normal() * 0.5 - Vec3::new(side.normal().z, 0.0, side.normal().x) * 0.5,
+                            centre + side.normal() * 0.5 + Vec3::new(side.normal().z, 0.0, side.normal().x) * 0.5,
+                            Color::srgb(1.0, 0.9, 0.2));
+            }
+        }
         Mode::Build if ed.tool == BuildTool::Objects => {
             if let Some(h) = ed.hover.filter(|h| h.face() == Some(crate::map::TOP)) {
                 let p = h.point + Vec3::Y * 0.02;
@@ -715,6 +771,7 @@ fn ui(
     mut ed: ResMut<Editor>,
     mut map: ResMut<MapRes>,
     mut next: ResMut<NextState<AppState>>,
+    defs: Res<crate::defs::Defs>,
 ) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
@@ -751,6 +808,7 @@ fn ui(
                     ui.selectable_value(&mut ed.tool, BuildTool::Place, "1 Place");
                     ui.selectable_value(&mut ed.tool, BuildTool::Corners, "2 Corners");
                     ui.selectable_value(&mut ed.tool, BuildTool::Objects, "3 Objects");
+                    ui.selectable_value(&mut ed.tool, BuildTool::Traffic, "4 Traffic");
                 });
                 match ed.tool {
                     BuildTool::Place => {
@@ -760,7 +818,13 @@ fn ui(
                             ui.selectable_value(&mut ed.shape, ShapeKind::Ramp, "Ramp");
                             ui.checkbox(&mut ed.walls, "walls");
                             ui.checkbox(&mut ed.collides, "collides");
-                            ui.checkbox(&mut ed.water, "water");
+                            egui::ComboBox::from_id_salt("surface")
+                                .selected_text(format!("{:?}", ed.surface))
+                                .show_ui(ui, |ui| {
+                                    for s in Surface::ALL {
+                                        ui.selectable_value(&mut ed.surface, s, format!("{s:?}"));
+                                    }
+                                });
                         });
                         ui.add_enabled_ui(ed.shape == ShapeKind::Ramp, |ui| {
                             ui.horizontal(|ui| {
@@ -773,11 +837,16 @@ fn ui(
                         ui.small("Left click a top face to stack on it, a side face to build next to it.");
                         ui.small("R / Shift+R: turn the block under the mouse. T / Shift+T: turn new ramps.");
                         ui.small("Empty space: builds on the edit level. Right click: remove block.");
-                        ui.small("G: make the block under the mouse water (you drown in it), or not.");
+                        ui.small("G: change the surface of the block under the mouse: ground, road (traffic), water (drown).");
                         ui.small(format!(
                             "New blocks copy the clicked block's textures; missing faces get paint tile {}.",
                             ed.tile.index
                         ));
+                    }
+                    BuildTool::Traffic => {
+                        ui.small("Arrows: where traffic may go from each road cell (white automatic, cyan set by hand).");
+                        ui.small("Left click near a road cell's edge: allow or forbid leaving that way (one-way streets, no turns).");
+                        ui.small("Right click: back to automatic. G sets a block's surface (road, crossing...).");
                     }
                     BuildTool::Objects => {
                         let b = &mut ed.brush;
@@ -797,6 +866,10 @@ fn ui(
                                     let button = egui::Button::image(img).selected(ed.brush.sprite == *name);
                                     if ui.add(button).on_hover_text(name).clicked() {
                                         ed.brush.sprite = name.clone();
+                                        // presets from assets/defs.json
+                                        if let Some(o) = defs.object(name) {
+                                            (ed.brush.size, ed.brush.lift, ed.brush.radius, ed.brush.trunk) = (o.size, o.lift, o.radius, o.trunk);
+                                        }
                                     }
                                     if (i + 1) % 6 == 0 {
                                         ui.end_row();

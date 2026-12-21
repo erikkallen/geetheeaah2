@@ -1,0 +1,146 @@
+{
+  "vehicles": {
+    "car": {
+      "sprites": ["car_red", "car_blue", "car_yellow", "car_white", "car_black"],
+      "size": [0.25, 0.5],
+      "hitbox": [0.22, 0.47],
+      "handling": {
+        "max_speed": 7.0,
+        "reverse_speed": 2.5,
+        "accel": 4.0,
+        "brake": 8.0,
+        "drag": 0.5,
+        "wheelbase": 0.34,
+        "max_steer": 0.6,
+        "steer_falloff": 0.35,
+        "steer_speed": 8.0,
+        "grip": 9.0,
+        "handbrake_grip": 1.5,
+        "height": 0.3,
+        "step": 0.2
+      }
+    },
+    "sports": {
+      "extends": "car",
+      "sprites": ["car_sport", "car_sport_yellow"],
+      "handling": {
+        "max_speed": 11.0,
+        "accel": 7.0,
+        "brake": 10.0,
+        "grip": 11.0,
+        "steer_speed": 10.0
+      }
+    },
+    "old": {
+      "extends": "car",
+      "sprites": ["car_old", "car_old_cream"],
+      "handling": {
+        "max_speed": 5.0,
+        "accel": 2.5,
+        "brake": 5.0,
+        "grip": 7.0,
+        "steer_speed": 5.0,
+        "steer_falloff": 0.45
+      }
+    },
+    "truck": {
+      "extends": "car",
+      "sprites": ["truck_cargo", "truck_blue"],
+      "size": [0.3125, 0.75],
+      "hitbox": [0.29, 0.72],
+      "handling": {
+        "max_speed": 5.0,
+        "accel": 2.0,
+        "brake": 5.0,
+        "wheelbase": 0.55,
+        "max_steer": 0.5,
+        "steer_speed": 4.0,
+        "grip": 10.0,
+        "height": 0.45
+      }
+    },
+    "motorbike": {
+      "extends": "car",
+      "sprites": ["motorbike", "motorbike_red"],
+      "size": [0.125, 0.3125],
+      "hitbox": [0.1, 0.3],
+      "handling": {
+        "max_speed": 9.0,
+        "reverse_speed": 1.0,
+        "accel": 6.0,
+        "wheelbase": 0.22,
+        "max_steer": 0.7,
+        "steer_speed": 12.0,
+        "grip": 8.0,
+        "handbrake_grip": 2.5,
+        "height": 0.25
+      }
+    }
+  },
+  "objects": {
+    "tree": {
+      "sprite": "tree_top",
+      "size": 0.55,
+      "lift": 0.5,
+      "radius": 0.07,
+      "trunk": 0.03
+    },
+    "pine": {
+      "extends": "tree",
+      "sprite": "pine_top"
+    },
+    "street_light": {
+      "sprite": "street_light",
+      "size": 0.5,
+      "lift": 0.6,
+      "radius": 0.04,
+      "trunk": 0.015
+    },
+    "street_light_double": {
+      "extends": "street_light",
+      "sprite": "street_light_double",
+      "size": 0.6
+    },
+    "phone_booth": {
+      "sprite": "phone_booth",
+      "size": 0.3,
+      "lift": 0.4,
+      "radius": 0.12
+    },
+    "phone_pole": {
+      "sprite": "phone_pole",
+      "size": 0.25,
+      "lift": 0.35,
+      "radius": 0.04,
+      "trunk": 0.015
+    },
+    "gun_pistol": {
+      "sprite": "gun_pistol",
+      "size": 0.2
+    },
+    "gun_shotgun": {
+      "extends": "gun_pistol",
+      "sprite": "gun_shotgun"
+    },
+    "gun_smg": {
+      "extends": "gun_pistol",
+      "sprite": "gun_smg"
+    },
+    "ammo": {
+      "extends": "gun_pistol",
+      "sprite": "ammo"
+    },
+    "boat_motor": {
+      "sprite": "boat_motor",
+      "size": 0.42
+    },
+    "boat_motor_blue": {
+      "extends": "boat_motor",
+      "sprite": "boat_motor_blue"
+    },
+    "boat_sail": {
+      "extends": "boat_motor",
+      "sprite": "boat_sail"
+    }
+  }
+}

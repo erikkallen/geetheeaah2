@@ -1,7 +1,8 @@
 //! Play mode: walk around as a top-down sprite, get in and drive cars, and see inside
-//! buildings (everything above you is hidden while something is overhead).
+//! buildings (the building over you turns see-through). Traffic and pedestrians: npc.rs.
 
 use crate::AppState;
+use crate::defs::{Defs, Handling};
 use crate::editor::{Editor, MapRes, MeshView};
 use crate::map::Map;
 use crate::sprite::{self, PX};
@@ -12,18 +13,30 @@ pub struct PlayPlugin;
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Driving>()
-            .add_systems(OnEnter(AppState::Play), spawn)
+            .init_resource::<crate::npc::Rng>()
+            .add_systems(OnEnter(AppState::Play), (spawn, crate::npc::spawn_pedestrians))
             .add_systems(OnExit(AppState::Play), despawn)
             .add_systems(
                 Update,
-                (enter_exit, walk, drive, sink, animate, roofs, follow_camera)
+                (
+                    enter_exit,
+                    walk,
+                    crate::npc::traffic,
+                    drive,
+                    crate::npc::wander,
+                    crate::npc::run_over,
+                    sink,
+                    animate,
+                    roofs,
+                    follow_camera,
+                )
                     .chain()
                     .run_if(in_state(AppState::Play)),
             );
     }
 }
 
-const WALK_SPEED: f32 = 1.2;
+pub(crate) const WALK_SPEED: f32 = 1.2;
 const RUN_SPEED: f32 = 2.4;
 /// Walking backwards is slower.
 const BACK_FACTOR: f32 = 0.6;
@@ -31,59 +44,104 @@ const BACK_FACTOR: f32 = 0.6;
 const PERSON_TURN: f32 = 3.5;
 /// Distance per walk-cycle frame.
 const STRIDE: f32 = 0.12;
-const PERSON_RADIUS: f32 = 0.08;
-const PERSON_HEIGHT: f32 = 0.4;
-const PERSON_STEP: f32 = 0.3;
+pub(crate) const PERSON_RADIUS: f32 = 0.08;
+pub(crate) const PERSON_HEIGHT: f32 = 0.4;
+pub(crate) const PERSON_STEP: f32 = 0.3;
 
-// Cars: arcade handling, tune by feel.
-const CAR_ACCEL: f32 = 4.0;
-const CAR_BRAKE: f32 = 8.0;
-const CAR_MAX: f32 = 7.0;
-const CAR_REVERSE_MAX: f32 = 2.5;
-const CAR_DRAG: f32 = 0.5;
-/// Distance between the axles; the car pivots around the rear one.
-const CAR_WHEELBASE: f32 = 0.34;
-/// Front wheel angle at full lock, standing still; less at speed.
-const CAR_MAX_STEER: f32 = 0.6;
-/// How much full lock shrinks with speed (keeps high-speed turns sane).
-const CAR_STEER_FALLOFF: f32 = 0.35;
-/// How fast the wheels follow A/D, per second.
-const CAR_STEER_SPEED: f32 = 8.0;
-/// How fast sideways sliding dies out; lower with the handbrake for drifts.
-const CAR_GRIP: f32 = 9.0;
-const CAR_HANDBRAKE_GRIP: f32 = 1.5;
-const CAR_HEIGHT: f32 = 0.3;
-const CAR_STEP: f32 = 0.2;
-/// How close the player has to be to a car to get in.
-const ENTER_RANGE: f32 = 0.45;
+// Vehicle handling, sizes and hitboxes come from assets/defs.json.
+/// How close to a car's side the player has to be to get in.
+const ENTER_RANGE: f32 = 0.3;
+/// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
+const BOUNCE: f32 = 0.3;
 
+const GRAVITY: f32 = 14.0;
+/// Jump (Space): reaches about 0.45 of a level, enough to get onto or over a car.
+const JUMP_SPEED: f32 = 3.6;
+/// A car roof is always at least this much higher than a person can step: walk around or jump.
+const ROOF_MARGIN: f32 = 0.05;
+
+/// Everything spawned for a game; removed when going back to the editor.
 #[derive(Component)]
-struct InPlay;
+pub(crate) struct InPlay;
 
 /// Heading: radians, 0 = north (-Z), clockwise seen from above. `pos` is at the feet.
 #[derive(Component)]
-struct Player {
-    pos: Vec3,
+pub(crate) struct Player {
+    pub pos: Vec3,
     heading: f32,
-    walked: f32,
-    frames: [Handle<Mesh>; 4],
+    /// Vertical speed: jumping and falling.
+    vy: f32,
+}
+
+/// A walking sprite (player or pedestrian): walk-cycle frames, advanced by distance walked.
+#[derive(Component)]
+pub(crate) struct Walk {
+    pub frames: [Handle<Mesh>; 4],
+    pub walked: f32,
+    pub moving: bool,
+}
+
+/// The four walk-cycle frames of a 4-frame sheet; frame 0 doubles as the standing pose.
+pub(crate) fn walk_frames(meshes: &mut Assets<Mesh>) -> [Handle<Mesh>; 4] {
+    let size = 32.0 * PX;
+    [0, 1, 2, 3].map(|i| meshes.add(sprite::quad(size, size, i as f32 / 4.0, (i + 1) as f32 / 4.0)))
 }
 
 #[derive(Component)]
-struct Car {
-    pos: Vec3,
-    heading: f32,
+pub(crate) struct Car {
+    pub pos: Vec3,
+    pub heading: f32,
     /// Velocity in the ground plane (x, z).
-    vel: Vec2,
-    /// Half length and half width.
+    pub vel: Vec2,
+    /// Half length and half width of the hitbox.
     half: Vec2,
     /// Front wheels, -1 (full left) .. 1 (full right).
     steer: f32,
+    /// What the AI driver presses; the player's car reads the keyboard instead.
+    pub input: Pedals,
+    pub handling: Handling,
+}
+
+impl Car {
+    /// Whether ground point `p` is on the car's footprint, grown by `margin`.
+    pub fn covers(&self, p: Vec2, margin: f32) -> bool {
+        let rel = p - self.pos.xz();
+        rel.dot(forward(self.heading)).abs() < self.half.x + margin && rel.dot(right(self.heading)).abs() < self.half.y + margin
+    }
+
+    /// Height of the roof, too high to step onto.
+    pub fn roof(&self) -> f32 {
+        self.pos.y + self.handling.height.max(PERSON_STEP + ROOF_MARGIN)
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.vel.dot(forward(self.heading))
+    }
+}
+
+/// Footprint of a car as three circles along its length (front, middle, back).
+fn circles(pos: Vec2, heading: f32, half: Vec2) -> [Vec2; 3] {
+    let f = forward(heading) * (half.x - half.y).max(0.0);
+    [pos + f, pos, pos - f]
+}
+
+/// Whether two car footprints (position, heading, half size) overlap.
+fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
+    let reach = a.2.y + b.2.y;
+    circles(a.0, a.1, a.2).iter().any(|ca| circles(b.0, b.1, b.2).iter().any(|cb| ca.distance(*cb) < reach))
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Pedals {
+    /// 1 full throttle, -1 full brake (then reverse).
+    pub throttle: f32,
+    /// -1 full left .. 1 full right.
+    pub steer: f32,
 }
 
 /// The car the player is driving.
 #[derive(Resource, Default)]
-struct Driving(Option<Entity>);
+pub(crate) struct Driving(pub Option<Entity>);
 
 /// Where the player comes back after drowning.
 // ponytail: the start spot; a hospital object can take over later
@@ -92,16 +150,16 @@ struct RespawnPoint(Vec3);
 
 /// In the water, going under; seconds so far.
 #[derive(Component)]
-struct Sinking(f32);
+pub(crate) struct Sinking(f32);
 
 /// How long sinking takes before a car is gone and the player respawns.
 const SINK_TIME: f32 = 1.2;
 
-fn forward(heading: f32) -> Vec2 {
+pub(crate) fn forward(heading: f32) -> Vec2 {
     Vec2::new(heading.sin(), -heading.cos())
 }
 
-fn right(heading: f32) -> Vec2 {
+pub(crate) fn right(heading: f32) -> Vec2 {
     Vec2::new(heading.cos(), heading.sin())
 }
 
@@ -121,6 +179,7 @@ fn spawn(
     assets: Res<AssetServer>,
     map: Res<MapRes>,
     ed: Res<Editor>,
+    defs: Res<Defs>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut driving: ResMut<Driving>,
@@ -129,27 +188,38 @@ fn spawn(
     let pos = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or(ed.focus);
     commands.insert_resource(RespawnPoint(pos));
 
-    // walk sheet: 4 frames side by side, frame 0 doubles as the standing pose
-    let size = 32.0 * PX;
-    let frames = [0, 1, 2, 3].map(|i| meshes.add(sprite::quad(size, size, i as f32 / 4.0, (i + 1) as f32 / 4.0)));
+    let frames = walk_frames(&mut meshes);
     commands.spawn((
         InPlay,
         Mesh3d(frames[0].clone()),
         MeshMaterial3d(materials.add(sprite::material(assets.load("textures/player_walk.png")))),
         sprite::transform(pos, 0.0, 0.03),
-        Player { pos, heading: 0.0, walked: 0.0, frames },
+        Player { pos, heading: 0.0, vy: 0.0 },
+        Walk { frames, walked: 0.0, moving: false },
     ));
 
-    let car_mesh = meshes.add(sprite::quad(32.0 * PX, 64.0 * PX, 0.0, 1.0));
     for c in &map.map.cars {
+        // the kind (car, truck, motorbike...) follows from the sprite
+        let def = defs.vehicle(&c.sprite);
         let pos = Vec3::from(c.pos);
-        commands.spawn((
+        let mut car = commands.spawn((
             InPlay,
-            Mesh3d(car_mesh.clone()),
+            Mesh3d(meshes.add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0))),
             MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", c.sprite))))),
             sprite::transform(pos, c.angle, 0.04),
-            Car { pos, heading: c.angle, vel: Vec2::ZERO, half: Vec2::new(30.0, 14.0) * PX, steer: 0.0 },
+            Car {
+                pos,
+                heading: c.angle,
+                vel: Vec2::ZERO,
+                half: Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0,
+                steer: 0.0,
+                input: Pedals::default(),
+                handling: def.handling,
+            },
         ));
+        if !c.parked {
+            car.insert(crate::npc::CarAi::new(pos, c.angle));
+        }
     }
 }
 
@@ -161,7 +231,7 @@ fn despawn(mut commands: Commands, q: Query<Entity, With<InPlay>>) {
 
 /// Floor under a round mover at `p`, if it can be there: every point of its outline must have
 /// ground it can step onto. Returns the floor at the centre.
-fn floor_for(map: &Map, p: Vec3, outline: &[Vec2], height: f32, step: f32) -> Option<f32> {
+pub(crate) fn floor_for(map: &Map, p: Vec3, outline: &[Vec2], height: f32, step: f32) -> Option<f32> {
     for o in outline {
         map.ground_at(p.x + o.x, p.y, p.z + o.y, height, step)?;
     }
@@ -169,8 +239,30 @@ fn floor_for(map: &Map, p: Vec3, outline: &[Vec2], height: f32, step: f32) -> Op
 }
 
 /// Settle onto the floor: step up at once, fall gradually.
-fn settle(y: f32, floor: f32, dt: f32) -> f32 {
+pub(crate) fn settle(y: f32, floor: f32, dt: f32) -> f32 {
     if floor >= y { floor } else { (y - 6.0 * dt).max(floor) }
+}
+
+/// Floor for a person at `p`: the map's floor, or the roof of a car under them. `None` when a
+/// wall or a car is in the way: a car is too high to step onto, so jump onto it or over it.
+pub(crate) fn walker_floor(map: &Map, cars: &[&Car], p: Vec3, outline: &[Vec2]) -> Option<f32> {
+    let mut floor = floor_for(map, p, outline, PERSON_HEIGHT, PERSON_STEP)?;
+    for o in outline.iter().copied().chain([Vec2::ZERO]) {
+        for c in cars.iter().filter(|c| c.covers(p.xz() + o, 0.0)) {
+            if c.roof() <= p.y + PERSON_STEP {
+                floor = floor.max(c.roof());
+            } else if c.pos.y < p.y + PERSON_HEIGHT {
+                return None;
+            }
+        }
+    }
+    Some(floor)
+}
+
+/// Cars to walk around: all of them, unless one already overlaps you (it drove into you),
+/// then none, so you can always walk out.
+pub(crate) fn blocking_cars<'a>(map: &Map, cars: &'a [&'a Car], p: Vec3, outline: &[Vec2]) -> &'a [&'a Car] {
+    if walker_floor(map, cars, p, outline).is_some() { cars } else { &[] }
 }
 
 fn walk(
@@ -179,9 +271,11 @@ fn walk(
     time: Res<Time>,
     map: Res<MapRes>,
     driving: Res<Driving>,
-    mut player: Single<(Entity, &mut Player, &mut Transform, Has<Sinking>)>,
+    cars: Query<&Car>,
+    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, Has<Sinking>)>,
 ) {
-    let (e, p, t, sinking) = &mut *player;
+    let (e, p, w, t, sinking) = &mut *player;
+    w.moving = false;
     if driving.0.is_some() || *sinking {
         return;
     }
@@ -192,20 +286,34 @@ fn walk(
     let throttle = pressed(KeyCode::KeyW) - pressed(KeyCode::KeyS) * BACK_FACTOR;
     let r = PERSON_RADIUS;
     let outline = [Vec2::new(r, 0.0), Vec2::new(-r, 0.0), Vec2::new(0.0, r), Vec2::new(0.0, -r)];
+    let all_cars: Vec<&Car> = cars.iter().collect();
+    let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
+    let floor_here = walker_floor(&map.map, cars, p.pos, &[]);
+    let on_floor = floor_here.is_some_and(|f| p.pos.y - f < 0.02) && p.vy <= 0.0;
+    if on_floor && keys.just_pressed(KeyCode::Space) {
+        p.vy = JUMP_SPEED;
+    }
     if throttle != 0.0 {
         let run = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         let step = forward(p.heading) * throttle * if run { RUN_SPEED } else { WALK_SPEED } * dt;
         // one axis at a time, so you slide along walls instead of sticking to them
         for delta in [Vec3::new(step.x, 0.0, 0.0), Vec3::new(0.0, 0.0, step.y)] {
             let next = p.pos + delta;
-            if let Some(floor) = floor_for(&map.map, next, &outline, PERSON_HEIGHT, PERSON_STEP) {
-                p.pos = next.with_y(settle(next.y, floor, dt));
-                p.walked += delta.length();
+            if let Some(floor) = walker_floor(&map.map, cars, next, &outline) {
+                p.pos = next.with_y(next.y.max(floor)); // step up at once
+                w.walked += delta.length();
+                w.moving = true;
             }
         }
     }
-    if let Some(floor) = floor_for(&map.map, p.pos, &[], PERSON_HEIGHT, PERSON_STEP) {
-        p.pos.y = settle(p.pos.y, floor, dt);
+    // jumping and falling
+    if let Some(floor) = walker_floor(&map.map, cars, p.pos, &[]) {
+        p.vy -= GRAVITY * dt;
+        p.pos.y += p.vy * dt;
+        if p.pos.y <= floor {
+            p.pos.y = floor;
+            p.vy = 0.0;
+        }
     }
     **t = sprite::transform(p.pos, p.heading, 0.03);
     if map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
@@ -222,57 +330,86 @@ fn drive(
     mut cars: Query<(Entity, &mut Car, &mut Transform), Without<Sinking>>,
 ) {
     let dt = time.delta_secs();
+    // where everyone was at the start of the frame, for car-to-car bumps
+    let others: Vec<(Entity, Vec2, f32, Vec2, Vec2)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz(), c.heading, c.half, c.vel)).collect();
+    let mut pushes: Vec<(Entity, Vec2)> = Vec::new();
     for (e, mut c, mut t) in &mut cars {
+        let h = c.handling;
         let driven = driving.0 == Some(e);
-        let key = |k| driven && keys.pressed(k);
+        let key = |k| (driven && keys.pressed(k)) as i32 as f32;
+        // the player's car reads the keyboard, the others what their AI driver presses
+        let (throttle, steer) = if driven {
+            (key(KeyCode::KeyW) - key(KeyCode::KeyS), key(KeyCode::KeyD) - key(KeyCode::KeyA))
+        } else {
+            (c.input.throttle, c.input.steer)
+        };
         let (fwd, side) = (forward(c.heading), right(c.heading));
         let mut speed = c.vel.dot(fwd);
         let mut slide = c.vel.dot(side);
 
-        if key(KeyCode::KeyW) {
-            speed += CAR_ACCEL * dt;
+        if throttle > 0.0 {
+            speed += h.accel * throttle * dt;
+        } else if throttle < 0.0 {
+            speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
         }
-        if key(KeyCode::KeyS) {
-            speed -= if speed > 0.1 { CAR_BRAKE } else { CAR_ACCEL * 0.6 } * dt;
-        }
-        speed = (speed * (1.0 - CAR_DRAG * dt)).clamp(-CAR_REVERSE_MAX, CAR_MAX);
-        let grip = if key(KeyCode::Space) { CAR_HANDBRAKE_GRIP } else { CAR_GRIP };
+        speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
+        let grip = if key(KeyCode::Space) > 0.0 { h.handbrake_grip } else { h.grip };
         slide *= (-grip * dt).exp();
-        if !driven && speed.abs() < 0.05 {
+        if throttle == 0.0 && speed.abs() < 0.05 {
             speed = 0.0;
         }
-        // front wheels ease towards A/D; full lock shrinks with speed
-        let input = key(KeyCode::KeyD) as i32 as f32 - key(KeyCode::KeyA) as i32 as f32;
-        c.steer += (input - c.steer) * (CAR_STEER_SPEED * dt).min(1.0);
-        let wheel = c.steer * CAR_MAX_STEER / (1.0 + speed.abs() * CAR_STEER_FALLOFF);
+        // front wheels ease towards the steering input; full lock shrinks with speed
+        c.steer += (steer - c.steer) * (h.steer_speed * dt).min(1.0);
+        let wheel = c.steer * h.max_steer / (1.0 + speed.abs() * h.steer_falloff);
         // bicycle model: the rear axle follows, the car turns around it (reversing turns the other way)
-        let heading = c.heading + speed / CAR_WHEELBASE * wheel.tan() * dt;
-        let rear = c.pos.xz() - fwd * CAR_WHEELBASE / 2.0;
-        let centre = rear + forward(heading) * CAR_WHEELBASE / 2.0;
+        let heading = c.heading + speed / h.wheelbase * wheel.tan() * dt;
+        let rear = c.pos.xz() - fwd * h.wheelbase / 2.0;
+        let centre = rear + forward(heading) * h.wheelbase / 2.0;
         let vel = forward(heading) * speed + right(heading) * slide;
         let next = centre + vel * dt;
 
         if next != c.pos.xz() || heading != c.heading {
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
-            let next = Vec3::new(next.x, c.pos.y, next.y);
-            match floor_for(&map.map, next, &outline, CAR_HEIGHT, CAR_STEP) {
+            let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
+            // another car in the way (moving apart from one you already touch is fine)
+            let here = (c.pos.xz(), c.heading, c.half);
+            let hit = others.iter().find(|o| {
+                let other = (o.1, o.2, o.3);
+                o.0 != e && overlap((next, heading, c.half), other) && !(overlap(here, other) && next.distance(o.1) > here.0.distance(o.1))
+            });
+            match (floor, hit) {
                 // the turn and the move happen together, or neither does
-                Some(floor) => {
-                    c.pos = next.with_y(settle(next.y, floor, dt));
+                (Some(floor), None) => {
+                    c.pos = Vec3::new(next.x, settle(c.pos.y, floor, dt), next.y);
                     c.heading = heading;
                     c.vel = vel;
                 }
-                // ponytail: bounce off walls; cars don't hit each other or people yet
-                None => c.vel = vel * -0.3,
+                // bump: equal masses, share the speed along the line between them
+                (Some(_), Some(o)) => {
+                    let n = (o.1 - here.0).normalize_or_zero();
+                    let closing = (vel - o.4).dot(n);
+                    c.vel = vel;
+                    if closing > 0.0 {
+                        let j = closing * (1.0 + BOUNCE) / 2.0;
+                        c.vel -= n * j;
+                        pushes.push((o.0, n * j));
+                    }
+                }
+                (None, _) => c.vel = vel * -0.3,
             }
         }
-        if let Some(floor) = floor_for(&map.map, c.pos, &[], CAR_HEIGHT, CAR_STEP) {
+        if let Some(floor) = floor_for(&map.map, c.pos, &[], h.height, h.step) {
             c.pos.y = settle(c.pos.y, floor, dt);
         }
         *t = sprite::transform(c.pos, c.heading, 0.04);
-        if map.map.water_at(c.pos.x, c.pos.y, c.pos.z, CAR_HEIGHT, CAR_STEP) {
+        if map.map.water_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step) {
             commands.entity(e).insert(Sinking(0.0));
+        }
+    }
+    for (e, push) in pushes {
+        if let Ok((_, mut c, _)) = cars.get_mut(e) {
+            c.vel += push;
         }
     }
 }
@@ -318,6 +455,7 @@ fn sink(
 
 /// E: get into the nearest car in reach, or out of the one you're driving.
 fn enter_exit(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     map: Res<MapRes>,
     mut driving: ResMut<Driving>,
@@ -338,6 +476,7 @@ fn enter_exit(
                 if let Some(floor) = map.map.ground_at(spot.x, spot.y, spot.z, PERSON_HEIGHT, PERSON_STEP) {
                     p.pos = spot.with_y(floor);
                     p.heading = c.heading;
+                    p.vy = 0.0;
                     *vis = Visibility::Inherited;
                     driving.0 = None;
                     return;
@@ -347,10 +486,12 @@ fn enter_exit(
         None => {
             let near = cars
                 .iter()
+                .filter(|(_, c)| c.covers(p.pos.xz(), ENTER_RANGE))
                 .map(|(e, c)| (e, c.pos.distance(p.pos)))
-                .filter(|&(_, d)| d < ENTER_RANGE + PERSON_RADIUS + 0.1)
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             if let Some((e, _)) = near {
+                // taking over a car that was driving around: its AI driver is out
+                commands.entity(e).remove::<crate::npc::CarAi>();
                 driving.0 = Some(e);
                 *vis = Visibility::Hidden;
             }
@@ -358,12 +499,11 @@ fn enter_exit(
     }
 }
 
-fn animate(mut q: Query<(&Player, &mut Mesh3d)>, keys: Res<ButtonInput<KeyCode>>) {
-    let moving = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD].iter().any(|&k| keys.pressed(k));
-    for (p, mut mesh) in &mut q {
-        let frame = if moving { (p.walked / STRIDE) as usize % 4 } else { 0 };
-        if mesh.0 != p.frames[frame] {
-            mesh.0 = p.frames[frame].clone();
+fn animate(mut q: Query<(&Walk, &mut Mesh3d)>) {
+    for (w, mut mesh) in &mut q {
+        let frame = if w.moving { (w.walked / STRIDE) as usize % 4 } else { 0 };
+        if mesh.0 != w.frames[frame] {
+            mesh.0 = w.frames[frame].clone();
         }
     }
 }
@@ -406,4 +546,42 @@ fn follow_camera(
     let height = height + (target_height - height) * (3.0 * time.delta_secs()).min(1.0);
     let eye = Vec3::new(at.x, at.y + height.max(3.0), at.z);
     **cam = Transform::from_translation(eye).looking_at(at, Vec3::NEG_Z);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::{Block, Surface, Tile, FULL};
+
+    fn car_at(x: f32, z: f32, heading: f32) -> Car {
+        let def = Defs::load(crate::defs::DEFS_FILE).unwrap().vehicle("car_red").clone();
+        let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
+        Car { pos: Vec3::new(x, 1.0, z), heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling }
+    }
+
+    #[test]
+    fn car_footprints_overlap() {
+        let a = car_at(0.5, 0.5, 0.0);
+        let side_by_side = car_at(0.5 + a.half.y * 2.0 + 0.02, 0.5, 0.0);
+        let nose_to_tail = car_at(0.5, 0.5 - a.half.x * 2.0 + 0.05, 0.0);
+        let fp = |c: &Car| (c.pos.xz(), c.heading, c.half);
+        assert!(!overlap(fp(&a), fp(&side_by_side)), "parked next to each other");
+        assert!(overlap(fp(&a), fp(&nose_to_tail)), "bumper in the boot");
+        assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
+    }
+
+    #[test]
+    fn people_walk_around_cars_or_jump_onto_them() {
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Road, flow: 0 });
+        let car = car_at(0.5, 0.5, 0.0);
+        let cars = [&car];
+        let on_car = Vec3::new(0.5, 1.0, 0.5);
+        assert_eq!(walker_floor(&map, &cars, on_car, &[]), None, "can't walk into a car");
+        let jumping = on_car.with_y(1.2);
+        assert_eq!(walker_floor(&map, &cars, jumping, &[]), Some(car.roof()), "lands on the roof");
+        assert_eq!(walker_floor(&map, &cars, Vec3::new(0.95, 1.0, 0.5), &[]), Some(1.0), "beside it");
+        // a car that drove into you doesn't trap you
+        assert!(blocking_cars(&map, &cars, on_car, &[]).is_empty());
+    }
 }

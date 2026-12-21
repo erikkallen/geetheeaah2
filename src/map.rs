@@ -50,6 +50,16 @@ impl Dir {
         self as usize + 1
     }
 
+    /// The neighbouring cell in this direction.
+    pub fn step(self) -> IVec3 {
+        [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X][self as usize]
+    }
+
+    /// Bit for this direction in `Block::flow`.
+    pub fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
     pub fn normal(self) -> Vec3 {
         [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X][self as usize]
     }
@@ -77,6 +87,41 @@ fn full() -> [u8; 4] {
     [FULL; 4]
 }
 
+/// What a block's top is, for the people and cars on it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Surface {
+    #[default]
+    Ground,
+    /// Traffic drives here; pedestrians keep off.
+    Road,
+    /// A road pedestrians may cross (zebra crossing).
+    Crossing,
+    /// You can go in, but people and cars sink and drown.
+    Water,
+}
+
+impl Surface {
+    pub const ALL: [Surface; 4] = [Surface::Ground, Surface::Road, Surface::Crossing, Surface::Water];
+
+    pub fn next(self) -> Surface {
+        Surface::ALL[(Surface::ALL.iter().position(|&s| s == self).unwrap() + 1) % Surface::ALL.len()]
+    }
+
+    /// Traffic drives here.
+    pub fn drivable(self) -> bool {
+        matches!(self, Surface::Road | Surface::Crossing)
+    }
+
+    /// Pedestrians walk here.
+    pub fn for_pedestrians(self) -> bool {
+        matches!(self, Surface::Ground | Surface::Crossing)
+    }
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Block {
     /// Top-corner heights NW, NE, SE, SW in 1/FULL of a level. Missing in a file = full box.
@@ -86,9 +131,12 @@ pub struct Block {
     pub faces: [Option<Tile>; 5],
     /// Blocks movement; a street lamp would be `false`.
     pub collides: bool,
-    /// Water: you can go in, but people and cars sink and drown.
     #[serde(default)]
-    pub water: bool,
+    pub surface: Surface,
+    /// Roads: the directions traffic may leave this cell by (`Dir::bit`s). 0 = automatic:
+    /// every neighbouring road. Lets you make one-way streets and ban turns.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub flow: u8,
 }
 
 impl Block {
@@ -157,6 +205,9 @@ pub struct CarSpawn {
     pub angle: f32,
     /// Image name in assets/textures, e.g. "car_red".
     pub sprite: String,
+    /// Stays put until someone drives it; otherwise it drives around on the roads.
+    #[serde(default)]
+    pub parked: bool,
 }
 
 /// A flat sprite placed freely in the map (trees, items, phones...), not tied to the grid,
@@ -242,7 +293,26 @@ impl Map {
 
     /// Whether the floor at this point (see `ground_at`) is water.
     pub fn water_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> bool {
-        self.floor_block(x, y, z, body, step).is_some_and(|(_, b)| b.water)
+        self.surface_at(x, y, z, body, step) == Some(Surface::Water)
+    }
+
+    /// The surface of the floor at this point (see `ground_at`).
+    pub fn surface_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<Surface> {
+        self.floor_block(x, y, z, body, step).map(|(_, b)| b.surface)
+    }
+
+    /// Whether `cell` holds a road block (crossings included).
+    pub fn is_road(&self, cell: IVec3) -> bool {
+        self.blocks.get(&cell.to_array()).is_some_and(|b| b.surface.drivable())
+    }
+
+    /// Where traffic may go from road `cell`: its `flow` directions (or all, when automatic)
+    /// that lead to another road.
+    pub fn exits(&self, cell: IVec3) -> Vec<Dir> {
+        let Some(b) = self.blocks.get(&cell.to_array()).filter(|b| b.surface.drivable()) else {
+            return Vec::new();
+        };
+        Dir::ALL.into_iter().filter(|&d| (b.flow == 0 || b.flow & d.bit() != 0) && self.is_road(cell + d.step())).collect()
     }
 
     fn floor_block(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<(f32, &Block)> {
@@ -531,7 +601,7 @@ mod tests {
     use super::*;
 
     fn block(corners: [u8; 4]) -> Block {
-        Block { corners, faces: [Some(Tile::default()); 5], collides: true, water: false }
+        Block { corners, faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 }
     }
 
     fn mesh(b: Block) -> MeshData {
@@ -694,9 +764,24 @@ mod tests {
         assert_eq!(map.ground_at(3.5, 2.0, 0.5, 0.4, 0.3), Some(2.0));
         // water: you can go on it, and you know you're in it
         assert!(!map.water_at(0.5, 1.0, 0.5, 0.4, 0.3));
-        map.blocks.get_mut(&[0, 0, 0]).unwrap().water = true;
+        map.blocks.get_mut(&[0, 0, 0]).unwrap().surface = Surface::Water;
         assert_eq!(map.ground_at(0.5, 1.0, 0.5, 0.4, 0.3), Some(1.0));
         assert!(map.water_at(0.5, 1.0, 0.5, 0.4, 0.3));
+    }
+
+    #[test]
+    fn traffic_exits_follow_flow() {
+        let mut map = Map::default();
+        for (x, z) in [(1, 1), (1, 0), (2, 1), (0, 1)] {
+            map.blocks.insert([x, 0, z], Block { surface: Surface::Road, ..block(full()) });
+        }
+        map.blocks.insert([1, 0, 2], block(full())); // plain ground south: not an exit
+        let at = IVec3::new(1, 0, 1);
+        assert_eq!(map.exits(at), vec![Dir::North, Dir::East, Dir::West], "automatic: every road around");
+        map.blocks.get_mut(&[1, 0, 1]).unwrap().flow = Dir::East.bit() | Dir::South.bit();
+        assert_eq!(map.exits(at), vec![Dir::East], "one way east; south is not a road");
+        assert!(map.exits(IVec3::new(1, 0, 2)).is_empty(), "not a road");
+        assert_eq!(Surface::Water.next(), Surface::Ground);
     }
 
     #[test]

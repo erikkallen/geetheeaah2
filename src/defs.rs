@@ -1,0 +1,147 @@
+//! Vehicle and map-object definitions, read from assets/defs.json.
+//!
+//! Each entry may name `"extends": "<other entry in the same section>"`: it starts as a copy of
+//! that entry and overrides only the fields it gives (nested objects such as `handling` merge
+//! field by field; lists such as `sprites` are replaced). Unknown fields are ignored, so new
+//! ones can be added to the file before the game reads them.
+//! Sizes are in cells (1 cell = 128 sprite px: a car is 0.25 x 0.5), speeds in cells per second.
+
+use bevy::prelude::Resource;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+pub const DEFS_FILE: &str = "assets/defs.json";
+
+/// Arcade driving model; see `drive` in play.rs for how each number is used.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Handling {
+    pub max_speed: f32,
+    pub reverse_speed: f32,
+    pub accel: f32,
+    pub brake: f32,
+    pub drag: f32,
+    /// Distance between the axles; the vehicle pivots around the rear one.
+    pub wheelbase: f32,
+    /// Front wheel angle at full lock (radians), standing still; less at speed.
+    pub max_steer: f32,
+    /// How much full lock shrinks with speed.
+    pub steer_falloff: f32,
+    /// How fast the wheels follow the steering input, per second ("turn ease").
+    pub steer_speed: f32,
+    /// How fast sideways sliding dies out; `handbrake_grip` while the handbrake is on.
+    pub grip: f32,
+    pub handbrake_grip: f32,
+    /// Collision height and the highest step it drives up.
+    pub height: f32,
+    pub step: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct VehicleDef {
+    /// Textures that drive like this; a map car picks its kind by sprite.
+    pub sprites: Vec<String>,
+    /// Drawn width and length.
+    pub size: [f32; 2],
+    /// Collision width and length.
+    pub hitbox: [f32; 2],
+    pub handling: Handling,
+}
+
+/// Editor presets: picking the sprite fills the object brush with these.
+#[derive(Deserialize, Clone, Debug)]
+pub struct ObjectDef {
+    pub sprite: String,
+    /// Width in cells; the length follows the image's aspect.
+    pub size: f32,
+    #[serde(default)]
+    pub lift: f32,
+    #[serde(default)]
+    pub radius: f32,
+    #[serde(default)]
+    pub trunk: f32,
+}
+
+#[derive(Debug, Resource)]
+pub struct Defs {
+    pub vehicles: BTreeMap<String, VehicleDef>,
+    pub objects: BTreeMap<String, ObjectDef>,
+}
+
+impl Defs {
+    pub fn load(path: &str) -> Result<Defs, String> {
+        Defs::parse(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
+    }
+
+    pub fn parse(text: &str) -> Result<Defs, String> {
+        let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")? })
+    }
+
+    /// The vehicle kind using this sprite; "car" when none lists it.
+    pub fn vehicle(&self, sprite: &str) -> &VehicleDef {
+        self.vehicles.values().find(|v| v.sprites.iter().any(|s| s == sprite)).unwrap_or(&self.vehicles["car"])
+    }
+
+    pub fn object(&self, sprite: &str) -> Option<&ObjectDef> {
+        self.objects.values().find(|o| o.sprite == sprite)
+    }
+}
+
+fn section<T: DeserializeOwned>(root: &Value, name: &str) -> Result<BTreeMap<String, T>, String> {
+    let empty = Map::new();
+    let entries = root.get(name).and_then(Value::as_object).unwrap_or(&empty);
+    entries
+        .keys()
+        .map(|k| {
+            let v = resolve(entries, k, 0).map_err(|e| format!("{name}.{k}: {e}"))?;
+            Ok((k.clone(), serde_json::from_value(v).map_err(|e| format!("{name}.{k}: {e}"))?))
+        })
+        .collect()
+}
+
+/// The entry with its `extends` chain merged in, base first.
+fn resolve(entries: &Map<String, Value>, key: &str, depth: u32) -> Result<Value, String> {
+    if depth > 16 {
+        return Err("extends loop".into());
+    }
+    let mut v = entries.get(key).ok_or(format!("extends unknown entry {key:?}"))?.clone();
+    let Some(base) = v.as_object_mut().and_then(|o| o.remove("extends")) else { return Ok(v) };
+    let mut merged = resolve(entries, base.as_str().ok_or("extends must be a name")?, depth + 1)?;
+    merge(&mut merged, v);
+    Ok(merged)
+}
+
+fn merge(into: &mut Value, over: Value) {
+    match (into, over) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, v) in b {
+                merge(a.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (a, b) => *a = b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_defs_load_and_inherit() {
+        let d = Defs::load(DEFS_FILE).unwrap();
+        let (car, sports) = (&d.vehicles["car"], &d.vehicles["sports"]);
+        assert_eq!(sports.handling.max_speed, 11.0); // overridden
+        assert_eq!(sports.handling.wheelbase, car.handling.wheelbase); // inherited inside `handling`
+        assert_eq!(d.vehicle("truck_blue").size, [0.3125, 0.75]);
+        assert_eq!(d.vehicle("no_such_sprite").sprites, car.sprites);
+        assert_eq!(d.object("pine_top").unwrap().lift, 0.5);
+    }
+
+    #[test]
+    fn extends_errors() {
+        assert!(Defs::parse(r#"{"objects": {"a": {"extends": "a"}}}"#).unwrap_err().contains("loop"));
+        assert!(Defs::parse(r#"{"objects": {"a": {"extends": "b"}}}"#).unwrap_err().contains("unknown"));
+    }
+}

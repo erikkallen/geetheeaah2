@@ -1,5 +1,7 @@
+mod defs;
 mod editor;
 mod map;
+mod npc;
 mod play;
 mod sprite;
 
@@ -22,8 +24,10 @@ fn main() {
         }))
         .add_plugins(EguiPlugin::default())
         .init_state::<AppState>()
+        .insert_resource(defs::Defs::load(defs::DEFS_FILE).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_FILE)))
         .add_plugins((editor::EditorPlugin, play::PlayPlugin))
-        .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
+        // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
+        .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))
         .add_systems(Update, toggle_play)
         .run();
 }
