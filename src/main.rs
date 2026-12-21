@@ -30,7 +30,8 @@ pub enum AppState {
     Play,
 }
 
-fn main() {
+/// Exits with the app's exit code (scenarios: 1 on FAIL).
+fn main() -> AppExit {
     App::new()
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
             primary_window: Some(Window { title: "geetheeaah2".into(), ..default() }),
@@ -56,7 +57,7 @@ fn main() {
             police::PolicePlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
-        .run();
+        .run()
 }
 
 fn toggle_play(keys: Res<ButtonInput<KeyCode>>, state: Res<State<AppState>>, mut next: ResMut<NextState<AppState>>) {
