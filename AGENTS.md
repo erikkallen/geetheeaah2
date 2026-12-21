@@ -29,9 +29,8 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/test-maps`: `scenario.rs`, `pedestrians.rs`, `vehicles.rs`, `assets/maps/test/` (new).
-- `feat/garage`: `garage.rs` (new), `damage.rs`, `hud.rs`, `editor.rs`, `assets/defs/garage.json` (new), `tools/textures/garage.py` (new), `tools/gen_map.py`, `assets/map.ron`.
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
-- (nobody): `police.rs`, `player.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
+- (nobody): `garage.rs`, `damage.rs`, `hud.rs`, `editor.rs`, `tools/gen_map.py`, `assets/map.ron`, `police.rs`, `player.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above. `scenario.rs` is owned by `feat/test-maps` right now: others may still add their own scenario at the end of it.
 
 ## Branches and checks

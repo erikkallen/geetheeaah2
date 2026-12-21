@@ -24,11 +24,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/test-maps`: small test levels and spawn control for scenarios; `punching` and `busted` made reliable with them.
-- `feat/garage`: drive into a garage for repairs and upgrades (menu, money, per-car upgrades).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
 
 ## Done
 
+- `feat/garage`: 3 garages on the map; repair, engine, brakes, grip, armour, respray for money; per-car `CarUpgrades` (`a2a126f`).
+- Arrow keys (or WASD) move the player and drive; scenarios run as fast as frames can be drawn.
 - `feat/police-on-foot`: officers get out, chase on foot, arrest, shoot from 3 stars; 3 patrol cars; crimes only count when a cop sees them; wanted resets after WASTED; busting against walls works.
 - `fix/start-position`: play starts outdoors on the sidewalk in front of a doorway, facing the street; same respawn point (merge after `2da7899`).
 - `feat/pickups`: health, armor, guns, ammo and money; dead pedestrians drop money; HUD armor and money rows; stars hidden at wanted 0 (`cd34c9e`).

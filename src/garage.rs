@@ -175,6 +175,12 @@ fn garage(
         return;
     }
     let n = Item::ALL.len();
+    // the menu has Up/Down: they choose, they don't drive (W/S still drive out). Taken away
+    // from the car here, and forgotten as held, so pressing the same arrow again counts.
+    for k in [KeyCode::ArrowUp, KeyCode::ArrowDown] {
+        keys.reset(k);
+        held.retain(|&h| h != k);
+    }
     if fresh.contains(&KeyCode::Escape) {
         keys.clear_just_pressed(KeyCode::Escape);
         *menu = GarageMenu { dismissed: true, ..default() };

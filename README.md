@@ -39,12 +39,14 @@ Play mode (F5 from the editor, Esc or F5 to go back):
 
 | Key | On foot | In a vehicle |
 |---|---|---|
-| W / S | walk forward / back | accelerate / brake and reverse |
-| A / D | turn | steer |
+| ↑ / ↓ (or W / S) | walk forward / back | accelerate / brake and reverse |
+| ← / → (or A / D) | turn | steer |
 | Shift | run | |
 | Space | jump | handbrake |
 | E | get into the nearest vehicle | get out |
 | Left Ctrl | shoot (with a gun), punch (without) | |
+
+In a garage (drive onto its floor): ↑ / ↓ choose, Enter buys a repair or upgrade, Esc closes the menu; W / S drive out.
 
 Editor:
 

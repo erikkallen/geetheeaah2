@@ -4,7 +4,7 @@
 use crate::AppState;
 use crate::common::{
     Car, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, WALK_SPEED, Walk,
-    blocking_cars, forward, person_outline, right, walk_frames, walker_floor,
+    blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Died};
@@ -136,10 +136,10 @@ fn walk(
         return;
     }
     let dt = time.delta_secs();
-    // A/D turn on the spot, W/S walk forward/back along the facing direction
-    let pressed = |k| keys.pressed(k) as i32 as f32;
-    p.heading += (pressed(KeyCode::KeyD) - pressed(KeyCode::KeyA)) * PERSON_TURN * dt;
-    let throttle = pressed(KeyCode::KeyW) - pressed(KeyCode::KeyS) * BACK_FACTOR;
+    // left/right turn on the spot, up/down walk forward/back along the facing direction
+    let (ahead, turn) = movement(&keys);
+    p.heading += turn * PERSON_TURN * dt;
+    let throttle = if ahead < 0.0 { ahead * BACK_FACTOR } else { ahead };
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
     let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);

@@ -86,9 +86,9 @@ fn drive(
         let h = c.handling;
         let driven = driving.0 == Some(e);
         let key = |k| (driven && keys.pressed(k)) as i32 as f32;
-        // the player's car reads the keyboard, the others what their AI driver presses
+        // the player's car reads the keyboard (arrows or WASD), the others what their AI driver presses
         let (throttle, steer) = if driven {
-            (key(KeyCode::KeyW) - key(KeyCode::KeyS), key(KeyCode::KeyD) - key(KeyCode::KeyA))
+            crate::common::movement(&keys)
         } else {
             (c.input.throttle, c.input.steer)
         };
