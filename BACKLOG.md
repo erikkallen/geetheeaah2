@@ -14,12 +14,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - The game's controls are blocked during that half second or so. The jacked driver becomes a normal pedestrian, and it counts as `CrimeKind::CarTheft` (plus Assault for the throw-out).
   - Check: a scenario that jacks an AI car. The driver ends up outside as a pedestrian that later runs, and the player drives the car.
 
-- `feat/parking-ai` (after `feat/traffic-lanes`): AI drivers now and then pull into a free bay (`parking::nearest_free_bay`), stay a while, and pull out again.
-- `feat/garage` (after `feat/pickups`, which brings money): a garage to repair and upgrade cars.
-  - Where: a building with a garage door, marked in the map as a special area (a block surface or flag, e.g. `Surface::Garage`, placed in the editor). Driving into it stops the car and opens a menu (bevy_ui, keyboard-driven).
-  - Menu: repair (back to full health, removes dents and fire), and upgrades such as engine (speed and acceleration), brakes, grip, armour (more health, less crash damage), and a respray (new colour, which also lowers the wanted level). Each costs money.
-  - Runtime car properties: what changes during play lives on the car as its own component, for example `CarUpgrades { engine, brakes, grip, armour, paint }`. The base numbers stay in `assets/defs`, and the effective handling and damage are base plus upgrades, worked out in one place so driving and damage don't need to know about upgrades. This stays on the car entity for as long as the car exists. A save game (later) stores it per car.
-  - Prices and upgrade steps live in `assets/defs/garage.json`.
 
 - `feat/8bit` (no dependencies; touches every texture group's output only): an 8-bit look, switchable with the normal look.
   - Texture tool: `python3 tools/gen_textures.py --8bit` also writes a pixelated set to `assets/textures_8bit/` (and an 8-bit `tiles_8bit.png` atlas, keeping the atlas gutters). Per image: scale down hard (tiles 128 px → 16-32 px, sprites by the same factor), reduce to a small fixed palette (about 32 colours; optional ordered dithering; transparency stays on/off), then either keep the small image (the game draws textures nearest-neighbour) or scale it back up nearest-neighbour. Try both; pick what looks best in the game.
@@ -29,14 +23,17 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `feat/test-maps`: small test levels and spawn control for scenarios; `punching` and `busted` made reliable with them.
+- `feat/garage`: drive into a garage for repairs and upgrades (menu, money, per-car upgrades).
+- `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
 - `feat/police-on-foot`: officers get out of their cars near the player, chase on foot, arrest (busted) and, at higher wanted levels, shoot.
-- `feat/decorations-map`: the map generator places rooftop and street decorations.
-- `feat/pickups`: health, armor, guns and ammo to pick up (coming back after a while), and money: dead pedestrians drop it, the HUD shows the total.
-- `feat/traffic-lanes`: lane-following traffic AI.
 - `fix/start-position`: play starts outdoors in front of a building, facing the street.
 
 ## Done
 
+- `feat/pickups`: health, armor, guns, ammo and money; dead pedestrians drop money; HUD armor and money rows; stars hidden at wanted 0 (`cd34c9e`).
+- `feat/decorations-map`: the generator places 92 rooftop and 185 street decorations (`d42d4d8`).
+- `feat/traffic-lanes`: lane-following AI traffic, on the road ~99% of the time; `traffic-long` scenario (`5e7e2e4`).
 - `fix/editor-objects`: Objects is its own editor mode (Tab / 3) with named presets grouped by defs file and a search box.
 - `feat/decorations`: 21 rooftop and street decorations with editor presets (`c45a543`).
 - `feat/parking`: parking bays (generator, editor tool 5, painted outlines), parked cars stand in them (`9fcbb68`).
@@ -50,7 +47,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- `SCENARIO=busted` failed once in six runs on main (not busted within 40 s).
-- The wanted level stays after dying; the weapon stays after respawning.
+- `SCENARIO=busted` failed once in six runs; `punching` failed 2 of 3 on main (a passing car hits the test pedestrian): being fixed in `feat/test-maps`.
+- The weapon stays after respawning (wanted reset on death: in `feat/police-on-foot`).
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
+- gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).

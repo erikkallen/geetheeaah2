@@ -28,13 +28,13 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `feat/traffic-lanes`: `traffic.rs`.
-- `feat/pickups`: `pickups.rs` (new), `weapons.rs`, `hud.rs`, `damage.rs`, `tools/textures/pickups_items.py`, `assets/defs/pickups.json`.
 - `fix/start-position`: `player.rs`.
-- `feat/decorations-map`: `tools/gen_map.py`, `assets/map.ron`.
 - `feat/police-on-foot`: `police.rs`, `tools/textures/police.py`.
-- (nobody): `editor.rs`, `parking.rs`, `vehicles.rs`, `world.rs`, `camera.rs`, `melee.rs`, `pedestrians.rs`, `map.rs`.
-- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `scenario.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
+- `feat/test-maps`: `scenario.rs`, `pedestrians.rs`, `vehicles.rs`, `assets/maps/test/` (new).
+- `feat/garage`: `garage.rs` (new), `damage.rs`, `hud.rs`, `editor.rs`, `assets/defs/garage.json` (new), `tools/textures/garage.py` (new), `tools/gen_map.py`, `assets/map.ron`.
+- `feat/parking-ai`: `traffic.rs`, `parking.rs`.
+- (nobody): `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
+- Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above. `scenario.rs` is owned by `feat/test-maps` right now: others may still add their own scenario at the end of it.
 
 ## Branches and checks
 
