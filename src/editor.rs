@@ -671,8 +671,9 @@ fn draw_cursor(ed: Res<Editor>, map: Res<MapRes>, mut gizmos: Gizmos) {
     }
 }
 
+/// A drawn map object; the index into `Map::objects` (weapons.rs hides picked-up items).
 #[derive(Component)]
-struct ObjectSprite;
+pub struct ObjectSprite(pub usize);
 
 /// Draw the map's objects as sprites, in the editor and the game alike. Rebuilt when the map
 /// or the visible levels change.
@@ -696,7 +697,7 @@ fn sync_objects(
     for e in &existing {
         commands.entity(e).despawn();
     }
-    for o in &map.map.objects {
+    for (i, o) in map.map.objects.iter().enumerate() {
         if view.hide_above.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) {
             continue;
         }
@@ -705,7 +706,7 @@ fn sync_objects(
             .or_insert_with(|| materials.add(sprite::material(assets.load(format!("textures/{}.png", o.sprite)))))
             .clone();
         commands.spawn((
-            ObjectSprite,
+            ObjectSprite(i),
             Mesh3d(meshes.add(sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
             MeshMaterial3d(mat),
             sprite::transform(Vec3::from(o.pos), o.angle, o.lift + 0.02),
@@ -716,7 +717,7 @@ fn sync_objects(
                 .or_insert_with(|| materials.add(Color::srgb(0.36, 0.25, 0.16)))
                 .clone();
             commands.spawn((
-                ObjectSprite,
+                ObjectSprite(i),
                 Mesh3d(meshes.add(Cylinder::new(o.trunk, o.lift))),
                 MeshMaterial3d(bark),
                 Transform::from_translation(Vec3::from(o.pos) + Vec3::Y * o.lift / 2.0),

@@ -93,10 +93,34 @@ pub struct ObjectDef {
     pub trunk: f32,
 }
 
+/// A gun; see weapons.rs. Picked up from a map object with the same sprite.
+#[derive(Deserialize, Clone, Debug)]
+pub struct WeaponDef {
+    /// The map object (pickup) that gives this weapon.
+    pub sprite: String,
+    /// Health taken off per pellet that hits.
+    pub damage: f32,
+    pub shots_per_second: f32,
+    /// Full width of the cone pellets fly in (radians).
+    pub spread: f32,
+    /// Pellets per shot (a shotgun fires several).
+    #[serde(default = "one")]
+    pub pellets: u32,
+    /// How far a shot reaches, in cells.
+    pub range: f32,
+    /// Ammo a pickup of this gun (or an ammo box while holding it) gives.
+    pub ammo: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
 #[derive(Debug, Resource)]
 pub struct Defs {
     pub vehicles: BTreeMap<String, VehicleDef>,
     pub objects: BTreeMap<String, ObjectDef>,
+    pub weapons: BTreeMap<String, WeaponDef>,
 }
 
 impl Defs {
@@ -140,7 +164,7 @@ impl Defs {
             }
         }
         let root = Value::Object(root);
-        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")? })
+        Ok(Defs { vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")? })
     }
 
     /// The vehicle kind using this sprite; "car" when none lists it.

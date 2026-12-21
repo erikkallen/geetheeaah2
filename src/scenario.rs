@@ -11,7 +11,7 @@
 //! `SCENARIOS` and register it in `ScenarioPlugin::build`.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, Wanted, Weapon, forward};
 use crate::damage::Wreck;
 use crate::editor::MapRes;
 use crate::events::{Busted, ShotFired};
@@ -24,7 +24,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 7] = [
+const SCENARIOS: [&str; 8] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -40,6 +40,8 @@ const SCENARIOS: [&str; 7] = [
     "police",
     // wanted 1 at the start, standing still: the police stop next to the player and bust them in 40 s
     "busted",
+    // walk onto an SMG pickup, shoot a pedestrian dead, then shoot a car until it explodes
+    "shooting",
 ];
 
 #[derive(Resource)]
@@ -90,6 +92,7 @@ impl Plugin for ScenarioPlugin {
                     panic.run_if(is("panic")),
                     police.run_if(is("police")),
                     busted.run_if(is("busted")),
+                    shooting.run_if(is("shooting")),
                     wrap_up,
                 )
                     .chain()
@@ -374,5 +377,115 @@ fn busted(
         scenario.finish(&time, home && wanted.level == 0, format!("busted after {t:.1} s, back home: {home}, wanted {}", wanted.level));
     } else if t > 40.0 {
         scenario.finish(&time, false, format!("not busted in 40 s (wanted {})", wanted.level));
+    }
+}
+
+/// Steps of the shooting scenario.
+#[derive(Default, PartialEq, Clone, Copy, Debug)]
+enum Shoot {
+    #[default]
+    ToPickup,
+    Aim,
+    AtPedestrian,
+    AtCar,
+}
+
+/// Fire (Left Ctrl) at a target in front of the player: `dist` ahead, along the first of the
+/// four directions with no wall that close. The heading, or `None` if walls are everywhere.
+fn clear_heading(map: &crate::map::Map, p: &Player, dist: f32) -> Option<f32> {
+    let hand = p.pos + Vec3::Y * crate::weapons::HAND_HEIGHT;
+    (0..4).map(|i| i as f32 * std::f32::consts::FRAC_PI_2).find(|&h| crate::weapons::wall_distance(map, hand, forward(h), dist + 0.5) > dist + 0.4)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shooting(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut player: Single<(&mut Player, Option<&Weapon>)>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, Has<Dead>)>,
+    mut cars: Query<(Entity, &mut Car, &Health, Has<Wreck>)>,
+    mut crimes: MessageReader<crate::events::Crime>,
+    mut shots: MessageReader<crate::events::ShotFired>,
+    mut step: Local<Shoot>,
+    mut target: Local<Option<(Entity, f32)>>,
+    mut counts: Local<(u32, u32)>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Visibility)>,
+) {
+    use crate::events::CrimeKind;
+    counts.0 += shots.read().count() as u32;
+    counts.1 += crimes.read().filter(|c| c.kind == CrimeKind::Murder).count() as u32;
+    let (p, weapon) = &mut *player;
+    if scenario.clock(&time) > 20.0 {
+        keys.release(crate::weapons::FIRE_KEY);
+        scenario.finish(&time, false, format!("stuck at {:?} after {} shots", *step, counts.0));
+        return;
+    }
+    match *step {
+        Shoot::ToPickup => {
+            // let the world load and the camera settle first, for the screenshot
+            if scenario.clock(&time) < 3.0 {
+                return;
+            }
+            let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
+                scenario.finish(&time, false, "no gun_smg pickup on the map".into());
+                return;
+            };
+            p.pos = Vec3::from(gun.pos);
+            *step = Shoot::Aim;
+        }
+        Shoot::Aim => {
+            let Some(w) = weapon else { return }; // picked up next frame
+            scenario.log(&format!("picked up {} with {} ammo", w.kind, w.ammo));
+            let Some(h) = clear_heading(&map.map, p, 0.8) else {
+                scenario.finish(&time, false, "walls all around the pickup".into());
+                return;
+            };
+            p.heading = h;
+            let Some((e, _, _)) = pedestrians.iter().find(|(_, _, dead)| !dead) else { return };
+            *target = Some((e, h));
+            keys.press(crate::weapons::FIRE_KEY);
+            *step = Shoot::AtPedestrian;
+        }
+        Shoot::AtPedestrian => {
+            let Some((e, h)) = *target else { return };
+            let Ok((_, mut ped, dead)) = pedestrians.get_mut(e) else { return };
+            if !dead {
+                // keep them standing in the line of fire
+                let f = forward(h) * 0.8;
+                ped.pos = p.pos + Vec3::new(f.x, 0.0, f.y);
+                return;
+            }
+            scenario.log(&format!("pedestrian dead after {} shots, {} murder crime(s)", counts.0, counts.1));
+            // now a car, side on, a bit further out (clear of its blast)
+            let Some(h) = clear_heading(&map.map, p, 1.6) else {
+                scenario.finish(&time, false, "no room for the car".into());
+                return;
+            };
+            p.heading = h;
+            let Some((car, _, _, _)) = cars.iter().find(|(_, _, _, wreck)| !wreck) else { return };
+            commands.entity(car).remove::<CarAi>();
+            *target = Some((car, h));
+            *step = Shoot::AtCar;
+        }
+        Shoot::AtCar => {
+            let Some((e, h)) = *target else { return };
+            let Ok((_, mut car, health, wreck)) = cars.get_mut(e) else { return };
+            if !wreck {
+                let f = forward(h) * 1.6;
+                car.pos = p.pos + Vec3::new(f.x, 0.0, f.y);
+                car.heading = h + std::f32::consts::FRAC_PI_2;
+                car.vel = Vec2::ZERO;
+                car.input = default();
+                return;
+            }
+            keys.release(crate::weapons::FIRE_KEY);
+            let hidden = sprites.iter().filter(|(_, v)| **v == Visibility::Hidden).count();
+            let ok = counts.1 >= 1 && health.hp < health.max && hidden == 1;
+            let message = format!("car wrecked (hp {:.0}/{:.0}) after {} shots in total; {} murder crime(s); {hidden} pickup hidden", health.hp, health.max, counts.0, counts.1);
+            scenario.finish(&time, ok, message);
+        }
     }
 }

@@ -17,6 +17,7 @@ mod schedule;
 mod sprite;
 mod traffic;
 mod vehicles;
+mod weapons;
 mod world;
 
 use bevy::prelude::*;
@@ -55,6 +56,7 @@ fn main() -> AppExit {
             camera::CameraPlugin,
             hud::HudPlugin,
             police::PolicePlugin,
+            weapons::WeaponsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin)
         .run()
