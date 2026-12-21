@@ -39,5 +39,5 @@ Update this list when you start or finish something; one owner per file.
 
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
-- Before you merge: `cargo build` without warnings, `cargo test`, and `SCENARIO=smoke cargo run` must PASS. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
+- Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs every scenario). The script runs the game on a virtual Wayland screen (headless weston), so no window appears and several agents can test at once; use it instead of plain `SCENARIO=... cargo run`. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
 - Unit-test pure logic next to it (`#[cfg(test)]`); `common::tests::car_at` builds a test car.
