@@ -15,7 +15,7 @@ use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, P
 use crate::damage::Wreck;
 use crate::editor::MapRes;
 use crate::events::{Busted, ShotFired};
-use crate::hud::{HudHealth, HudMessage, HudStars, HudWeapon};
+use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudStars, HudWeapon, HudWeaponIcon, HudWeaponText, icon_path};
 use crate::map::Surface;
 use crate::pedestrians::Panic;
 use crate::police::Police;
@@ -31,7 +31,8 @@ const SCENARIOS: [&str; 8] = [
     "traffic",
     // every car set on fire at the start: after 8 s most are wrecks (fire, explosions, wrecks)
     "burning",
-    // half health, wanted 3 and a pistol show on the HUD; then a death shows "WASTED"
+    // half health, wanted 3 and a pistol (with its icon, and the health icon) show on the HUD;
+    // then a death shows "WASTED"
     "hud",
     // pedestrians around a shot: after 3 s most of those in earshot ran >1 cell further away,
     // and nobody far away panicked
@@ -211,7 +212,12 @@ fn hud(
     bar: Single<&Node, With<HudHealth>>,
     stars: Single<(&Text, &Children), With<HudStars>>,
     spans: Query<&TextSpan>,
-    weapon: Single<(&Text, &Visibility), With<HudWeapon>>,
+    weapon: Single<&Visibility, With<HudWeapon>>,
+    weapon_text: Single<&Text, With<HudWeaponText>>,
+    weapon_icon: Single<(&ImageNode, &InheritedVisibility), With<HudWeaponIcon>>,
+    health_icon: Single<(&ImageNode, &InheritedVisibility), With<HudHealthIcon>>,
+    assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
     message: Single<(&Text, &Visibility), With<HudMessage>>,
     mut step: Local<u32>,
 ) {
@@ -225,9 +231,23 @@ fn hud(
         }
         1 if scenario.clock(&time) > SETTLE => {
             let unlit = stars.1.first().and_then(|&c| spans.get(c).ok()).map_or("", |s| s.0.as_str());
-            let shown = format!("health {:?}, stars '{}'+'{unlit}', weapon '{}' {:?}", bar.width, stars.0.0, weapon.0.0, weapon.1);
+            // an icon is right when it is visible and shows that texture, loaded
+            let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
+                vis.get() && image.image == assets.load::<Image>(icon_path(name)) && images.contains(&image.image)
+            };
+            let (pistol_icon, health_icon) = (icon_ok(*weapon_icon, "icon_pistol"), icon_ok(*health_icon, "icon_health"));
+            let shown = format!(
+                "health {:?}, stars '{}'+'{unlit}', weapon '{}' {:?}, pistol icon {pistol_icon}, health icon {health_icon}",
+                bar.width, stars.0.0, weapon_text.0, *weapon
+            );
             scenario.log(&shown);
-            let ok = bar.width == percent(50.0) && stars.0.0 == "***" && unlit == "**" && weapon.0.0 == "PISTOL 12" && *weapon.1 != Visibility::Hidden;
+            let ok = bar.width == percent(50.0)
+                && stars.0.0 == "***"
+                && unlit == "**"
+                && weapon_text.0 == "PISTOL 12"
+                && **weapon != Visibility::Hidden
+                && pistol_icon
+                && health_icon;
             if !ok {
                 scenario.finish(&time, false, shown);
             }

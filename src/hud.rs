@@ -4,9 +4,14 @@
 //! Plain bevy_ui, not egui (that's the editor's), spawned with `InPlay` so world.rs removes it
 //! when going back to the editor. Panels are dark and translucent so they read on the bright map,
 //! and absolutely positioned against the window corners so any window size works.
+//!
+//! Icons are textures from tools/textures/hud_icons.py (`textures/icon_<name>.png`). A row is
+//! `icon_row(icon_node(..), <bar or text>)`: copy the health row for armor, or make an
+//! "icon + text" row for money.
 
 use crate::AppState;
 use crate::common::{Car, Driving, Health, InPlay, Player, Wanted, Weapon};
+use crate::defs::Defs;
 use crate::events::{Busted, Died};
 use crate::schedule::Stage;
 use bevy::prelude::*;
@@ -19,6 +24,8 @@ const BAR_WIDTH: f32 = 200.0;
 const BAR_HEIGHT: f32 = 14.0;
 const BAR_EMPTY: Color = Color::srgb(0.25, 0.05, 0.05);
 const BAR_FULL: Color = Color::srgb(0.85, 0.15, 0.15);
+/// On-screen size of an icon (the textures are 64x64).
+const ICON: f32 = 32.0;
 const MAX_STARS: u32 = 5;
 /// Asterisks are small glyphs: bigger than the other text so the stars read at a glance.
 const STAR_SIZE: f32 = 34.0;
@@ -40,8 +47,21 @@ pub struct HudHealth;
 #[derive(Component)]
 pub struct HudStars;
 
+/// The health icon in front of the bar.
+#[derive(Component)]
+pub struct HudHealthIcon;
+
+/// The weapon panel (top right): shown only while holding a weapon.
 #[derive(Component)]
 pub struct HudWeapon;
+
+/// The weapon panel's text: name and ammo.
+#[derive(Component)]
+pub struct HudWeaponText;
+
+/// The weapon panel's icon; `Display::None` when the weapon has none.
+#[derive(Component)]
+pub struct HudWeaponIcon;
 
 #[derive(Component)]
 pub struct HudSpeed;
@@ -74,7 +94,22 @@ fn panel_text(pos: Node) -> impl Bundle {
     )
 }
 
-fn spawn_hud(mut commands: Commands) {
+/// The texture of HUD icon `name`, e.g. "icon_health".
+pub fn icon_path(name: &str) -> String {
+    format!("textures/{name}.png")
+}
+
+/// An ICON-sized image node.
+fn icon_node(image: Handle<Image>) -> impl Bundle {
+    (Node { width: px(ICON), height: px(ICON), ..default() }, ImageNode::new(image))
+}
+
+/// An icon followed by `content` (a bar, a text), vertically centred in a row.
+fn icon_row(icon: impl Bundle, content: impl Bundle) -> impl Bundle {
+    (Node { align_items: AlignItems::Center, column_gap: px(6.0), ..default() }, children![icon, content])
+}
+
+fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>) {
     // top left: health bar with the wanted stars under it
     commands.spawn((
         InPlay,
@@ -89,10 +124,13 @@ fn spawn_hud(mut commands: Commands) {
         },
         BackgroundColor(PANEL),
         children![
-            (
-                Node { width: px(BAR_WIDTH), height: px(BAR_HEIGHT), ..default() },
-                BackgroundColor(BAR_EMPTY),
-                children![(HudHealth, Node { width: percent(100.0), height: percent(100.0), ..default() }, BackgroundColor(BAR_FULL))],
+            icon_row(
+                (HudHealthIcon, icon_node(assets.load(icon_path("icon_health")))),
+                (
+                    Node { width: px(BAR_WIDTH), height: px(BAR_HEIGHT), ..default() },
+                    BackgroundColor(BAR_EMPTY),
+                    children![(HudHealth, Node { width: percent(100.0), height: percent(100.0), ..default() }, BackgroundColor(BAR_FULL))],
+                ),
             ),
             (
                 HudStars,
@@ -103,7 +141,26 @@ fn spawn_hud(mut commands: Commands) {
             ),
         ],
     ));
-    commands.spawn((HudWeapon, panel_text(Node { top: px(MARGIN), right: px(MARGIN), ..default() })));
+    // top right: weapon icon, name and ammo
+    commands.spawn((
+        InPlay,
+        HudWeapon,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(MARGIN),
+            right: px(MARGIN),
+            padding: UiRect::all(px(PAD)),
+            align_items: AlignItems::Center,
+            column_gap: px(6.0),
+            ..default()
+        },
+        BackgroundColor(PANEL),
+        Visibility::Hidden,
+        children![
+            (HudWeaponIcon, icon_node(Handle::default())),
+            (HudWeaponText, Text::new(""), TextFont::from_font_size(TEXT_SIZE), TextColor(Color::WHITE)),
+        ],
+    ));
     commands.spawn((HudSpeed, panel_text(Node { bottom: px(MARGIN), right: px(MARGIN), ..default() })));
     // centre: a full-window box that centres its text
     commands.spawn((
@@ -158,10 +215,28 @@ fn stars(wanted: Res<Wanted>, mut q: Query<(&mut Text, &Children), With<HudStars
     }
 }
 
-fn weapon(player: Query<Option<&Weapon>, With<Player>>, mut q: Query<(&mut Text, &mut Visibility), With<HudWeapon>>) {
-    let (Ok(w), Ok((mut text, mut vis))) = (player.single(), q.single_mut()) else { return };
+fn weapon(
+    assets: Res<AssetServer>,
+    defs: Res<Defs>,
+    player: Query<Option<&Weapon>, With<Player>>,
+    mut panel: Query<&mut Visibility, With<HudWeapon>>,
+    mut text: Query<&mut Text, With<HudWeaponText>>,
+    mut icon: Query<(&mut Node, &mut ImageNode), With<HudWeaponIcon>>,
+) {
+    let (Ok(w), Ok(mut vis), Ok(mut text), Ok((mut node, mut image))) = (player.single(), panel.single_mut(), text.single_mut(), icon.single_mut()) else {
+        return;
+    };
     *vis = if w.is_some() { Visibility::Inherited } else { Visibility::Hidden };
     text.0 = w.map(weapon_text).unwrap_or_default();
+    let name = w.and_then(|w| defs.weapons.get(&w.kind)).and_then(|d| d.icon.as_deref());
+    node.display = if name.is_some() { Display::Flex } else { Display::None };
+    if let Some(name) = name {
+        // ponytail: a path lookup every frame; cache per weapon kind if it ever shows in a profile
+        let handle = assets.load(icon_path(name));
+        if image.image != handle {
+            image.image = handle;
+        }
+    }
 }
 
 fn speed(driving: Res<Driving>, cars: Query<&Car>, mut q: Query<(&mut Text, &mut Visibility), With<HudSpeed>>) {
