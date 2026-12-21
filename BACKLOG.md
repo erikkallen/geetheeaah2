@@ -26,11 +26,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `feat/test-maps`: small test levels and spawn control for scenarios; `punching` and `busted` made reliable with them.
 - `feat/garage`: drive into a garage for repairs and upgrades (menu, money, per-car upgrades).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
-- `feat/police-on-foot`: officers get out of their cars near the player, chase on foot, arrest (busted) and, at higher wanted levels, shoot.
-- `fix/start-position`: play starts outdoors in front of a building, facing the street.
 
 ## Done
 
+- `feat/police-on-foot`: officers get out, chase on foot, arrest, shoot from 3 stars; 3 patrol cars; crimes only count when a cop sees them; wanted resets after WASTED; busting against walls works.
+- `fix/start-position`: play starts outdoors on the sidewalk in front of a doorway, facing the street; same respawn point (merge after `2da7899`).
 - `feat/pickups`: health, armor, guns, ammo and money; dead pedestrians drop money; HUD armor and money rows; stars hidden at wanted 0 (`cd34c9e`).
 - `feat/decorations-map`: the generator places 92 rooftop and 185 street decorations (`d42d4d8`).
 - `feat/traffic-lanes`: lane-following AI traffic, on the road ~99% of the time; `traffic-long` scenario (`5e7e2e4`).
@@ -47,8 +47,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- `SCENARIO=busted` failed once in six runs; `punching` failed 2 of 3 on main (a passing car hits the test pedestrian): being fixed in `feat/test-maps`.
-- The weapon stays after respawning (wanted reset on death: in `feat/police-on-foot`).
+- `punching` failed 2 of 3 on main (a passing car hits the test pedestrian): being fixed in `feat/test-maps`.
+- The weapon stays after respawning.
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - Bullets pass through tree trunks and lamp posts.
 - gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).

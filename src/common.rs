@@ -162,8 +162,7 @@ pub struct SpawnSettings {
     pub traffic: bool,
     /// The map's parked cars (vehicles.rs).
     pub parked_cars: bool,
-    /// Police cars on patrol while not wanted (police.rs, once it has patrols).
-    #[allow(dead_code)]
+    /// Police cars on patrol while not wanted (police.rs).
     pub police_patrols: bool,
 }
 

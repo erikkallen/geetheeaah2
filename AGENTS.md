@@ -28,17 +28,15 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `fix/start-position`: `player.rs`.
-- `feat/police-on-foot`: `police.rs`, `tools/textures/police.py`.
 - `feat/test-maps`: `scenario.rs`, `pedestrians.rs`, `vehicles.rs`, `assets/maps/test/` (new).
 - `feat/garage`: `garage.rs` (new), `damage.rs`, `hud.rs`, `editor.rs`, `assets/defs/garage.json` (new), `tools/textures/garage.py` (new), `tools/gen_map.py`, `assets/map.ron`.
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
-- (nobody): `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
+- (nobody): `police.rs`, `player.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `pickups.rs`, `map.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above. `scenario.rs` is owned by `feat/test-maps` right now: others may still add their own scenario at the end of it.
 
 ## Branches and checks
 
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
-- Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs every scenario). The script runs the game on a virtual Wayland screen (headless weston), so no window appears and several agents can test at once; use it instead of plain `SCENARIO=... cargo run`. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
+- Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs every scenario). The script runs the game on a virtual Wayland screen (headless weston), so no window appears and several agents can test at once; use it instead of plain `SCENARIO=... cargo run`. Scenarios run as fast as frames can be drawn (no frame cap, game time moves 1/60 s per frame, so the game behaves exactly as at 60 fps); `SCENARIO_REALTIME=1` runs at normal speed, e.g. to rule out a timing difference. Asset loading is still real time: wait for textures to load before a screenshot. Add a scenario for your feature in `src/scenario.rs` (`SCENARIO=<name> cargo run`; prints PASS/FAIL, saves `target/scenario-<name>.png`, exit code 1 on FAIL). See `SCENARIOS` in `src/scenario.rs` for the ones available.
 - Unit-test pure logic next to it (`#[cfg(test)]`); `common::tests::car_at` builds a test car.
