@@ -8,7 +8,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `fix/traffic-long` (right after `feat/parking-ai` merges; `traffic.rs`, `police.rs` patrols): `traffic-long` fails on main: cars stay on the road (99.9-100%) but in the last minute 4-5 of 22 AI cars stop (18/22, 17/22 moving; needs 90%). Main has 3 police patrol cars driving with `CarAi` that the traffic branch didn't have. Find out which cars stop and why (log per stuck car: patrol or not, waiting at a junction claim, behind what), fix the cause (don't loosen the check), and get `traffic-long` to pass 3/3 on main.
 - `fix/speeds` (after the two above): cars and the player move far too fast. Retune walking, running and every vehicle kind (`assets/defs/vehicles.json`, `player.rs`), and the AI cruise speeds to match. Check that the speeds feel right at the play camera's zoom; the scenarios still pass.
 - `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`): you can get away from the police.
   - Police only know where you are when one of them sees you: line of sight from a car or officer (`map::raycast`, about 8 cells; more for a car on the same road). Otherwise they go to your last known position and search around it (search patrol) instead of homing in from anywhere on the map.
@@ -23,7 +22,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/carjacking`: taking an occupied car throws the driver out (knocked down, then flees or fights back).
-- `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again.
+- `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
