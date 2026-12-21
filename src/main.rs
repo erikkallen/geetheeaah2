@@ -34,11 +34,20 @@ pub enum AppState {
     Play,
 }
 
+/// Scenario runs go as fast as frames can be drawn: no frame cap, and every frame moves game
+/// time on by exactly 1/60 s, so the game behaves as at a steady 60 fps, only sooner.
+/// `SCENARIO_REALTIME=1` runs a scenario at normal speed instead.
+fn fast_scenarios() -> bool {
+    std::env::var("SCENARIO").is_ok() && std::env::var("SCENARIO_REALTIME").is_err()
+}
+
 /// Exits with the app's exit code (scenarios: 1 on FAIL).
 fn main() -> AppExit {
-    App::new()
-        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
-            primary_window: Some(Window { title: "geetheeaah2".into(), ..default() }),
+    let fast = fast_scenarios();
+    let present_mode = if fast { bevy::window::PresentMode::AutoNoVsync } else { default() };
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
+            primary_window: Some(Window { title: "geetheeaah2".into(), present_mode, ..default() }),
             ..default()
         }))
         .add_plugins(EguiPlugin::default())
@@ -64,8 +73,11 @@ fn main() -> AppExit {
             parking::ParkingPlugin,
             pickups::PickupsPlugin,
         ))
-        .add_plugins(scenario::ScenarioPlugin)
-        .run()
+        .add_plugins(scenario::ScenarioPlugin);
+    if fast {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
+    }
+    app.run()
 }
 
 fn toggle_play(keys: Res<ButtonInput<KeyCode>>, state: Res<State<AppState>>, mut next: ResMut<NextState<AppState>>) {
