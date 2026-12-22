@@ -1,6 +1,7 @@
 //! Pickups: items lying on the map that the player takes by walking over them on foot: guns,
-//! ammo, health, armor and money. assets/defs/pickups.json says which map sprite is which item,
-//! how much it gives and how long it takes to come back. A picked-up map item is only hidden
+//! ammo, health, armor, money and stamina pills. assets/defs/pickups.json says which map sprite
+//! is which item, how much it gives and how long it takes to come back (the pill:
+//! assets/defs/stamina.json, see player.rs). A picked-up map item is only hidden
 //! and shows again after its respawn time; the map itself never changes in play mode.
 //!
 //! Dead pedestrians drop money where they lie (a `MoneyDrop`, not a map object), which stays
@@ -14,6 +15,7 @@ use crate::common::{Armor, Driving, Health, InPlay, Money, Pedestrian, Player, R
 use crate::defs::{Defs, PickupDef, PickupKind};
 use crate::editor::{MapRes, ObjectSprite};
 use crate::events::Died;
+use crate::player::{Stamina, StaminaDefs};
 use crate::schedule::Stage;
 use crate::sprite;
 use crate::world::Faded;
@@ -137,10 +139,17 @@ fn make_glow(commands: &mut Commands, look: &GlowLook, e: Entity, rest: f32, pos
 }
 
 /// Map pickups (sprites the editor just drew) get their bob and glow.
-fn glow_pickups(mut commands: Commands, map: Res<MapRes>, defs: Res<Defs>, look: Res<GlowLook>, added: Query<(Entity, &ObjectSprite, &Transform), Added<ObjectSprite>>) {
+fn glow_pickups(
+    mut commands: Commands,
+    map: Res<MapRes>,
+    defs: Res<Defs>,
+    stamina: Res<StaminaDefs>,
+    look: Res<GlowLook>,
+    added: Query<(Entity, &ObjectSprite, &Transform), Added<ObjectSprite>>,
+) {
     for (e, o, t) in &added {
         let Some(obj) = map.map.objects.get(o.0) else { continue };
-        if defs.pickup(&obj.sprite).is_some() && obj.trunk == 0.0 {
+        if (defs.pickup(&obj.sprite).is_some() || obj.sprite == stamina.pill.sprite) && obj.trunk == 0.0 {
             // the glow lies just above the ground, under the sprite
             make_glow(&mut commands, &look, e, t.translation.y, t.translation, t.translation.y - obj.pos[1] - 0.01);
         }
@@ -217,23 +226,34 @@ fn pick_up(
     time: Res<Time>,
     map: Res<MapRes>,
     defs: Res<Defs>,
+    pill: Res<StaminaDefs>,
     driving: Res<Driving>,
     mut money: ResMut<Money>,
     mut picked: ResMut<PickedUp>,
-    player: Single<(Entity, &Player, Option<&Weapon>, &mut Health, Option<&mut Armor>), Without<Sinking>>,
+    player: Single<(Entity, &Player, Option<&Weapon>, &mut Health, Option<&mut Armor>, Option<&mut Stamina>), Without<Sinking>>,
 ) {
     let now = time.elapsed_secs();
     picked.0.retain(|&(_, back)| back > now);
-    let (e, p, held, mut health, armor) = player.into_inner();
+    let (e, p, held, mut health, armor, mut stamina) = player.into_inner();
+    let pill = &pill.pill;
     // ponytail: on foot only; driving over items could pick them up too (GTA does)
     if driving.0.is_some() {
         return;
     }
     for (i, o) in map.map.objects.iter().enumerate() {
-        let Some(def) = defs.pickup(&o.sprite) else { continue };
-        if picked.0.iter().any(|&(j, _)| j == i) || !in_reach(p.pos, Vec3::from(o.pos)) {
+        let is_pill = o.sprite == pill.sprite;
+        let def = defs.pickup(&o.sprite);
+        if (def.is_none() && !is_pill) || picked.0.iter().any(|&(j, _)| j == i) || !in_reach(p.pos, Vec3::from(o.pos)) {
             continue;
         }
+        if is_pill {
+            if stamina.as_mut().is_some_and(|s| s.take(pill.amount)) {
+                picked.0.push((i, now + pill.respawn));
+                return;
+            }
+            continue;
+        }
+        let Some(def) = def else { continue };
         let mut c = Carried {
             weapon: held.cloned(),
             health: *health,

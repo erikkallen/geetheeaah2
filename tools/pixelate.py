@@ -1,6 +1,7 @@
 """Make the 8-bit look: a pixelated copy of every texture and of the tile atlas.
 
     python3 tools/pixelate.py          (or: python3 tools/gen_textures.py --8bit)
+    python3 tools/pixelate.py pill     (only these new textures, with the set's own palette)
 
 assets/textures/*.png -> assets/textures_8bit/*.png, assets/tiles.png -> assets/tiles_8bit.png.
 Each image is averaged down in BLOCK x BLOCK pixel blocks, mapped to one fixed 32-colour
@@ -117,7 +118,27 @@ def selfcheck():
     assert {tuple(c) for c in px[:, :4, :3].reshape(-1, 3)} <= {tuple(c) for c in PALETTE.astype(np.uint8)}
 
 
-if __name__ == "__main__":
+def existing_palette():
+    """The colours the 8-bit set already uses. A new texture pixelated with these fits the set
+    without changing any other file (game_palette() would shift with every new texture)."""
+    cols = set()
+    for f in DST.glob("*.png"):
+        a = np.asarray(Image.open(f).convert("RGBA")).reshape(-1, 4)
+        cols |= {tuple(int(v) for v in c) for c in a[a[:, 3] > 0, :3]}
+    return np.array(sorted(cols), float)
+
+
+def only(names):
+    global PALETTE
+    PALETTE = existing_palette()
+    for name in names:
+        f = SRC / f"{name}.png"
+        pixelate(Image.open(f), ICON_BLOCK if f.name.startswith("icon_") else BLOCK).save(DST / f.name)
+
+
+if __name__ == "__main__" and len(sys.argv) > 1:
+    only(sys.argv[1:])
+elif __name__ == "__main__":
     selfcheck()
     main()
     print(f"8-bit textures in {DST.relative_to(ROOT)}, atlas assets/tiles_8bit.png", file=sys.stderr)
