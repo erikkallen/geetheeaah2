@@ -46,6 +46,11 @@ pub struct Handling {
     /// Collision height and the highest step it drives up.
     pub height: f32,
     pub step: f32,
+    /// The player's car on a road, not steering, turns back to the nearest of the four tile
+    /// directions when within `align_angle` (radians) of it: this share of the error per cell
+    /// driven (it doesn't turn standing still). AI cars don't.
+    pub align: f32,
+    pub align_angle: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -105,6 +110,9 @@ pub struct ObjectDef {
     /// A car knocks it over instead of stopping, leaving this decal (texture name) behind.
     #[serde(default)]
     pub knock: Option<String>,
+    /// Cars drive through it (lamp posts): people still walk around it, shots still stop at it.
+    #[serde(default)]
+    pub cars_pass: bool,
     /// Water sprays out where it was knocked off (hydrants).
     #[serde(default)]
     pub spray: bool,
