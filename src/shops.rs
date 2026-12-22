@@ -108,6 +108,11 @@ impl ShopDefs {
         serde_json::from_value(doc["shops"].clone()).map(ShopDefs).map_err(|e| format!("{file}: shops: {e}"))
     }
 
+    /// The hospital's sign on `map` (the shop with a `respawn_fee`) and that fee.
+    pub fn hospital(&self, map: &crate::map::Map) -> Option<(Vec3, u32)> {
+        map.objects.iter().find_map(|o| Some((Vec3::from(o.pos), self.by_sprite(&o.sprite)?.respawn_fee?)))
+    }
+
     fn by_sprite(&self, sprite: &str) -> Option<&ShopDef> {
         self.0.values().find(|s| s.sprite == sprite)
     }
@@ -297,8 +302,7 @@ fn wake_at_hospital(
     if !wasted && !busted {
         return;
     }
-    let hospital = map.map.objects.iter().find_map(|o| Some((Vec3::from(o.pos), shops.by_sprite(&o.sprite)?.respawn_fee?)));
-    let Some((at, fee)) = hospital else { return };
+    let Some((at, fee)) = shops.hospital(&map.map) else { return };
     p.pos = at;
     p.vy = 0.0;
     if wasted {

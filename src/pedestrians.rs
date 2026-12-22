@@ -479,6 +479,18 @@ fn knock_down(
     }
 }
 
+/// Lying hurt on the ground where they are until `Down::left` is set (a script's patient,
+/// missions.rs `spawn_patient`); then up and running like anyone knocked down.
+pub fn lie_down(commands: &mut Commands, e: Entity) {
+    commands.queue(move |world: &mut World| {
+        let look = world.get::<Pedestrian>(e).map_or(0, |p| p.look);
+        let looks = world.resource::<Looks>();
+        let (lying, down) = (looks.lying.clone(), looks.down[look].clone());
+        // nobody knocked them down: they get up running from a spot behind them
+        world.entity_mut(e).remove::<Walk>().insert((Down { left: f32::INFINITY, by: Entity::PLACEHOLDER }, Mesh3d(lying), MeshMaterial3d(down)));
+    });
+}
+
 /// Lying down long enough: back on their feet and running away from whoever punched them.
 fn get_up(
     mut commands: Commands,
