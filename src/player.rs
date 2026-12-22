@@ -15,7 +15,7 @@ use crate::common::{
     blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
-use crate::events::{Crime, CrimeKind, Died};
+use crate::events::{BrokeIn, Crime, CrimeKind, Died};
 use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
 use crate::sprite;
@@ -319,6 +319,7 @@ fn enter_exit(
     map: Res<MapRes>,
     mut driving: ResMut<Driving>,
     mut crimes: MessageWriter<Crime>,
+    mut broke_in: MessageWriter<BrokeIn>,
     player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>)>,
     cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>), (Without<Sinking>, Without<crate::damage::Wreck>)>,
 ) {
@@ -343,14 +344,18 @@ fn enter_exit(
                 .filter(|(_, c, _, _)| c.covers(p.pos.xz(), ENTER_RANGE))
                 .min_by(|a, b| a.1.pos.distance(p.pos).total_cmp(&b.1.pos.distance(p.pos)));
             let Some((e, c, driver, police)) = near else { return };
-            crimes.write(Crime { by: pe, kind: CrimeKind::CarTheft, at: p.pos });
+            if driver {
+                // carjacking: a crime (when a cop sees it); a parked car only if its alarm goes off
+                crimes.write(Crime { by: pe, kind: CrimeKind::CarTheft, at: p.pos });
+            }
             if driver && police {
                 // the crew stays in charge: the crime gets them out of the car and after you
             } else if driver {
                 let door = doors(&map.map, c).next().unwrap_or(p.pos);
-                commands.entity(e).remove::<(crate::traffic::CarAi, Driver)>();
+                commands.entity(e).remove::<(crate::traffic::CarAi, Driver)>().insert(crate::alarms::Stolen);
                 commands.entity(pe).insert(Jacking { car: e, from: p.pos, door, t: 0.0, pulled: false });
             } else {
+                broke_in.write(BrokeIn { by: pe, car: e });
                 driving.0 = Some(e);
                 *vis = Visibility::Hidden;
             }
