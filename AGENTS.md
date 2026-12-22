@@ -33,7 +33,6 @@ Update this list when you start or finish something; one owner per file.
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
 - `feat/tutorial-hints`: `hints.rs` (new), its own data file.
 - `feat/lua-missions`: `missions.rs`, `taxis.rs`, `guidance.rs`, `assets/missions/`, a new `src/script.rs`.
-- `feat/ambulances`: `ambulance.rs` (new), small hooks in `traffic.rs` and `pedestrians.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 

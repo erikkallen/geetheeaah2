@@ -33,14 +33,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Rewrite Jake's three missions and the taxi fares as scripts; remove the old `StepKind` machinery once nothing uses it.
   - Errors show the script name and line; a broken script fails the mission, not the game.
   - Tests: a headless test runs every mission script to the end with scripted events (within the test budget in AGENTS.md), plus tests for waiting, failure and errors.
-- `feat/ambulances` (new `ambulance.rs`, an ambulance vehicle in its own defs file and texture group; after `fix/sim-area-cars`, which changes `traffic.rs`): dead bodies get cleaned up.
-  - An ambulance (new vehicle: white with a red cross and roof lights, plus its 8-bit version) is sent for a body in the simulated area: it drives there along the lanes like traffic, stops next to the body, the body is taken away, and the ambulance drives off and leaves the area.
-  - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
-  - The player can steal an ambulance (like any car). Police and mission targets are left alone.
-  - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
 
 ## Done
 
+- `feat/ambulances`: a dead pedestrian gets an ambulance after 3 s (at most 2 at once): it comes in at the edge of the simulated area out of view, drives to the body along the lanes (`traffic::Destination`), collects bodies within 3 cells and drives out; a body nobody reaches fades after 60 s; a stolen or wrecked ambulance drops its job; `assets/defs/ambulance.json`.
 - `feat/car-alarms`: breaking into a parked car sets off its alarm 30% of the time (orange flashing, 12 s; `assets/defs/alarms.json`); every crime only counts when a cop sees it, also while wanted; an unseen crime sends the nearest patrol within 25 cells to search the scene for 20 s; a car you stole before is free to get back into; carjacking stays a crime when seen.
 - `fix/mission-gaps`: `HurtBy` in damage.rs names who hurt a victim (the player for their car and cars they blew up); kill steps count only the player's kills; the delivered car is taken away.
 - `fix/sim-area-cars`: cars turn round (K-turn) when every way on leaves the simulated area within a cell.
@@ -92,6 +88,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.
 - Car alarms: the flashing has not been seen on screen; a cop arriving while the alarm still flashes doesn't make it count; no sound yet.
 - A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs; traffic, police and pedestrians not yet watched on the islands.
