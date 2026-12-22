@@ -284,7 +284,7 @@ for bx, bz in sorted(built):
         lx, lz, a = OPPOSITE[doors[(bx, bz)]]
         kind = random.choice(("phone_booth", "phone_pole"))
         obj(bx * STEP + lx + 0.5, bz * STEP + lz + 0.5, kind, 0.3 if kind == "phone_booth" else 0.25, angle=a,
-            lift=0.4 if kind == "phone_booth" else 0.35, radius=0.12 if kind == "phone_booth" else 0.04,
+            lift=0.05 if kind == "phone_booth" else 0.35, radius=0.12 if kind == "phone_booth" else 0.04,
             trunk=0.0 if kind == "phone_booth" else 0.015)
 
 # weapons lying around: in parks, on the beach, at the end of a pier

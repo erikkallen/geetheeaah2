@@ -31,7 +31,6 @@ Update this list when you start or finish something; one owner per file.
 
 - `perf/sim-chunks`: `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`, `grid.rs`.
 - `test/fast-checks`: `src/scenario.rs`, `tools/scenario.sh`, `tools/gen_test_maps.py`, new test files under `src/checks/`.
-- `fix/player-directions`, `fix/dumpster-height`: `player.rs`, `assets/defs/decorations.json`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
