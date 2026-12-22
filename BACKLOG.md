@@ -8,17 +8,17 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
-  - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
-  - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
-  - Levels: each round adds one more patient (pick up several before driving to the hospital); the pay grows per patient and level. A wrecked ambulance, getting out, or time running out ends the shift.
-  - Tests: headless, within the test budget: one round completed, and each way to fail.
 
 
 - `docs/readme` (last, once everything above is merged): update README.md (features, controls, the islands, missions in Lua, how to test: `cargo test`, `tools/scenario.sh`, `tools/test-times.sh`), take a new `docs/screenshot.png` (and maybe a map preview from `python3 tools/gen_map.py <png>`), then commit and push `main` to origin (the user asked for the push).
 
 ## In progress
 
+- `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
+  - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
+  - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
+  - Levels: each round adds one more patient (pick up several before driving to the hospital); the pay grows per patient and level. A wrecked ambulance, getting out, or time running out ends the shift.
+  - Tests: headless, within the test budget: one round completed, and each way to fail.
 - `feat/tutorial-hints` (new `hints.rs`, its own defs/text file): short hints that explain the keys and rules the first time something happens, then never again.
   - A small hint box (bottom of the screen, a few seconds, or until a key is pressed) with the text and the keys, e.g. "Taxi: press C to start taxi duty. Stop next to a waving person to pick them up."
   - First times to cover (at least): play starts (walk WASD/arrows, run Shift, jump Space, E to get into a car); first car (drive, brake, E to get out); first taxi (C, fares); first ambulance (later: its duty key); first gun picked up (fire, weapon bar 1-9, Z/X, mouse wheel); first wanted star (cops must see you, unseen crimes draw patrols, how stars drop); first BUSTED (you lose your weapon and stars, wake up at the hospital); first WASTED (hospital, the fee); first phone ringing (walk up to answer); first shop or garage sign (Up/Down, Enter, Esc); first time stamina runs out; first car alarm.
@@ -26,16 +26,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Hint texts live in a data file, so they are easy to change; key names come from the same constants the code uses, so a hint can't name the wrong key.
   - Hints never pause play or block input (except they may be closed with a key).
   - Tests: headless, within the test budget: a first-time event shows its hint once; a second time shows nothing; a seen-list on disk suppresses it; hints are off in tests by default.
-- `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
-  - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
-  - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
-  - Data stays data: dialog text, prices and car values may stay in JSON/tables next to the script.
-  - Rewrite Jake's three missions and the taxi fares as scripts; remove the old `StepKind` machinery once nothing uses it.
-  - Errors show the script name and line; a broken script fails the mission, not the game.
-  - Tests: a headless test runs every mission script to the end with scripted events (within the test budget in AGENTS.md), plus tests for waiting, failure and errors.
 
 ## Done
 
+- `feat/lua-missions`: missions are Luau scripts (`mlua`, sandboxed) in `assets/missions/`: `<chain>_<n>_<name>.luau` is mission n of a chain (the phone rings for the next), any other script is a side job started with `Missions::start_side`; waits (`dialog`, `wait_steal`, `wait_deliver`, `wait_kill`, `wait_wanted`, `wait_until`, ...) are coroutine yields checked each frame; a script error fails the mission with file and line, never the game. Jake's missions and the taxi fares are scripts; `StepKind` and the JSON missions are gone.
 - `feat/ambulances`: a dead pedestrian gets an ambulance after 3 s (at most 2 at once): it comes in at the edge of the simulated area out of view, drives to the body along the lanes (`traffic::Destination`), collects bodies within 3 cells and drives out; a body nobody reaches fades after 60 s; a stolen or wrecked ambulance drops its job; `assets/defs/ambulance.json`.
 - `feat/car-alarms`: breaking into a parked car sets off its alarm 30% of the time (orange flashing, 12 s; `assets/defs/alarms.json`); every crime only counts when a cop sees it, also while wanted; an unseen crime sends the nearest patrol within 25 cells to search the scene for 20 s; a car you stole before is free to get back into; carjacking stays a crime when seen.
 - `fix/mission-gaps`: `HurtBy` in damage.rs names who hurt a victim (the player for their car and cars they blew up); kill steps count only the player's kills; the delivered car is taken away.
@@ -88,6 +82,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
 - Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.
 - Car alarms: the flashing has not been seen on screen; a cop arriving while the alarm still flashes doesn't make it count; no sound yet.
 - A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
