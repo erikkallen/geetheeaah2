@@ -29,10 +29,10 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
-- `fix/speeds`: `player.rs`, `assets/defs/vehicles.json`, `assets/defs/police.json`.
+- `feat/police-escape`: `police.rs`, `hud.rs`.
 - `feat/crash-damage`: `damage.rs`, `vehicles.rs`, `tools/textures/crash.py` (new).
 - `feat/pickups-map`: `pickups.rs`, `tools/gen_map.py`, `assets/map.ron`.
-- (nobody): `scenario.rs`, `garage.rs`, `hud.rs`, `editor.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `map.rs`, `police.rs`, `pedestrians.rs`, `graphics.rs`.
+- (nobody): `scenario.rs`, `garage.rs`, `editor.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `map.rs`, `player.rs`, `pedestrians.rs`, `graphics.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks

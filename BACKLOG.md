@@ -8,23 +8,19 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`; also make the flaky `police` scenario reliable, it fails about 1 in 3: cars stay ~6 cells away): you can get away from the police.
-  - Police only know where you are when one of them sees you: line of sight from a car or officer (`map::raycast`, about 8 cells; more for a car on the same road). Otherwise they go to your last known position and search around it (search patrol) instead of homing in from anywhere on the map.
-  - Cooldown: not seen for 20 s, the HUD stars blink; 10 s more unseen, one star goes. At 5 stars they never stop looking.
-  - Outrunning: a fast car (sports car, upgraded engine) can lose a police car (police cars stay below the fastest cars' top speed).
-  - Check: scenarios for losing them by hiding (stars blink, then drop), and that at 5 stars they don't.
 - `feat/stamina` (after `fix/speeds`; `player.rs`, `police.rs`, `hud.rs`, `pickups.rs`): officers on foot run as fast as the player walks, so you only get away by running, and running uses stamina: a stamina bar in the HUD that drains while running and refills while walking or standing. A pill pickup gives a burst of stamina (and a texture for it). Pedestrians run slightly slower than the player, so you can catch them to punch.
 - `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
 
 ## In progress
 
-- `fix/speeds`: retune walking, running and vehicle speeds (much slower).
+- `feat/police-escape`: police find you only by line of sight, search your last known position, stars blink and drop when unseen (never at 5); fast cars can outrun them; `police` scenario made reliable.
 - `feat/crash-damage`: hit-counted car damage (dents, small flame, big flame, boom); cars knock over trash cans (litter) and hydrants (puddle).
 - `feat/pickups-map`: the generator places pickups; pickups bob and glow.
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
+- `fix/speeds`: cars about half as fast (car 3.5, police 4.25, motorbike 4.5, sports 5.5 cells/s), walk 0.8, run 1.5, officers on foot 0.8; order guarded by a test (`13c01db`).
 - `feat/carjacking`: E at an occupied car pulls the driver out (tumble, knocked down, flees); police crews get out and arrest you (`7cf6eb6`).
 - `feat/8bit`: switchable 8-bit look: F8 or the editor checkbox swaps all textures in place; `gen_textures.py --8bit` / `tools/pixelate.py` make the set (`b567731`).
 - `feat/test-maps`: test map `plain`, `SpawnSettings`, `spawn_car`/`spawn_pedestrian` helpers; 8 scenarios on the test map; `punching` and `busted` 5/5.
