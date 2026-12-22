@@ -151,7 +151,7 @@ fn kind_icon(defs: &Defs, kind: PickupKind, fallback: &str) -> String {
 }
 
 fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, pill: Res<StaminaDefs>) {
-    // top left: health bar, armor bar, the wanted stars and money under it
+    // top left: health bar, armor bar, stamina bar, the wanted stars and money under it
     commands.spawn((
         InPlay,
         Node {
