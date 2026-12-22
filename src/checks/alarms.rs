@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::alarms::{Alarm, AlarmDefs, Stolen};
+use crate::car_lights::Lamp;
 use crate::common::{Car, Driver, Driving, Wanted};
 use crate::events::{Crime, CrimeKind};
 use crate::police::Police;
@@ -43,13 +44,39 @@ fn no_alarm_no_crime_even_beside_a_cop() {
     assert!(game.has::<Stolen>(car) && !game.has::<Alarm>(car));
 }
 
+/// The lamps of `car` that are lit, and the material of each.
+fn lit(game: &mut Game, car: Entity) -> Vec<(Lamp, Handle<StandardMaterial>)> {
+    let children: Vec<Entity> = game.get::<Children>(car).iter().collect();
+    children.into_iter().filter(|&c| *game.get::<Visibility>(c) != Visibility::Hidden).map(|c| (*game.get::<Lamp>(c), game.get::<MeshMaterial3d<StandardMaterial>>(c).0.clone())).collect()
+}
+
+/// Also: the alarm blinks only the headlights and indicators, never the car's own material;
+/// braking lights the brake lights.
 #[test]
 fn an_alarm_no_cop_sees_is_nothing() {
     let (mut game, car) = parked(1.0, false);
+    let material = game.get::<MeshMaterial3d<StandardMaterial>>(car).0.clone();
+    let before = format!("{:?}", game.res::<Assets<StandardMaterial>>().get(&material));
+    assert!(lit(&mut game, car).is_empty(), "lights on before anything happened");
     get_in(&mut game, car);
     assert!(game.has::<Alarm>(car), "no alarm");
     assert!(game.seen::<Crime>().iter().any(|c| c.kind == CrimeKind::CarAlarm), "no alarm reported");
     assert_eq!(game.wanted(), 0);
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        game.frame();
+        seen.extend(lit(&mut game, car).into_iter().map(|l| l.0));
+    }
+    assert!(seen.contains(&Lamp::Head) && seen.contains(&Lamp::Indicator(true)) && seen.contains(&Lamp::Indicator(false)), "{seen:?}");
+    assert!(seen.iter().all(|l| matches!(l, Lamp::Head | Lamp::Indicator(_))), "{seen:?}");
+    assert_eq!(game.get::<MeshMaterial3d<StandardMaterial>>(car).0, material, "the car's material swapped");
+    assert_eq!(format!("{:?}", game.res::<Assets<StandardMaterial>>().get(&material)), before, "the car's material changed");
+    // brake while rolling: the brake lights
+    game.get_mut::<Alarm>(car).0 = 0.0;
+    game.get_mut::<Car>(car).vel = Vec2::new(1.0, 0.0);
+    game.press(KeyCode::KeyS);
+    game.frame();
+    assert!(lit(&mut game, car).iter().any(|l| l.0 == Lamp::Tail), "no brake lights: {:?}", lit(&mut game, car));
 }
 
 /// The alarm a cop sees is one star; out and back in, the car is yours: nothing more.

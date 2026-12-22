@@ -4,6 +4,7 @@
 mod alarms;
 mod ambulance;
 mod camera;
+mod car_lights;
 mod character;
 mod common;
 mod damage;
@@ -103,6 +104,7 @@ fn main() -> AppExit {
             taxis::TaxisPlugin,
             ambulance::AmbulancePlugin,
             alarms::AlarmsPlugin,
+            car_lights::CarLightsPlugin,
             hints::HintsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);

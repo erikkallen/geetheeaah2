@@ -168,6 +168,13 @@ pub struct Police {
     investigating: bool,
 }
 
+impl Police {
+    /// Driving to an unseen crime's scene (car_lights.rs flashes the roof lights).
+    pub fn investigating(&self) -> bool {
+        self.investigating
+    }
+}
+
 /// What the police know, and the timers behind the wanted level and getting busted.
 #[derive(Resource, Default)]
 struct Heat {

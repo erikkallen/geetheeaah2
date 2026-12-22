@@ -88,7 +88,7 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ))
-            .add_plugins(crate::alarms::AlarmsPlugin)
+            .add_plugins((crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin))
             // off unless a test inserts `HintSettings` (checks/hints.rs)
             .add_plugins(crate::hints::HintsPlugin);
         setup(&mut app);

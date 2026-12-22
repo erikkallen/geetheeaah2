@@ -76,6 +76,7 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked || c.driver {
             car.insert(crate::common::Driver);
         }
+        crate::car_lights::fit(world, e, &def);
     });
     e
 }
@@ -116,6 +117,12 @@ fn car_floor(map: &Map, p: Vec3, outline: &[Vec2], h: &Handling, pass: &dyn Fn(&
     floor
 }
 
+/// Where a car's middle goes when it turns from `heading` to `turned` about its rear axle,
+/// `rear` cells behind the middle (the bicycle model: the rear axle stays put).
+fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
+    pos - forward(heading) * rear + forward(turned) * rear
+}
+
 /// Whether two car footprints (position, heading, half size) overlap.
 fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let reach = a.2.y + b.2.y;
@@ -130,7 +137,7 @@ fn drive(
     defs: Res<Defs>,
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
-    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>), Without<Sinking>>,
+    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>), Without<Sinking>>,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
 ) {
@@ -138,14 +145,14 @@ fn drive(
     // where everyone was at the start of the frame, for car-to-car bumps
     let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
-        cars.iter().map(|(e, c, _, d, police)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
+        cars.iter().map(|(e, c, _, d, police, _)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
     let grid = crate::grid::Grid::new(others.iter().map(|o| o.1));
     // two cars touch only with their middles less than their half lengths apart
     let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
-    for (e, mut c, mut t, d, police) in &mut cars {
+    for (e, mut c, mut t, d, police, lamps) in &mut cars {
         // far off: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
@@ -168,6 +175,15 @@ fn drive(
         } else if throttle < 0.0 {
             speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
         }
+        if let Some(mut l) = lamps {
+            use crate::car_lights::Indicate;
+            let brake = throttle < 0.0 && speed > 0.1;
+            // indicators: steering hard into a turn
+            let indicate = if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
+            if l.brake != brake || l.indicate != indicate {
+                (l.brake, l.indicate) = (brake, indicate);
+            }
+        }
         speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
         let grip = if key(HANDBRAKE_KEY) > 0.0 { h.handbrake_grip } else { h.grip };
         slide *= (-grip * dt).exp();
@@ -183,8 +199,7 @@ fn drive(
         if driven && steer == 0.0 && map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step).is_some_and(|s| s.drivable()) {
             heading = align(heading, h.align_angle, 1.0 - (-h.align * speed.abs() * dt).exp());
         }
-        let rear = c.pos.xz() - fwd * h.wheelbase / 2.0;
-        let centre = rear + forward(heading) * h.wheelbase / 2.0;
+        let centre = pivot(c.pos.xz(), c.heading, heading, h.rear_axle);
         let vel = forward(heading) * speed + right(heading) * slide;
         let next = centre + vel * dt;
 
@@ -278,6 +293,33 @@ mod tests {
         assert!(touches(fp(&a), Vec2::new(0.5, 0.5 - a.half.x - 0.02), 0.03), "a can at the bumper");
         assert!(!touches(fp(&a), Vec2::new(0.5 + a.half.y + 0.05, 0.5), 0.03), "a can beside it");
         assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
+    }
+
+    /// The rear axle comes from the sprite (`parts.axles`) and stays put while the car turns;
+    /// the turning circle at full lock is what it was with the old hand-set wheelbases.
+    #[test]
+    fn turning_pivots_on_the_rear_axle() {
+        let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
+        // wheelbase and max_steer before the axles came from the sprites
+        let old = |name: &str| match name {
+            "truck" => (0.55, 0.5),
+            "motorbike" => (0.22, 0.7),
+            "ambulance" => (0.4, 0.55),
+            _ => (0.34, 0.6f32),
+        };
+        for (name, d) in &defs.vehicles {
+            let h = d.handling;
+            let sprite_axle = crate::defs::Parts::offset([0.0, d.parts.axles[1]], d.size).y;
+            assert!((h.rear_axle + sprite_axle).abs() < 1e-5 && h.rear_axle > 0.0, "{name}: rear axle {}", h.rear_axle);
+            let (pos, heading, turned) = (Vec2::new(3.0, 4.0), 0.3, 0.8);
+            let next = pivot(pos, heading, turned, h.rear_axle);
+            let axle = |p: Vec2, a: f32| p - forward(a) * h.rear_axle;
+            assert!(axle(pos, heading).distance(axle(next, turned)) < 1e-5, "{name}: the rear axle moved");
+            assert!(next.distance(pos) > 0.01, "{name}: the middle didn't swing round");
+            let (wb, steer) = old(name);
+            let (was, is) = (wb / steer.tan(), h.wheelbase / h.max_steer.tan());
+            assert!((is / was - 1.0).abs() < 0.03, "{name}: turning circle {is} (was {was})");
+        }
     }
 
     #[test]
