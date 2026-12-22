@@ -27,10 +27,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 - `feat/character` (no dependencies; `player.rs`, the player textures): a character select and design screen when play starts: body, skin, hair, clothes colours, and the player's name (default Sam). It can be skipped (a "Skip" button, and always skipped in scenarios). The look is stored as a `PlayerLook` and the player's sprites are generated or tinted from it.
 - `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
-- `perf/big-map` (before `feat/map-expansion`): get the game ready for a much bigger map.
-  - Rendering: split the map mesh into chunks, so an edit rebuilds only its chunk, and add hidden-face culling. Batch the object sprites, and skip far-away objects.
-  - Simulation: look up objects per cell instead of checking every object in `ground_at`. AI only for cars and people near the player (park the rest).
-  - Measure frame time on the current map and on a 4× map before and after.
 - `feat/map-expansion` (after `perf/big-map`): a much bigger island in `tools/gen_map.py`.
   - Areas: the city as now; suburbs (houses with gardens, fences, quiet streets); an industrial area with platforms at different heights, metal walkways and ramps between them, warehouses, containers and cranes; farms (fields, barns, dirt roads, fences).
   - A bridge to a second part of the map. Roads connect every area.
@@ -41,13 +37,17 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `perf/big-map` (before `feat/map-expansion`): get the game ready for a much bigger map.
+  - Rendering: split the map mesh into chunks, so an edit rebuilds only its chunk, and add hidden-face culling. Batch the object sprites, and skip far-away objects.
+  - Simulation: look up objects per cell instead of checking every object in `ground_at`. AI only for cars and people near the player (park the rest).
+  - Measure frame time on the current map and on a 4× map before and after.
 - `feat/police-escape`: police find you only by line of sight, search your last known position, stars blink and drop when unseen (never at 5); fast cars can outrun them; `police` scenario made reliable.
 - `feat/crash-damage`: hit-counted car damage (dents, small flame, big flame, boom); cars knock over trash cans (litter) and hydrants (puddle).
-- `feat/pickups-map`: the generator places pickups; pickups bob and glow.
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
+- `feat/pickups-map`: 33 more pickups on the island (41 in all: health, armour, guns, ammo, cash); every pickup bobs and glows (`pickups.rs`).
 - `fix/speeds`: cars about half as fast (car 3.5, police 4.25, motorbike 4.5, sports 5.5 cells/s), walk 0.8, run 1.5, officers on foot 0.8; order guarded by a test (`13c01db`).
 - `feat/carjacking`: E at an occupied car pulls the driver out (tumble, knocked down, flees); police crews get out and arrest you (`7cf6eb6`).
 - `feat/8bit`: switchable 8-bit look: F8 or the editor checkbox swaps all textures in place; `gen_textures.py --8bit` / `tools/pixelate.py` make the set (`b567731`).
