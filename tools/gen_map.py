@@ -544,16 +544,429 @@ for sprite, n, spot in PLAN:
                 break
 print("pickups:", ", ".join(f"{n} {c}" for n, c in sorted(pickup_count.items())))
 
+# --- the mainland: a ring of land around the city's island, across a channel. Four bridges carry
+# city roads over the water to a ring road; farms lie in the north, suburbs in the west and south,
+# industry in the east (platforms at different heights with ramps and walkways, warehouses,
+# container yards under cranes). Built after the city with its own random sequence, so the city
+# stays exactly as it was; only the beach and the objects where the bridges land change.
+mrng = random.Random(61)
+CH = (-7, 61)  # the channel: water strictly between these, in x and z, around the island
+RR = (-10, 64)  # the mainland ring road, x and z
+LO, HI = -45, 100  # a box around everything
+corners = {}  # (x, level, z) -> top-corner heights (NW, NE, SE, SW) of the blocks that aren't full boxes
+
+
+def mainland(x, z):
+    if CH[0] < x < CH[1] and CH[0] < z < CH[1]:
+        return False
+    a, dx, dz = math.atan2(z - C, x - C), abs(x - C), abs(z - C)  # a rounded square with a wobbly coast
+    return (dx ** 6 + dz ** 6) ** (1 / 6) < 64 + 2.0 * math.sin(3 * a + 1.0) + 1.5 * math.sin(7 * a + 0.4)
+
+
+def mcoast(x, z):
+    return any(not mainland(x + dx, z + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+
+
+def area(x, z):
+    return "farms" if z < RR[0] else "industry" if x > RR[1] else "suburbs"
+
+
+# roads: (axis the line runs along, fixed coordinate, from, to, dirt). Cells on the beach are left out.
+SEGS = [("z", x, RR[0], HI, False) for x in RR] + [("x", z, LO, HI, False) for z in RR]  # the ring, on to the coast
+SEGS += [("z", x, RR[0], HI, False) for x in (-20, -30)] + [("x", z, LO, RR[0], False) for z in (0, 10, 20, 30, 40, 50)]  # west suburbs
+SEGS += [("x", z, LO, RR[1], False) for z in (74, 84)] + [("z", x, RR[1], HI, False) for x in (0, 10, 20, 30, 40, 52)]  # south suburbs
+SEGS += [("z", 78, RR[0], HI, False)] + [("x", z, RR[1], HI, False) for z in (6, 18, 34, 50, 76)]  # industry
+SEGS += [("x", -24, LO, HI, True), ("z", 24, -24, RR[0], False), ("z", 24, LO, -24, True)]  # farms
+SEGS += [("z", x, LO, RR[0], True) for x in (-24, 4, 44, 80)] + [("z", RR[1], LO, RR[0], True)]
+rd = {}  # (x, z) -> dirt road?
+for along, k, a, b, dirt in SEGS:
+    for t in range(a, b + 1):
+        x, z = (t, k) if along == "x" else (k, t)
+        if mainland(x, z) and not mcoast(x, z):
+            rd[(x, z)] = rd.get((x, z), True) and dirt  # paved wins
+bridges = []  # cells of each bridge, from the ring road to the city's road
+for (x, z), (dx, dz) in (((24, RR[0]), (0, 1)), ((30, RR[1]), (0, -1)), ((RR[1], 18), (-1, 0)), ((RR[0], 30), (1, 0))):
+    cells = []
+    while not is_road(x + dx, z + dz):
+        x, z = x + dx, z + dz
+        cells.append((x, z))
+        rd[(x, z)] = False
+        assert len(cells) < 40, "a bridge that never reaches the city"
+    bridges.append(cells)
+road_cell = lambda x, z: is_road(x, z) or (x, z) in rd
+conn_all = lambda x, z: [d for d, (dx, dz) in SIDES.items() if road_cell(x + dx, z + dz)]
+
+# the bridges' landings on the city's beach: clear away what stood there (trees, pickups)
+clear = {(x + a, z + b) for cells in bridges for x, z in cells for a in (-1, 0, 1) for b in (-1, 0, 1) if not mainland(x, z)}
+keep = [i for i, (tx, ty, tz, _) in enumerate(taken) if (math.floor(tx), math.floor(tz)) not in clear]
+objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
+
+# ground: roads, beach, lots (the pieces of land between roads and beach), water all around
+for x in range(LO, HI):
+    for z in range(LO, HI):
+        if (x, z) in rd:
+            continue  # below, once every road is known
+        if mainland(x, z):
+            ground(x, z, IDX["sand" if mcoast(x, z) else "grass"])
+        elif (x, 0, z) not in blocks and (CH[0] < x < CH[1] and CH[0] < z < CH[1]
+                                          or any(mainland(x + a, z + b) for a in range(-SEA, SEA + 1) for b in range(-SEA, SEA + 1))):
+            ground(x, z, IDX["water"])
+for (x, z), dirt in rd.items():
+    conn = conn_all(x, z)
+    if dirt:
+        ground(x, z, IDX["dirt"], surface="Road")
+        continue
+    idx, rot = road_tile(conn)
+    near_junction = any(len(conn_all(x + a, z + b)) >= 3 for a, b in SIDES.values() if road_cell(x + a, z + b))
+    if len(conn) == 2 and idx == IDX["road_ns"] and near_junction and not any((x, z) in b for b in bridges):
+        ground(x, z, IDX["crosswalk_ns"], surface="Crossing")
+    else:
+        ground(x, z, idx, rot, surface="Road")
+for cells in bridges:  # the city's road ends where a bridge lands: join them
+    x, z = cells[-1]
+    d = next((x + a, z + b) for a, b in SIDES.values() if is_road(x + a, z + b))
+    ground(*d, *road_tile(conn_all(*d)), surface="Road")
+
+lots = []  # (area, cells) of each piece of land between roads and beach
+free = {(x, z) for x in range(LO, HI) for z in range(LO, HI) if mainland(x, z) and not mcoast(x, z) and (x, z) not in rd}
+while free:
+    todo, lot = [free.pop()], set()
+    while todo:
+        c = todo.pop()
+        lot.add(c)
+        for a, b in SIDES.values():
+            if (c[0] + a, c[1] + b) in free:
+                free.remove((c[0] + a, c[1] + b))
+                todo.append((c[0] + a, c[1] + b))
+    lots.append((area(*min(lot)), lot))
+lots.sort(key=lambda l: min(l[1]))
+parts = {}  # what got built, by area, for the checks at the end
+
+
+def part(where, what, n=1):
+    parts.setdefault(where, {}).setdefault(what, 0)
+    parts[where][what] += n
+
+
+def box(x, z, levels, top, wall, lvl0=1, faces=None):
+    """A solid stack of blocks from level lvl0 up; `faces` overrides walls: {(level, side): name}."""
+    for lvl in range(lvl0, lvl0 + levels):
+        f = [tile(IDX[top])] + [tile(IDX[wall])] * 4
+        for side in "nesw":
+            if faces and (lvl, side) in faces:
+                f["nesw".index(side) + 1] = tile(IDX[faces[(lvl, side)]])
+        blocks[(x, lvl, z)] = (f, "true")
+
+
+def ramp(x, z, lvl, rising):  # one level up over one cell, towards `rising`
+    box(x, z, 1, "metal_plate", "wall_concrete", lvl)
+    corners[(x, lvl, z)] = {"n": (8, 8, 0, 0), "e": (0, 8, 8, 0), "s": (0, 0, 8, 8), "w": (8, 0, 0, 8)}[rising]
+
+
+def edge_obj(x, z, side, sprite, w, l, y=1.0, lift=0.0):
+    """A strip one cell long (fence, railing) along side `side` of cell (x, z), just inside it."""
+    dx, dz = SIDES[side]
+    inset = 0.5 - l / 2
+    obj(x + 0.5 + dx * inset, z + 0.5 + dz * inset, sprite, w, l, angle=0.0 if dz else PI / 2, lift=lift, y=y)
+
+
+def mplant(x, z, kind="tree"):
+    plant_size = mrng.uniform(0.4, 0.6)
+    obj(x, z, f"{kind}_top", plant_size, angle=mrng.uniform(0, 2 * PI), lift=mrng.uniform(0.28, 0.4), radius=0.07, trunk=0.03)
+
+
+def near_road(c, diag=True):
+    n = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)] if diag else list(SIDES.values())
+    return any(road_cell(c[0] + a, c[1] + b) for a, b in n)
+
+
+def suburb(lot):
+    """Houses with gardens on plots of 3x3 behind a sidewalk ring, a picket fence in front."""
+    walk = {c for c in lot if near_road(c)}
+    inner = lot - walk
+    for c in walk:
+        ground(*c, IDX["sidewalk"])
+    if not inner:
+        return
+    ix, iz = min(x for x, _ in inner), min(z for _, z in inner)
+    used = set()
+    for px in range(ix, max(x for x, _ in inner) + 1, 4):
+        for pz in range(iz, max(z for _, z in inner) + 1, 4):
+            plot = {(px + a, pz + b) for a in range(3) for b in range(3)}
+            edge = {"n": lambda x, z: z == pz, "s": lambda x, z: z == pz + 2, "w": lambda x, z: x == px, "e": lambda x, z: x == px + 2}
+            front = next((s for s in "nswe" if all((x + SIDES[s][0], z + SIDES[s][1]) in walk for x, z in plot if edge[s](x, z))), None)
+            if not plot <= inner or front is None:
+                continue
+            used |= plot
+            dx, dz = SIDES[front]
+            # the house: the two rows (or columns) away from the street, two cells of the three wide
+            o = mrng.choice((0, 1))
+            if front in "ns":
+                rows = (pz + 1, pz + 2) if front == "n" else (pz, pz + 1)
+                cells = [(px + o + a, r) for a in (0, 1) for r in rows]
+                door_row = [(px + o + a, rows[0] if front == "n" else rows[1]) for a in (0, 1)]
+            else:
+                cols = (px + 1, px + 2) if front == "w" else (px, px + 1)
+                cells = [(c, pz + o + a) for a in (0, 1) for c in cols]
+                door_row = [(cols[0] if front == "w" else cols[1], pz + o + a) for a in (0, 1)]
+            blue = mrng.random() < 0.5
+            wall = "wall_house_blue" if blue else "wall_house"
+            levels = 1 if mrng.random() < 0.65 else 2
+            door = mrng.choice(door_row)
+            for c in cells:
+                box(*c, levels, "roof_tiles", wall, faces={(1, front): wall + "_door"} if c == door else None)
+            part("suburbs", "houses")
+            # the gate: the front yard cell in front of the door; a picket fence either side of it
+            gate = (door[0] + dx, door[1] + dz)
+            for x, z in plot:
+                if (x + dx, z + dz) in walk and (x, z) != gate:
+                    edge_obj(x, z, front, "fence", 1.0, 0.125)
+                    part("suburbs", "fences")
+            garden = [c for c in plot if c not in cells and c != gate]
+            for _ in range(mrng.randint(1, 2)):
+                gx, gz = mrng.choice(garden)
+                mplant(gx + mrng.uniform(0.3, 0.7), gz + mrng.uniform(0.3, 0.7))
+    for c in inner - used:  # what's left: a little green with trees
+        if mrng.random() < 0.3:
+            mplant(c[0] + mrng.uniform(0.25, 0.75), c[1] + mrng.uniform(0.25, 0.75), mrng.choice(("tree", "pine")))
+
+
+def farm(lot, farmstead):
+    """Fields with a fence along the road; on some, a farmyard by the road with a barn and a house."""
+    x0, x1 = min(x for x, _ in lot), max(x for x, _ in lot)
+    z0, z1 = min(z for _, z in lot), max(z for _, z in lot)
+    yard = set()
+    if farmstead and x1 - x0 >= 10 and z1 - z0 >= 8:
+        for zr, out in ((z1, 1), (z0, -1)):  # the yard against a road to the south, else the north
+            cells = {(x, zr - out * b) for x in range(x0, x0 + 8) for b in range(7)}
+            if cells <= lot and all(road_cell(x, zr + out) for x in range(x0, x0 + 8)):
+                yard = cells
+                side = "s" if out == 1 else "n"
+                barn = [(x0 + 1 + a, zr - out * (3 + b)) for a in range(4) for b in range(3)]
+                doors = {(x0 + 2, zr - out * 3), (x0 + 3, zr - out * 3)}
+                for c in barn:
+                    box(*c, 2, "roof_metal", "wall_barn", faces={(1, side): "wall_barn_door"} if c in doors else None)
+                house = [(x0 + 6 + a, zr - out * (3 + b)) for a in range(2) for b in range(2)]
+                for c in house:
+                    box(*c, 1, "roof_tiles", "wall_house", faces={(1, side): "wall_house_door"} if c == house[0] else None)
+                for _ in range(3):
+                    obj(x0 + mrng.uniform(1.4, 5.6), zr - out * mrng.uniform(0.3, 1.2) + 0.5, "hay_bale", 0.35, angle=mrng.uniform(0, 2 * PI), radius=0.15)
+                part("farms", "barns")
+                part("farms", "farmhouses")
+                break
+    for c in yard:
+        ground(*c, IDX["dirt"])
+    crop, rot = mrng.choice(("field_crops", "field_wheat")), mrng.choice((0, 1))
+    for c in lot - yard:
+        if near_road(c, diag=False):
+            ground(*c, IDX["grass"])  # verge, the fence on its field side
+            for s, (dx, dz) in SIDES.items():
+                if road_cell(c[0] - dx, c[1] - dz) and (c[0] + dx, c[1] + dz) in lot - yard:
+                    edge_obj(*c, s, "fence", 1.0, 0.125)
+                    part("farms", "fences")
+            if mrng.random() < 0.12:
+                mplant(c[0] + 0.5, c[1] + 0.5)
+        elif not any((c[0] + a, c[1] + b) in yard for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            ground(*c, IDX[crop], rot)
+            part("farms", "field cells")
+        else:
+            ground(*c, IDX["grass"])
+
+
+def industry(lot, kind):
+    """Concrete yard with a warehouse, a container yard under a crane, or platforms at levels 1 and 2
+    with ramps between them and a metal walkway on level 2 from one tower to another."""
+    for c in lot:
+        ground(*c, IDX["concrete"])
+    x0, x1 = min(x for x, _ in lot), max(x for x, _ in lot)
+    z0, z1 = min(z for _, z in lot), max(z for _, z in lot)
+    w, d = x1 - x0 + 1, z1 - z0 + 1
+    inside = lambda cells: all(c in lot and all((c[0] + a, c[1] + b) in lot for a in (-1, 0, 1) for b in (-1, 0, 1)) for c in cells)
+    if kind == "platforms" and w >= 11 and d >= 11:
+        bx, bz = x0 + 1, z0 + 1
+        a = [(bx + i, bz + j) for i in range(4) for j in range(4)] + [(bx + 1, bz + 4)]  # level 1, and a step towards B
+        for c in a:
+            box(*c, 1, "metal_plate", "wall_concrete")
+        for j in (1, 2):  # up to A from the yard, from the east
+            ramp(bx + 4, bz + j, 1, "w")
+        ramp(bx + 1, bz + 4, 2, "s")  # from A up to tower B, on the step
+        towers = ([(bx + i, bz + 5 + j) for i in range(3) for j in range(3)], [(bx + 6 + i, bz + 5 + j) for i in range(3) for j in range(3)])
+        for t in towers:
+            for c in t:
+                box(*c, 2, "metal_plate", "wall_concrete")
+        for i in (3, 4, 5):  # the walkway on level 2 between the towers, open underneath
+            box(bx + i, bz + 6, 1, "metal_plate", "metal_plate", 2)
+            for s in "ns":
+                edge_obj(bx + i, bz + 6, s, "railing", 1.0, 0.09, y=3.0)
+        part("industry", "platforms", 3)
+        part("industry", "ramps", 3)
+        part("industry", "walkways")
+        return True
+    if kind == "warehouse":
+        cells = [(x, z) for x in range(x0 + 1, x1) for z in range(z0 + 1, min(z1, z0 + 7))]
+        if len(cells) < 12:
+            return False
+        front = "n"
+        for c in cells:
+            shutter = c[1] == z0 + 1 and (c[0] - x0) % 3 == 0
+            box(*c, 2, "roof_metal", "wall_metal", faces={(1, front): "wall_garage_door"} if shutter else None)
+        part("industry", "warehouses")
+        return True
+    if kind == "containers":
+        n = 0
+        for z in range(z0 + 1, z1, 2):
+            for x in range(x0 + 1, x1 - 1, 3):
+                pair = [(x, z), (x + 1, z)]
+                if not inside(pair):
+                    continue
+                colour, high = mrng.choice(("red", "blue", "green")), mrng.choice((1, 1, 2, 3))
+                for c in pair:
+                    box(*c, high, f"wall_container_{colour}", f"wall_container_{colour}")
+                n += 1
+        if n < 3:
+            return False
+        part("industry", "containers", n)
+        obj((x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2, "crane", 2.0, 6.0, angle=0.0 if d >= w else PI / 2, lift=3.3)
+        part("industry", "cranes")
+        return True
+    return False
+
+
+kinds = ["platforms", "warehouse", "containers"]
+farmsteads = 0
+for where, lot in lots:
+    if where == "suburbs":
+        suburb(lot)
+    elif where == "farms":
+        farm(lot, farmsteads < 2 or mrng.random() < 0.6)
+        farmsteads = parts.get("farms", {}).get("barns", 0)
+    else:
+        want = kinds[0] if kinds else mrng.choice(("warehouse", "containers", "containers"))
+        for k in (want, "containers", "warehouse"):
+            if industry(lot, k):
+                if kinds and k == kinds[0]:
+                    kinds.pop(0)
+                break
+
+# the bridges: railings along both sides where they cross beach and water
+for cells in bridges:
+    for x, z in cells:
+        if not mainland(x, z) or mcoast(x, z):
+            for s in ("ew" if x in (24, 30) else "ns"):
+                edge_obj(x, z, s, "railing", 1.0, 0.09)
+    part("bridges", "bridges")
+
+# street lights on the mainland's paved roads, like the city's; traffic and parked cars, fewer
+# than in the city (quiet streets); parking bays along the suburb and industry curbs
+for (x, z), dirt in sorted(rd.items()):
+    conn = set(conn_all(x, z))
+    if dirt or (x + z) % 3 or top(x, z) == tile(IDX["crosswalk_ns"]):
+        continue
+    side = (x + z) // 3 % 2
+    if conn == {"n", "s"}:
+        obj(x + (POST if side else 1 - POST), z + 0.5, "street_light", 0.5, angle=PI / 2 if side else -PI / 2, lift=0.6, radius=0.04, trunk=0.015)
+    elif conn == {"e", "w"}:
+        obj(x + 0.5, z + (POST if side else 1 - POST), "street_light", 0.5, angle=PI if side else 0.0, lift=0.6, radius=0.04, trunk=0.015)
+for (x, z) in sorted(rd):
+    conn = set(conn_all(x, z))
+    if conn not in ({"n", "s"}, {"e", "w"}) or mrng.random() > 0.02:
+        continue
+    heading = mrng.choice((0, 1))
+    lane = 0.19 if heading == 0 else -0.19
+    if conn == {"n", "s"}:
+        px, pz, angle = x + 0.5 + lane, z + 0.5, (0.0 if heading == 0 else 3.14159)
+    else:
+        px, pz, angle = x + 0.5, z + 0.5 + lane, (1.5708 if heading == 0 else -1.5708)
+    cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle}, sprite: "{mrng.choice(CAR_SPRITES)}", parked: false),')
+    part(area(x, z), "cars")
+OPEN |= {tile(IDX[n]) for n in ("concrete", "dirt")}
+WALKABLE |= {tile(IDX[n]) for n in ("concrete", "dirt")}
+for where, lot in lots:
+    if where == "farms":
+        continue
+    for x, z in sorted(lot):
+        if top(x, z) not in (tile(IDX["sidewalk"]), tile(IDX["concrete"])) or (x, 1, z) in blocks:
+            continue
+        roads = [(s, (dx, dz)) for s, (dx, dz) in SIDES.items() if road_cell(x + dx, z + dz)]
+        if len(roads) != 1 or mrng.random() > 0.12:
+            continue
+        (s, (dx, dz)), = roads
+        if set(conn_all(x + dx, z + dz)) not in ({"n", "s"}, {"e", "w"}):
+            continue
+        px, pz = x + 0.5 + dx * CURB, z + 0.5 + dz * CURB
+        if any(abs(px - tx) < 0.6 and abs(pz - tz) < 0.6 and abs(ty - 1.0) < 0.5 for tx, ty, tz, _ in taken):
+            continue  # a street light or a tree at the curb
+        bay_angle = 0.0 if dx else 1.5708
+        bay_spots.append((px, pz, bay_angle))
+        bays.append(f"        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {bay_angle}, size: ({BAY[0]}, {BAY[1]})),")
+        part(where, "parking bays")
+        if mrng.random() < 0.4:
+            angle = bay_angle + mrng.choice((0.0, 3.14159))
+            cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle:.5f}, sprite: "{mrng.choice(CAR_SPRITES)}", parked: true),')
+
+# street furniture (decorations.json presets): phones, bins and mailboxes on suburb sidewalks,
+# dumpsters in the industrial yards; pickups in every area. Only on open ground (no block on
+# level 1 in the 8 cells around), so nothing ends up in a gap between two buildings.
+open_cell = lambda x, z: all((x + a, 1, z + b) not in blocks for a in (-1, 0, 1) for b in (-1, 0, 1))
+for where, lot in lots:
+    spots = [c for c in sorted(lot) if open_cell(*c) and top(*c) in WALKABLE]
+    if where == "farms" or not spots:
+        continue
+    for _ in range(max(1, len(lot) // 40)):
+        x, z = mrng.choice(spots)
+        name = mrng.choice(("trash_can", "mailbox", "trash_can_full")) if where == "suburbs" else mrng.choice(("dumpster", "trash_can_full"))
+        decorate(x + mrng.uniform(0.25, 0.75), z + mrng.uniform(0.25, 0.75), name, mrng.randrange(4) * PI / 2)
+    if where == "suburbs" and mrng.random() < 0.3:
+        x, z = mrng.choice(spots)
+        if all(math.hypot(tx - x - 0.5, tz - z - 0.5) > 0.5 for tx, _, tz, _ in taken):
+            obj(x + 0.5, z + 0.5, "phone_pole", 0.25, angle=mrng.randrange(4) * PI / 2, lift=0.35, radius=0.04, trunk=0.015)
+            part(where, "phones")
+MPLAN = [("health_pack", "suburbs"), ("armor_vest", "suburbs"), ("gun_pistol", "suburbs"), ("cash", "suburbs"),
+         ("health_pack", "industry"), ("gun_smg", "industry"), ("ammo", "industry"), ("gun_shotgun", "industry"),
+         ("health_pack", "farms"), ("gun_shotgun", "farms"), ("ammo", "farms"), ("cash", "farms")]
+for sprite, where in MPLAN:
+    spots = [c for a, lot in lots if a == where for c in sorted(lot) if open_cell(*c)]
+    for _ in range(60):
+        x, z = mrng.choice(spots)
+        x, z = x + mrng.uniform(0.2, 0.8), z + mrng.uniform(0.2, 0.8)
+        if pickup_ok(x, z):
+            obj(x, z, sprite, PICKUP, angle=mrng.uniform(0, 2 * PI))
+            placed.append((x, z))
+            part(where, "pickups")
+            break
+
+# checks: every new road can be reached from the middle of the city, every area has its parts
+seen, todo = {(24, 24)}, [(24, 24)]
+while todo:
+    x, z = todo.pop()
+    for a, b in SIDES.values():
+        if road_cell(x + a, z + b) and (x + a, z + b) not in seen:
+            seen.add((x + a, z + b))
+            todo.append((x + a, z + b))
+assert set(rd) <= seen, f"roads cut off from the city: {sorted(set(rd) - seen)[:10]}"
+for where, need in {"suburbs": ("houses", "fences", "parking bays", "pickups"), "farms": ("barns", "field cells", "fences", "pickups"),
+                    "industry": ("platforms", "ramps", "walkways", "warehouses", "containers", "cranes", "pickups"), "bridges": ("bridges",)}.items():
+    missing = [n for n in need if not parts.get(where, {}).get(n)]
+    assert not missing, f"{where}: no {missing}"
+    if where != "bridges":
+        assert any(area(*c) == where for c in seen - {(x, z) for x in range(N) for z in range(N)}), f"no road into the {where}"
+print("mainland:", "; ".join(f"{w}: " + ", ".join(f"{n} {c}" for n, c in sorted(p.items())) for w, p in sorted(parts.items())))
+focus = [sum(k[i] + 0.5 for k in blocks) / len(blocks) for i in (0, 2)]
+assert all(0 <= f < N for f in focus), f"the editor's focus (the middle of all blocks) {focus} is off the city's island"
+print(f"editor focus at ({focus[0]:.1f}, {focus[1]:.1f})")
+
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
-    lines.append(f"        ({x}, {y}, {z}): (faces: ({', '.join(faces)}), collides: {collides}{walk}),")
+    shape = f"corners: {corners[(x, y, z)]}, " if (x, y, z) in corners else ""
+    lines.append(f"        ({x}, {y}, {z}): ({shape}faces: ({', '.join(faces)}), collides: {collides}{walk}),")
 lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
 (ROOT / "assets/map.ron").write_text("\n".join(lines))
-print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, {N}x{N} cells")
+print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, "
+      f"{HI - LO}x{HI - LO} cells ({LO}..{HI - 1}), the city's island {N}x{N}")
 
 if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars) at 32px per cell
-    cell, off, W = 32, SEA + 2, N + 2 * (SEA + 2)
+    cell, off, W = 16, 2 - LO, HI - LO + 4
     p = Image.new("RGBA", (W * cell,) * 2, (79, 128, 187, 255))  # the open sea, like the game's clear colour
     tops = {}
     for (x, y, z), (faces, _) in blocks.items():

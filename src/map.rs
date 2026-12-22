@@ -1035,8 +1035,9 @@ mod tests {
         assert!(!map.blocks.is_empty());
         let max = map.blocks.values().flat_map(|b| b.faces).flatten().map(|t| t.index).max().unwrap();
         assert!((max as u32) < ATLAS_TILES * ATLAS_TILES);
-        // the generator leaves corners out: they load as full boxes
-        assert!(map.blocks.values().all(|b| b.corners == full()));
+        // the generator leaves corners out (they load as full boxes), except on its ramps
+        assert!(map.blocks.values().all(|b| b.corners == full() || Dir::ALL.iter().any(|&d| b.corners == Block::ramp(d))));
+        assert!(map.blocks.values().any(|b| b.corners != full()), "the industrial area has ramps");
         assert!(!map.cars.is_empty());
     }
 
