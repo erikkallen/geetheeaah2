@@ -24,7 +24,7 @@ The code is split so features can be built in parallel without editing each othe
 2. **Talk through events, not calls.** To hurt something, send `Damage`; to react to a death, read `Died`; for the police, send `Crime`. Need a new kind of event? Add it to `events.rs` and register it in `schedule.rs`.
 3. **Shared files only grow.** `common.rs`, `events.rs`, `schedule.rs` and `main.rs`: add things, don't rename, move or change existing ones without agreeing first. Keep such edits small and commit them on their own, quickly, so others can rebase onto them.
 4. **Health is generic.** Anything that can be hurt has `Health`; damage.rs applies `Damage`; the feature that owns the victim decides what 0 means (pedestrians die, the player respawns, cars burn).
-5. **Textures:** a new group goes at the end of `GROUPS` in `tools/gen_textures.py` and uses its own `random.Random(seed)`. The groups up to "coast" share the old random sequence: don't reorder them, and don't make them draw more random numbers. Every existing image must stay byte-identical: compare md5sums before and after.
+5. **Textures:** a new group goes at the end of `GROUPS` in `tools/gen_textures.py` and uses its own `random.Random(seed)`. The groups up to "coast" share the old random sequence: don't reorder them, and don't make them draw more random numbers. Every existing image must stay byte-identical: compare md5sums before and after. The look is 80s Miami: draw with the colours in `tools/textures/_palette.py` (the generator pulls everything towards them, and the 8-bit set uses exactly these, so changing one repaints the game). Details at least 4 px wide, on multiples of 4, survive the 8-bit look. `PANE*` and `TUBE_*` glow at night on walls (`daynight.rs`): only for window glass and neon.
 6. **Data files:** add your own `assets/defs/<feature>.json` rather than editing someone else's.
 
 ## Owners right now
@@ -32,11 +32,8 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
-- `fix/island-roads`: `tools/gen_map.py`, `assets/map.ron`, `src/checks/map_data.rs`.
 - `feat/traffic-density`: `traffic.rs`, `sim_area.rs`.
-- `feat/miami-look` (another session, started by the user): the Miami / 80s restyle: `assets/textures/`, `assets/textures_8bit/`, `assets/tiles*.png`, `tools/textures/`, `tools/gen_textures.py`; small parts of `tools/gen_map.py` (ATLAS names, CITY_WALLS/SHOPS, beach umbrellas, preview sea colour), `src/daynight.rs` (GLASS, NEON, WINDOW_TILES, the day sea colour), the `sprites` lists in `assets/defs/vehicles.json`, `PEDESTRIAN_SPRITES` in `src/pedestrians.rs`, new `assets/defs/beach.json` and `tools/textures/_palette.py`. `assets/map.ron`: whoever lands second reruns `tools/gen_map.py` (fix/island-roads goes first).
 - `fix/slide-around`: `common.rs` collision helpers, `player.rs`, the walking in `pedestrians.rs`.
-- `feat/editor-time`: `editor.rs`, the clock part of `daynight.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 

@@ -3,7 +3,8 @@
 Format: see src/map.rs. Keys are (x, level, z); +x is east, +z is south, image top of a top face is north.
 Usage: python3 tools/gen_map.py [preview.png]
 """
-import json, math, random, re, sys
+import json
+import re, math, random, re, sys
 from pathlib import Path
 from PIL import Image
 
@@ -25,7 +26,8 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "roof_tar", "roof_gravel", "roof_slate", "roof_edge", "roof_corner", "roof_tar_edge", "roof_tar_corner",
          "roof_gravel_edge", "roof_gravel_corner", "roof_tiles_edge", "roof_tiles_edge_e", "roof_tiles_corner",
          "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner",
-         "wall_hospital", "wall_gunshop", "wall_clothes", "wall_police"]
+         "wall_hospital", "wall_gunshop", "wall_clothes", "wall_police",
+         "wall_deco_aqua", "wall_deco_lemon", "wall_hotel", "wall_memphis", "wall_arcade", "wall_video", "wall_diner", "wall_mural"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -203,15 +205,16 @@ for x in range(-SEA, N + SEA):
 # Looks (walls, a shop front on the ground floor, the roof) come from their own random sequence,
 # so choosing them moves nothing else; the old brick/concrete draw stays for the same reason.
 lrng = random.Random(97)
-CITY_WALLS = ("wall_brick", "wall_concrete", "wall_plaster", "wall_plaster_blue", "wall_glass", "wall_brick_dark", "wall_stone")
-SHOPS = ("wall_shop_red", "wall_shop_green", "wall_shop_blue")
-wall_deck = list(CITY_WALLS) * 3  # dealt, not drawn: with only ~17 buildings every style shows up
-lrng.shuffle(wall_deck)
+CITY_WALLS = ("wall_brick", "wall_concrete", "wall_plaster", "wall_plaster_blue", "wall_glass", "wall_brick_dark", "wall_stone",
+              "wall_deco_aqua", "wall_deco_lemon", "wall_hotel", "wall_memphis")
+SHOPS = ("wall_shop_red", "wall_shop_green", "wall_shop_blue", "wall_arcade", "wall_video", "wall_diner", "wall_mural")
+# dealt, not drawn: with only ~17 buildings every style shows up (the first round comes last off the deck)
+wall_deck, shop_deck = ([w for _ in range(3) for w in lrng.sample(looks, len(looks))] for looks in (CITY_WALLS, SHOPS))
 doors = {}
 for bx, bz in sorted(built):
     random.random()  # was: brick or concrete
     wall = wall_deck.pop()
-    ground_floor = lrng.choice(SHOPS) if lrng.random() < 0.6 else wall
+    ground_floor = shop_deck.pop() if lrng.random() < 0.7 else wall
     roof = lrng.choice(("roof", "roof_tar", "roof_gravel"))
     centre_d = math.hypot(bx * STEP + 3 - C, bz * STEP + 3 - C)
     height = max(1, min(6, round(6 - centre_d / 4 + random.uniform(-1, 1))))
@@ -284,7 +287,7 @@ for x in range(N):
                 plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8),
                       random.choice(("tree", "tree", "pine")), random.uniform(0.35, 0.6))
         elif top(x, z) == tile(IDX["sand"]) and random.random() < 0.06:
-            plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8), "pine", random.uniform(0.3, 0.45))
+            plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8), "tree", random.uniform(0.3, 0.45))
         elif (x // STEP, z // STEP) in built and x % STEP in (1, 5) and z % STEP in (1, 5):
             plant(x + 0.5, z + 0.5, "tree", 0.5)  # street trees on the corners of each city block
 
@@ -1074,8 +1077,11 @@ def industry(lot, kind):
     z0, z1 = min(z for _, z in lot), max(z for _, z in lot)
     w, d = x1 - x0 + 1, z1 - z0 + 1
     inside = lambda cells: all(c in lot and all((c[0] + a, c[1] + b) in lot for a in (-1, 0, 1) for b in (-1, 0, 1)) for c in cells)
-    if kind == "platforms" and w >= 11 and d >= 11:
-        bx, bz = x0 + 1, z0 + 1
+    # the platforms' 9x8 footprint, with a cell of yard all round, nearest the lot's corner
+    spot = kind == "platforms" and next((c for c in sorted(lot, key=lambda c: (c[0] - x0 + c[1] - z0, c))
+                                         if inside([(c[0] + i, c[1] + j) for i in range(9) for j in range(8)])), None)
+    if spot:
+        bx, bz = spot
         a = [(bx + i, bz + j) for i in range(4) for j in range(4)] + [(bx + 1, bz + 4)]  # level 1, and a step towards B
         for c in a:
             box(*c, 1, "metal_plate", "concrete")
@@ -1093,32 +1099,45 @@ def industry(lot, kind):
         part(CUR, "platforms", 3)
         part(CUR, "ramps", 3)
         part(CUR, "walkways")
+        # containers in the rest of the yard, two cells clear of the platforms
+        industry(lot - {(bx + i, bz + j) for i in range(-1, 10) for j in range(-1, 9)}, "containers")
         return True
     if kind == "warehouse":
-        cells = [(x, z) for x in range(x0 + 1, x1) for z in range(z0 + 1, min(z1, z0 + 7))]
+        # the biggest rectangle (up to 6 deep) with a cell of yard all round it: the lot's bounding
+        # box alone could reach over a road that bends into it (a road ending blind at the wall)
+        cells = []
+        for z in range(z0, z1 + 1):
+            for depth in range(6, 2, -1):
+                run = []
+                for x in range(x0, x1 + 2):
+                    if x <= x1 and inside([(x, z + j) for j in range(depth)]):
+                        run.append(x)
+                        continue
+                    if len(run) * depth > len(cells):
+                        cells = [(a, z + j) for a in run for j in range(depth)]
+                    run = []
         if len(cells) < 12:
             return False
-        front = "n"
+        front, zf = "n", min(z for _, z in cells)
         for c in cells:
-            shutter = c[1] == z0 + 1 and (c[0] - x0) % 3 == 0
+            shutter = c[1] == zf and (c[0] - x0) % 3 == 0
             box(*c, 2, "roof_metal", "wall_metal", faces={(1, front): "wall_garage_door"} if shutter else None)
         part(CUR, "warehouses")
         return True
     if kind == "containers":
-        n = 0
+        stacks = []  # (x, z, colour, levels): a pair of cells from (x, z) east
         for z in range(z0 + 1, z1, 2):
             for x in range(x0 + 1, x1 - 1, 3):
-                pair = [(x, z), (x + 1, z)]
-                if not inside(pair):
-                    continue
-                colour, high = mrng.choice(("red", "blue", "green")), mrng.choice((1, 1, 2, 3))
-                for c in pair:
-                    box(*c, high, f"wall_container_{colour}", f"wall_container_{colour}")
-                n += 1
-        if n < 3:
-            return False
-        part(CUR, "containers", n)
-        obj((x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2, "crane", 2.0, 6.0, angle=0.0 if d >= w else PI / 2, lift=3.3)
+                if inside([(x, z), (x + 1, z)]):
+                    stacks.append((x, z, mrng.choice(("red", "blue", "green")), mrng.choice((1, 1, 2, 3))))
+        if len(stacks) < 3:
+            return False  # nothing built: the lot is free for something else
+        for x, z, colour, high in stacks:
+            for c in ((x, z), (x + 1, z)):
+                box(*c, high, f"wall_container_{colour}", f"wall_container_{colour}")
+        part(CUR, "containers", len(stacks))
+        x, z, _, _ = stacks[len(stacks) // 2]  # the crane over the middle stack, never over a road
+        obj(x + 1.0, z + 0.5, "crane", 2.0, 6.0, angle=0.0 if d >= w else PI / 2, lift=3.3)
         part(CUR, "cranes")
         return True
     return False
@@ -1174,7 +1193,8 @@ for name, buildings in TOWN.items():
         used = town_building(big, wall, sign, garage)
         assert used, f"no room for {sign or 'a garage'} on the {name} island"
         big -= {(x + a, z + b) for x, z in used for a in (-1, 0, 1) for b in (-1, 0, 1)} - {c for c in big if near_road(c)}
-kinds = ["platforms", "warehouse", "containers"]
+# the biggest yards get the platforms, a warehouse and containers; the rest one of the last two
+kinds = {id(l): k for l, k in zip(sorted((l for _, a, l in lots if a == "industry"), key=len, reverse=True), ("platforms", "warehouse", "containers"))}
 farmsteads = 0
 for CUR, where, lot in lots:
     if where == "suburbs":
@@ -1183,11 +1203,9 @@ for CUR, where, lot in lots:
         farm(lot, farmsteads < 2 or mrng.random() < 0.6)
         farmsteads = parts.get(CUR, {}).get("barns", 0)
     elif where == "industry":
-        want = kinds[0] if kinds else mrng.choice(("warehouse", "containers", "containers"))
+        want = kinds.get(id(lot)) or mrng.choice(("warehouse", "containers", "containers"))
         for k in (want, "containers", "warehouse"):
             if industry(lot, k):
-                if kinds and k == kinds[0]:
-                    kinds.pop(0)
                 break
     else:  # the islets: a few trees
         for c in sorted(lot):
@@ -1393,6 +1411,23 @@ while todo:
             seen.add((x + a, z + b))
             todo.append((x + a, z + b))
 assert set(rd) <= seen, f"roads cut off from the city: {sorted(set(rd) - seen)[:10]}"
+# no road runs under a building, and every dead end has room to turn round: the cell past its end
+# and the two beside that one are ground (not water), with no block on them and no post or other
+# solid object (fences, railings, hay bales) standing in them
+solid = set()
+for o in objects:
+    if float(re.search(r"radius: ([\d.]+)", o).group(1)) >= 0.15:
+        ox, oz = (float(v) for v in re.search(r"pos: \(([-\d.]+), [-\d.]+, ([-\d.]+)\)", o).groups())
+        solid.add((math.floor(ox), math.floor(oz)))
+roads = set(rd) | {(x, z) for x in range(N) for z in range(N) if is_road(x, z)}
+assert not [c for c in roads if (c[0], 1, c[1]) in blocks], "a road under a building"
+dead_ends = [c for c in roads if len(conn_all(*c)) == 1]
+for x, z in dead_ends:
+    (a, b), = [SIDES[d] for d in conn_all(x, z)]
+    apron = [(x - a + b * k, z - b + a * k) for k in (-1, 0, 1)]
+    bad = [c for c in apron if top(*c) in (None, tile(IDX["water"])) or (c[0], 1, c[1]) in blocks or c in solid]
+    assert not bad, f"the dead end at {(x, z)} has no room to turn round: {bad}"
+print(f"{len(dead_ends)} dead ends, each with room to turn round")
 NEED = {"suburbs": ("houses", "fences", "parking bays", "pickups", "phones"), "farms": ("barns", "field cells", "fences", "pickups", "phones"),
         "industry": ("platforms", "ramps", "walkways", "warehouses", "containers", "cranes", "pickups", "phones")}
 for name, (where, *_) in ISLES.items():
@@ -1438,6 +1473,26 @@ focus = [sum(k[i] + 0.5 for k in blocks) / len(blocks) for i in (0, 2)]
 assert all(0 <= f < N for f in focus), f"the editor's focus (the middle of all blocks) {focus} is off the city's island"
 print(f"editor focus at ({focus[0]:.1f}, {focus[1]:.1f})")
 
+# the beaches: umbrellas with a towel or two beside them, now and then a surfboard. Own random
+# sequence and placed last, so nothing else moves. Only where the cells around are sand too.
+brng = random.Random(1984)
+beach = 0
+for x, z in sorted((x, z) for x, y, z in blocks if y == 0 and top(x, z) == tile(IDX["sand"]) and (x, 1, z) not in blocks):
+    px, pz = x + brng.uniform(0.3, 0.7), z + brng.uniform(0.3, 0.7)
+    if brng.random() > 0.15 or any(math.hypot(tx - px, tz - pz) < 0.45 + tf for tx, _, tz, tf in taken):
+        continue
+    if not all(top(math.floor(px + a), math.floor(pz + b)) == tile(IDX["sand"]) for a in (-0.33, 0.33) for b in (-0.33, 0.33)):
+        continue
+    turn = brng.uniform(-0.4, 0.4)
+    obj(px, pz, brng.choice(("umbrella_pink", "umbrella_cyan")), 0.42, angle=turn, lift=0.3, radius=0.02, trunk=0.01)
+    for side in brng.choice(((-1,), (1,), (-1, 1))):
+        obj(px + side * 0.24, pz + 0.12, brng.choice(("beach_towel", "beach_towel_blue")), 0.16, 0.32, angle=turn, lift=0.02)
+    if brng.random() < 0.3:
+        obj(px, pz - 0.3, "surfboard", 0.09, 0.36, angle=PI / 2 + turn, lift=0.01)
+    beach += 1
+print(f"{beach} beach umbrellas")
+assert beach >= 20, "hardly any umbrellas on the beaches"
+
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
@@ -1450,7 +1505,7 @@ print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bay
 
 if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars) at 32px per cell
     cell, off, W = 16, 2 - LO, HI - LO + 4
-    p = Image.new("RGBA", (W * cell,) * 2, (79, 128, 187, 255))  # the open sea, like the game's clear colour
+    p = Image.new("RGBA", (W * cell,) * 2, (20, 170, 184, 255))  # the open sea, like the game's clear colour
     tops = {}
     for (x, y, z), (faces, _) in blocks.items():
         if faces[0] != "None" and y >= tops.get((x, z), (-1,))[0]:

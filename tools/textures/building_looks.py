@@ -9,6 +9,8 @@ border along its north side) and X_corner (north and east); the ones with rows r
 them. Flat roofs get a raised parapet, pitched and metal roofs an eave.
 """
 from _base import *  # noqa: F401,F403
+from areas import house
+from buildings import bricks, pane  # noqa: E402
 
 rng = random.Random(89)
 
@@ -26,159 +28,129 @@ def shade(c, f):
     return tuple(max(0, min(255, int(v * f))) for v in c[:3]) + (255,)
 
 
-FRAME, GLASS, GLINT = (235, 235, 230, 255), (70, 100, 130, 255), (150, 180, 210, 255)
-
-
-def window(d, x, y, w, h, frame=FRAME, glass=GLASS, bars=True):
-    d.rectangle([x - 2, y - 2, x + w + 1, y + h + 1], fill=frame)
-    d.rectangle([x, y, x + w - 1, y + h - 1], fill=glass)
-    if bars:
-        d.line([(x + w // 2, y), (x + w // 2, y + h - 1)], fill=frame, width=2)
-    d.line([(x + 4, y + 4), (x + 10, y + 4)], fill=GLINT, width=2)
+FRAME = WHITE
 
 
 def floor_line(d, base):
-    d.line([(0, T - 1), (T - 1, T - 1)], fill=shade(base, 0.6), width=3)
+    d.rectangle([0, T - 4, T - 1, T - 1], fill=shade(base, 0.6))
 
 
 # --- walls ---
 def plaster(name, base, shutter):  # smooth render, two tall windows with shutters and sills
-    img = noise(base, 5, 2500)
+    img = noise(base + (255,), 4, 2500)
     d = ImageDraw.Draw(img)
-    for x in (22, 78):
-        window(d, x, 26, 28, 56)
-        d.line([(x, 54), (x + 27, 54)], fill=FRAME, width=2)
-        d.rectangle([x - 11, 24, x - 4, 84], fill=shutter)
-        d.rectangle([x + 31, 24, x + 38, 84], fill=shutter)
-        for y in range(28, 82, 6):  # louvres
-            d.line([(x - 10, y), (x - 5, y)], fill=shade(shutter, 0.75))
-            d.line([(x + 32, y), (x + 37, y)], fill=shade(shutter, 0.75))
-        d.rectangle([x - 4, 85, x + 31, 89], fill=shade(base, 0.85))  # sill
+    d.rectangle([0, 4, T - 1, 7], fill=shutter)
+    for x in (20, 80):
+        pane(d, x, 28, 28, 56)
+        for sx in (x - 16, x + 32):
+            d.rectangle([sx, 24, sx + 11, 87], fill=shutter)
+            for y in range(28, 84, 8):  # louvres
+                d.rectangle([sx, y, sx + 11, y + 3], fill=shade(shutter, 0.75))
+        d.rectangle([x - 8, 88, x + 35, 91], fill=shade(base, 0.8))  # sill
     floor_line(d, base)
     img.save(OUT / f"{name}.png")
 
 
-plaster("wall_plaster", (225, 205, 160, 255), (70, 110, 70, 255))
-plaster("wall_plaster_blue", (175, 195, 210, 255), (240, 240, 235, 255))
+plaster("wall_plaster", CREAM, TURQUOISE)
+plaster("wall_plaster_blue", MINT, NEON_PINK)
 
-img = Image.new("RGBA", (T, T), (40, 50, 60, 255))  # office glass: panes between dark mullions
+img = Image.new("RGBA", (T, T), NAVY + (255,))  # office glass: a sunset mirrored in panes between dark mullions
 d = ImageDraw.Draw(img)
-for y, h in ((8, 72), (88, 32)):
-    for x in range(0, T, 32):
-        g = rng.uniform(0.9, 1.1)
-        d.rectangle([x + 3, y, x + 29, y + h], fill=shade((60, 110, 140), g))
-        d.polygon([(x + 3, y + h), (x + 29, y + h - 20), (x + 29, y + h)], fill=shade((60, 110, 140), g * 0.85))  # sky reflection
-        d.line([(x + 6, y + 4), (x + 14, y + 4)], fill=GLINT, width=2)
-d.rectangle([0, 80, T - 1, 86], fill=(150, 160, 170, 255))  # floor slab
-floor_line(d, (110, 120, 130, 255))
+SUNSET = (VIOLET, PURPLE, HOT_PINK, NEON_PINK, CORAL, ORANGE, YELLOW)
+for x in range(0, T, 32):
+    for i, y in enumerate(range(8, 80, 4)):  # 4 px bands, each next colour a few bands lower
+        d.rectangle([x + 4, y, x + 27, y + 3], fill=SUNSET[min(i * len(SUNSET) // 18, len(SUNSET) - 1)])
+    d.rectangle([x + 4, 88, x + 27, 119], fill=PANE_LOW)
+    d.rectangle([x + 4, 88, x + 27, 95], fill=PANE)
+    d.polygon([(x + 8, 32), (x + 8, 20), (x + 16, 12), (x + 24, 12)], fill=LILAC)  # glint
+d.rectangle([0, 80, T - 1, 87], fill=SILVER)  # floor slab
+floor_line(d, SLATE)
 img.save(OUT / "wall_glass.png")
 
-base = (110, 65, 50, 255)  # dark brick, three narrow windows with white lintels and sills
-img = noise(base, 12, 3000)
+base = (124, 48, 88)  # plum brick, three narrow windows with cream lintels and sills
+img = noise(base + (255,), 8, 3000)
 d = ImageDraw.Draw(img)
-for row, y in enumerate(range(0, T, 8)):
-    d.line([(0, y), (T - 1, y)], fill=shade(base, 0.7))
-    for x in range((row % 2) * 8, T, 16):
-        d.line([(x, y), (x, y + 7)], fill=shade(base, 0.7))
-for x in (12, 54, 96):
-    window(d, x, 30, 20, 50, bars=False)
-    d.line([(x, 55), (x + 19, 55)], fill=FRAME, width=2)
-    d.rectangle([x - 4, 22, x + 23, 27], fill=(225, 220, 205, 255))
-    d.rectangle([x - 4, 82, x + 23, 86], fill=(225, 220, 205, 255))
+bricks(d, UMBER)
+for x in (12, 52, 92):
+    pane(d, x, 32, 20, 48, frame=PINK, bars=False)
+    d.rectangle([x, 52, x + 19, 55], fill=PINK)
+    d.rectangle([x - 8, 20, x + 27, 27], fill=CREAM)
+    d.rectangle([x - 8, 84, x + 27, 87], fill=CREAM)
 floor_line(d, base)
 img.save(OUT / "wall_brick_dark.png")
 
-base = (165, 160, 150, 255)  # stone blocks, two arched windows
-img = noise(base, 10, 3000)
+base = LILAC  # lilac render with deco pilasters, two arched windows
+img = noise(base + (255,), 5, 3000)
 d = ImageDraw.Draw(img)
-for row, y in enumerate(range(0, T, 16)):
-    d.line([(0, y), (T - 1, y)], fill=shade(base, 0.78))
-    for x in range((row % 2) * 16, T, 32):
-        d.line([(x, y), (x, y + 15)], fill=shade(base, 0.78))
-for x in (20, 76):
-    d.ellipse([x - 4, 20, x + 35, 56], fill=shade(base, 1.12))
-    d.rectangle([x - 4, 38, x + 35, 92], fill=shade(base, 1.12))
-    d.ellipse([x, 24, x + 31, 52], fill=GLASS)
-    d.rectangle([x, 38, x + 31, 88], fill=GLASS)
-    d.line([(x + 16, 24), (x + 16, 88)], fill=FRAME, width=2)
-    d.line([(x + 6, 40), (x + 12, 40)], fill=GLINT, width=2)
+for x in (0, 60, 120):  # fluted pilasters
+    d.rectangle([x, 0, x + 7, T - 1], fill=WHITE)
+    d.rectangle([x + 4, 12, x + 7, T - 1], fill=PURPLE)
+for x in (20, 80):
+    d.ellipse([x - 4, 20, x + 31, 60], fill=WHITE)
+    d.rectangle([x - 4, 40, x + 31, 92], fill=WHITE)
+    d.ellipse([x, 24, x + 27, 56], fill=PANE)
+    d.rectangle([x, 40, x + 27, 88], fill=PANE)
+    d.rectangle([x, 64, x + 27, 88], fill=PANE_LOW)
+    d.rectangle([x + 12, 24, x + 15, 88], fill=WHITE)
 floor_line(d, base)
 img.save(OUT / "wall_stone.png")
 
 
-def shop(name, awning):  # a striped awning over a display window full of goods, a kick plate under it
-    img = Image.new("RGBA", (T, T), (55, 55, 60, 255))
+def shop(name, awning, neon):  # a neon sign and a striped awning over a display window full of goods
+    img = Image.new("RGBA", (T, T), INK + (255,))
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, T - 1, 13], fill=shade(awning, 0.7))  # sign band
-    for x in range(4, T, 24):
-        d.rectangle([x, 4, x + 14, 9], fill=(240, 235, 215, 255))  # lettering, roughly
+    x = 16
+    for i, w in enumerate((12, 8, 12, 4, 12, 8, 12)):  # neon lettering, roughly
+        d.rectangle([x, 4, x + w - 1, 11], fill=neon)
+        if w > 8:
+            d.rectangle([x + 4, 8, x + w - 5, 11], fill=INK)
+        x += w + 4
     for i, x in enumerate(range(0, T, 16)):  # the awning, stripes and a scalloped hem
-        c = awning if i % 2 == 0 else (240, 240, 235, 255)
-        d.rectangle([x, 14, x + 15, 32], fill=c)
-        d.ellipse([x, 26, x + 15, 40], fill=c)
-    d.rectangle([4, 44, T - 5, 110], fill=(90, 120, 140, 255))  # the window
+        c = awning if i % 2 == 0 else WHITE
+        d.rectangle([x, 16, x + 15, 32], fill=c)
+        d.ellipse([x, 24, x + 15, 39], fill=c)
+    d.rectangle([4, 44, T - 5, 107], fill=PANE_LOW)  # the window, lit from inside
+    d.rectangle([4, 44, T - 5, 47], fill=neon)
     for y in (76, 104):  # shelves with goods
-        d.line([(4, y), (T - 5, y)], fill=(150, 130, 100, 255), width=3)
+        d.rectangle([4, y, T - 5, y + 3], fill=PURPLE)
         x = 8
-        while x < T - 14:
-            w, h = rng.randrange(5, 12), rng.randrange(8, 20)
-            d.rectangle([x, y - 1 - h, x + w, y - 2], fill=(rng.randrange(80, 240), rng.randrange(80, 240), rng.randrange(80, 240), 255))
-            x += w + rng.randrange(2, 6)
-    d.polygon([(10, 48), (30, 48), (14, 72), (8, 72)], fill=(150, 185, 210, 255))  # reflection
-    d.rectangle([0, 40, 3, 111], fill=(40, 40, 45, 255))
-    d.rectangle([T - 4, 40, T - 1, 111], fill=(40, 40, 45, 255))
-    d.rectangle([0, 111, T - 1, T - 1], fill=(120, 115, 110, 255))  # kick plate
-    floor_line(d, (120, 115, 110, 255))
+        while x < T - 16:
+            w, h = rng.choice((8, 8, 12)), rng.choice((8, 12, 16, 20))
+            d.rectangle([x, y - h, x + w - 1, y - 1], fill=rng.choice((NEON_PINK, CYAN, YELLOW, MINT, CORAL, LILAC)))
+            x += w + 4
+    d.rectangle([0, 112, T - 1, T - 1], fill=awning)  # kick plate
+    d.rectangle([0, 116, T - 1, 119], fill=WHITE)
+    floor_line(d, awning)
     img.save(OUT / f"{name}.png")
 
 
-shop("wall_shop_red", (190, 45, 40, 255))
-shop("wall_shop_green", (45, 130, 70, 255))
-shop("wall_shop_blue", (40, 85, 160, 255))
+shop("wall_shop_red", HOT_PINK, TUBE_CYAN)
+shop("wall_shop_green", TURQUOISE, TUBE_PINK)
+shop("wall_shop_blue", PURPLE, TUBE_YELLOW)
 
 
-def house(name, base, door=False):  # siding, like the area group's houses
-    img = noise(base, 6, 2000)
-    d = ImageDraw.Draw(img)
-    for y in range(0, T, 10):
-        d.line([(0, y), (T - 1, y)], fill=shade(base, 0.88))
-    floor_line(d, base)
-    for x in ((16,) if door else (16, 76)):
-        d.rectangle([x - 3, 34, x + 38, 78], fill=(250, 250, 245, 255))
-        d.rectangle([x, 37, x + 35, 75], fill=GLASS)
-        d.line([(x + 17, 37), (x + 17, 75)], fill=(250, 250, 245, 255), width=2)
-        d.line([(x, 56), (x + 35, 56)], fill=(250, 250, 245, 255), width=2)
-        d.rectangle([x - 6, 30, x - 1, 82], fill=(70, 95, 120, 255))  # shutters
-        d.rectangle([x + 36, 30, x + 41, 82], fill=(70, 95, 120, 255))
-    if door:
-        d.rectangle([76, 56, 108, T - 1], fill=(40, 70, 110, 255), outline=(250, 250, 245, 255), width=3)
-        d.rectangle([82, 64, 102, 80], fill=GLASS)
-        d.ellipse([100, 98, 104, 102], fill=(220, 190, 80, 255))
-    img.save(OUT / f"{name}.png")
-
-
-house("wall_house_yellow", (235, 210, 120, 255))
-house("wall_house_yellow_door", (235, 210, 120, 255), door=True)
+house("wall_house_yellow", LEMON, NEON_PINK)
+house("wall_house_yellow_door", LEMON, NEON_PINK, door=True)
 
 # --- roofs ---
-tar = noise((62, 62, 66, 255), 10, 6000)  # tar membrane with seams and patches
+tar = noise(SLATE + (255,), 6, 6000)  # tar membrane with seams and patches
 d = ImageDraw.Draw(tar)
 for y in (0, 64):
-    d.line([(0, y), (T - 1, y)], fill=(48, 48, 52, 255), width=2)
+    d.line([(0, y), (T - 1, y)], fill=ASPHALT, width=4)
 for _ in range(3):
     x, y = rng.randrange(16, 100), rng.randrange(16, 100)
-    d.rectangle([x, y, x + rng.randrange(10, 24), y + rng.randrange(8, 16)], fill=(74, 74, 78, 255))
+    d.rectangle([x, y, x + rng.randrange(10, 24), y + rng.randrange(8, 16)], fill=(122, 118, 138))
 tar.save(OUT / "roof_tar.png")
 
-gravel = noise((165, 150, 125, 255), 26, 12000)  # light pebbles
+gravel = noise(SHELL + (255,), 12, 12000)  # light pebbles
 gravel.save(OUT / "roof_gravel.png")
 
-slate = Image.new("RGBA", (T, T), (60, 65, 75, 255))  # slate tiles, rows running east-west
+slate = Image.new("RGBA", (T, T), TEAL + (255,))  # slate tiles, rows running east-west
 d = ImageDraw.Draw(slate)
 for row, y in enumerate(range(0, T, 16)):
     for x in range((row % 2) * 8, T + 16, 16):
-        d.rectangle([x - 8, y, x + 6, y + 14], fill=shade((75, 82, 95), rng.uniform(0.85, 1.12)))
-    d.line([(0, y + 15), (T - 1, y + 15)], fill=(40, 44, 52, 255), width=2)
+        d.rectangle([x - 8, y, x + 7, y + 15], fill=shade((20, 140, 158), rng.uniform(0.85, 1.12)))
+    d.line([(0, y + 13), (T - 1, y + 13)], fill=(8, 84, 108), width=4)
 slate.save(OUT / "roof_slate.png")
 
 
@@ -206,12 +178,12 @@ for name in ("roof", "roof_tar", "roof_gravel"):  # flat roofs: parapet
         img = shadowed(base.copy(), sides)
         d = ImageDraw.Draw(img)
         for s in sides:
-            d.rectangle({"n": [0, 0, T - 1, 8], "e": [T - 9, 0, T - 1, T - 1]}[s], fill=(185, 180, 170, 255))
-            d.line({"n": [(0, 8), (T - 1, 8)], "e": [(T - 9, 0), (T - 9, T - 1)]}[s], fill=(125, 120, 112, 255), width=2)
-            d.line({"n": [(0, 0), (T - 1, 0)], "e": [(T - 1, 0), (T - 1, T - 1)]}[s], fill=(215, 210, 200, 255), width=2)
+            d.rectangle({"n": [0, 0, T - 1, 8], "e": [T - 9, 0, T - 1, T - 1]}[s], fill=PINK)
+            d.line({"n": [(0, 8), (T - 1, 8)], "e": [(T - 9, 0), (T - 9, T - 1)]}[s], fill=(196, 92, 130), width=2)
+            d.line({"n": [(0, 0), (T - 1, 0)], "e": [(T - 1, 0), (T - 1, T - 1)]}[s], fill=WHITE, width=2)
         img.save(OUT / f"{name}_{suffix}.png")
 
-for name, colour in (("roof_tiles", (95, 45, 35, 255)), ("roof_slate", (35, 38, 45, 255)), ("roof_metal", (100, 105, 110, 255))):
+for name, colour in (("roof_tiles", (152, 52, 60, 255)), ("roof_slate", NIGHT), ("roof_metal", SLATE)):
     base = Image.open(OUT / f"{name}.png").convert("RGBA")
     for suffix, sides in (("edge", "n"), ("edge_e", "e"), ("corner", "ne")):
         eave(base.copy(), sides, colour).save(OUT / f"{name}_{suffix}.png")

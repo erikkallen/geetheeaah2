@@ -1,7 +1,7 @@
 {
   "vehicles": {
     "car": {
-      "sprites": ["car_red", "car_blue", "car_yellow", "car_white", "car_black"],
+      "sprites": ["car_red", "car_blue", "car_yellow", "car_white", "car_black", "car_pink", "car_teal", "car_wagon"],
       "size": [0.25, 0.5],
       "hitbox": [0.22, 0.47],
       "wreck": "wreck_car",
@@ -46,7 +46,7 @@
     },
     "sports": {
       "extends": "car",
-      "sprites": ["car_sport", "car_sport_yellow"],
+      "sprites": ["car_sport", "car_sport_yellow", "car_sport_white", "car_sport_teal"],
       "parts": {
         "headlights": [[8, 4], [24, 4]],
         "tail_lights": [[8, 57.5], [24, 57.5]],
@@ -65,7 +65,7 @@
     },
     "old": {
       "extends": "car",
-      "sprites": ["car_old", "car_old_cream"],
+      "sprites": ["car_old", "car_old_cream", "car_old_lilac"],
       "parts": {
         "headlights": [[9, 6], [23, 6]],
         "tail_lights": [[10, 58], [22, 58]],

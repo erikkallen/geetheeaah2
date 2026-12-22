@@ -9,13 +9,15 @@
 //! - Street lights: a glow on each lamp head and a pool of light on the ground under it, one
 //!   shared mesh per lamp kind and one additive material, so they batch.
 //!
-//! `TIME_KEY` jumps an hour ahead; `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
+//! `TIME_KEY` jumps an hour ahead; the editor panel sets the time and runs or stops the clock
+//! there (`EditorClock`); one `TimeOfDay` for both, so the time carries over with F5. `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
 //! screenshots. Without it the day starts late in the morning, which looks as the game did
 //! before day and night.
 
 use crate::car_lights::LightsOn;
 use crate::editor::{MapMaterial, MapRes, ObjectSprite};
 use crate::map::{ATLAS_TILE_PX, ATLAS_TILES};
+use crate::AppState;
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -23,7 +25,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Jumps the clock `step` hours ahead (play mode).
+/// Jumps the clock `step` hours ahead (in play and in the editor).
 pub const TIME_KEY: KeyCode = KeyCode::KeyN;
 /// The sun's place at late morning (and its shadows): what the map's object lifts are tuned to.
 const SUN: Vec3 = Vec3::new(6.0, 6.0, 3.0);
@@ -39,7 +41,9 @@ impl Plugin for DayNightPlugin {
         app.insert_resource(TimeOfDay { hours: start.rem_euclid(24.0), day_minutes: defs.day_minutes, step: defs.step })
             .init_resource::<LightsOn>()
             .init_resource::<Windows>()
+            .init_resource::<EditorClock>()
             .add_systems(Update, (keys, tick).chain().in_set(Stage::Effects))
+            .add_systems(Update, (editor_tick.run_if(in_state(AppState::Editor)), lights).chain().after(Stage::Effects).before(Stage::Presentation))
             .add_systems(Update, (apply, window_mask, window_glow, street_lights).chain());
     }
 }
@@ -70,6 +74,12 @@ impl TimeOfDay {
     }
 }
 
+/// Whether the clock runs in the editor (the editor panel's play/pause); in play it always runs.
+#[derive(Resource, Default)]
+pub struct EditorClock {
+    pub running: bool,
+}
+
 /// "21:30".
 pub fn clock_text(hours: f32) -> String {
     let m = (hours * 60.0) as u32 % (24 * 60);
@@ -84,7 +94,7 @@ pub struct Light {
     pub sun_colour: [f32; 3],
     pub ambient: f32,
     pub ambient_colour: [f32; 3],
-    /// The clear colour: the open sea.
+    /// The clear colour: the open sea. As the water tile looks in this light (picked from a screenshot).
     pub sea: [f32; 3],
     /// 0 by day, 1 at night: lamps and windows.
     pub night: f32,
@@ -95,7 +105,7 @@ const DAY: Light = Light {
     sun_colour: [1.0; 3],
     ambient: 300.0,
     ambient_colour: [1.0; 3],
-    sea: [79.0 / 255.0, 128.0 / 255.0, 187.0 / 255.0],
+    sea: [78.0 / 255.0, 170.0 / 255.0, 183.0 / 255.0],
     night: 0.0,
 };
 /// Moonlight: dark blue, still enough to play by.
@@ -104,7 +114,7 @@ const NIGHT: Light = Light {
     sun_colour: [0.55, 0.65, 1.0],
     ambient: 230.0,
     ambient_colour: [0.45, 0.55, 1.0],
-    sea: [0.07, 0.12, 0.25],
+    sea: [0.033, 0.215, 0.395],
     night: 1.0,
 };
 const DAWN: Light = Light {
@@ -112,7 +122,7 @@ const DAWN: Light = Light {
     sun_colour: [1.0, 0.75, 0.55],
     ambient: 240.0,
     ambient_colour: [0.85, 0.75, 0.9],
-    sea: [0.5, 0.45, 0.6],
+    sea: [0.141, 0.404, 0.369],
     night: 0.3,
 };
 const DUSK: Light = Light {
@@ -120,7 +130,7 @@ const DUSK: Light = Light {
     sun_colour: [1.0, 0.6, 0.4],
     ambient: 240.0,
     ambient_colour: [0.9, 0.65, 0.75],
-    sea: [0.55, 0.38, 0.45],
+    sea: [0.129, 0.318, 0.278],
     night: 0.3,
 };
 
@@ -162,22 +172,26 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut time: ResMut<TimeOfDay>) {
     }
 }
 
-fn tick(
-    time: Res<Time>,
-    mut tod: ResMut<TimeOfDay>,
-    mut lights: ResMut<LightsOn>,
-    hint_settings: Option<Res<crate::hints::HintSettings>>,
-    hints: Option<ResMut<crate::hints::Hints>>,
-) {
+fn tick(time: Res<Time>, mut tod: ResMut<TimeOfDay>, hint_settings: Option<Res<crate::hints::HintSettings>>, hints: Option<ResMut<crate::hints::Hints>>) {
     tod.advance(time.delta_secs());
-    let on = light_at(tod.hours).night > 0.5;
-    if lights.0 != on {
-        lights.0 = on;
-    }
-    if on && hint_settings.is_some_and(|s| s.enabled) {
+    if light_at(tod.hours).night > 0.5 && hint_settings.is_some_and(|s| s.enabled) {
         if let Some(mut h) = hints {
             h.first("night");
         }
+    }
+}
+
+fn editor_tick(time: Res<Time>, clock: Res<EditorClock>, mut tod: ResMut<TimeOfDay>) {
+    if clock.running {
+        tod.advance(time.delta_secs());
+    }
+}
+
+/// Car and street lights on at night (in play and in the editor).
+fn lights(tod: Res<TimeOfDay>, mut lights: ResMut<LightsOn>) {
+    let on = light_at(tod.hours).night > 0.5;
+    if lights.0 != on {
+        lights.0 = on;
     }
 }
 
@@ -219,17 +233,21 @@ struct Windows {
 
 /// Atlas slots (tools/gen_map.py `ATLAS`) of the wall tiles with windows.
 // ponytail: indices copied from gen_map.py; a "windows" list in the map file if the atlas grows often
-const WINDOW_TILES: [u16; 22] = [11, 12, 13, 14, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 68, 69, 70, 71];
-/// The glass colours of those tiles (tools/textures: windows, office panes, shop windows).
-const GLASS: [[u8; 3]; 6] = [[70, 100, 130], [60, 110, 140], [90, 120, 140], [120, 160, 185], [110, 150, 180], [200, 220, 235]];
+const WINDOW_TILES: [u16; 30] = [11, 12, 13, 14, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79];
+/// The glass colours of those tiles: PANE and PANE_LOW in tools/textures/_palette.py.
+const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
+/// The neon tubes on them (TUBE_* there): these glow in their own colour.
+const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
 
-/// Whether an atlas pixel is window glass (each channel within 8 of a glass colour).
-fn is_glass(p: &[u8]) -> bool {
-    GLASS.iter().any(|g| (0..3).all(|i| p[i].abs_diff(g[i]) <= 8))
+/// Whether an atlas pixel has one of these colours (each channel within 8).
+fn is_one_of(p: &[u8], colours: &[[u8; 3]]) -> bool {
+    colours.iter().any(|g| (0..3).all(|i| p[i].abs_diff(g[i]) <= 8))
 }
 
-/// White where the atlas's walls have glass, black elsewhere. `rgba`: the atlas pixels.
+/// Lamplight where the atlas's walls have glass, the tube's colour where they have neon, black elsewhere. `rgba`: the atlas pixels.
 fn mask_pixels(rgba: &[u8], width: usize) -> Vec<u8> {
+    let [r, g, b] = WINDOW_GLOW;
+    let lamplight = Srgba::from(LinearRgba::rgb(r, g, b)).to_u8_array_no_alpha();
     let mut out = vec![0u8; rgba.len()];
     for i in out.chunks_mut(4) {
         i[3] = 255;
@@ -240,8 +258,11 @@ fn mask_pixels(rgba: &[u8], width: usize) -> Vec<u8> {
         for y in y0..(y0 + slot).min(rgba.len() / 4 / width) {
             for x in x0..x0 + slot {
                 let k = (y * width + x) * 4;
-                if is_glass(&rgba[k..k + 3]) {
-                    out[k..k + 3].fill(255);
+                let p = &rgba[k..k + 3];
+                if is_one_of(p, &GLASS) {
+                    out[k..k + 3].copy_from_slice(&lamplight);
+                } else if is_one_of(p, &NEON) {
+                    out[k..k + 3].copy_from_slice(p);
                 }
             }
         }
@@ -282,8 +303,7 @@ fn window_glow(tod: Res<TimeOfDay>, mut windows: ResMut<Windows>, map_material: 
         return;
     }
     let Some(mut m) = map_material.and_then(|m| materials.get_mut(&m.0)) else { return };
-    let [r, g, b] = WINDOW_GLOW;
-    m.emissive = LinearRgba::rgb(r * glow, g * glow, b * glow);
+    m.emissive = LinearRgba::rgb(glow, glow, glow);
     windows.glow = Some(glow);
 }
 
@@ -402,11 +422,13 @@ mod tests {
         let width = slot * ATLAS_TILES as usize;
         let mut rgba = vec![0u8; width * slot * 4];
         let mut put = |x: usize, c: [u8; 3]| rgba[x * 4..x * 4 + 3].copy_from_slice(&c);
-        put(11 * slot + 5, [72, 98, 131]); // glass in a wall
-        put(11 * slot + 6, [196, 186, 166]); // the wall
-        put(3 * slot + 5, [70, 100, 130]); // glass colour in water
+        put(11 * slot + 5, [46, 154, 211]); // glass in a wall
+        put(11 * slot + 6, [20, 170, 184]); // a turquoise wall
+        put(3 * slot + 5, [44, 156, 210]); // glass colour in water
+        put(11 * slot + 7, [88, 244, 255]); // a neon tube
         let m = mask_pixels(&rgba, width);
-        let lit = |x: usize| m[x * 4] == 255;
+        let lit = |x: usize| m[x * 4] > 0;
         assert!(lit(11 * slot + 5) && !lit(11 * slot + 6) && !lit(3 * slot + 5));
+        assert_eq!(m[(11 * slot + 7) * 4..][..3], [88, 244, 255], "neon glows in its own colour");
     }
 }

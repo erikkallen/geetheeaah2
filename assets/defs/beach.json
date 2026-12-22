@@ -1,0 +1,9 @@
+{
+  "objects": {
+    "umbrella_pink": { "sprite": "umbrella_pink", "size": 0.42, "lift": 0.3, "radius": 0.02, "trunk": 0.01 },
+    "umbrella_cyan": { "extends": "umbrella_pink", "sprite": "umbrella_cyan" },
+    "beach_towel": { "sprite": "beach_towel", "size": 0.16, "lift": 0.02 },
+    "beach_towel_blue": { "extends": "beach_towel", "sprite": "beach_towel_blue" },
+    "surfboard": { "sprite": "surfboard", "size": 0.09, "lift": 0.01 }
+  }
+}
