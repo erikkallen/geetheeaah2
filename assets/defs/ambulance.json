@@ -17,7 +17,7 @@
       "handling": {
         "max_speed": 1.8,
         "accel": 1.2,
-        "max_steer": 0.447,
+        "max_steer": 0.5,
         "height": 0.4
       }
     }

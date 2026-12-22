@@ -288,7 +288,8 @@ mod tests {
     }
 
     /// Turning: the rear axle comes from the sprite (`parts.axles`) and stays put while the car
-    /// turns; the turning circle at full lock is what it was with the old hand-set wheelbases.
+    /// turns; the turning circle at full lock is what it was with the old hand-set wheelbases, or
+    /// up to 15% tighter (fix/car-feel: spicier steering).
     fn turning_pivots_on_the_rear_axle(defs: &Defs) {
         // wheelbase and max_steer before the axles came from the sprites
         let old = |name: &str| match name {
@@ -308,7 +309,7 @@ mod tests {
             assert!(next.distance(pos) > 0.01, "{name}: the middle didn't swing round");
             let (wb, steer) = old(name);
             let (was, is) = (wb / steer.tan(), h.wheelbase / h.max_steer.tan());
-            assert!((is / was - 1.0).abs() < 0.03, "{name}: turning circle {is} (was {was})");
+            assert!((0.85..1.03).contains(&(is / was)), "{name}: turning circle {is} (was {was})");
         }
     }
 
