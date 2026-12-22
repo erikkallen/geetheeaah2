@@ -14,7 +14,7 @@
 use crate::AppState;
 use crate::common::{InPlay, Player};
 use bevy::asset::RenderAssetUsages;
-use bevy::input::ButtonState;
+use bevy::input::{ButtonState, InputSystems};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -190,6 +190,8 @@ impl Plugin for CharacterPlugin {
             .init_resource::<PlayerSprite>()
             .add_message::<Action>()
             .add_systems(OnExit(AppState::Play), |mut time: ResMut<Time<Virtual>>| time.unpause())
+            // before anything in Update reads the keys
+            .add_systems(PreUpdate, swallow_keys.after(InputSystems).run_if(in_state(AppState::Play)))
             .add_systems(Update, open.run_if(in_state(AppState::Play)).run_if(|s: Res<CharacterSelect>| s.pending))
             .add_systems(Update, (type_name, act, show).chain().run_if(in_state(AppState::Play)))
             .add_systems(Update, (compose_sheet, wear_sheet).chain());
@@ -249,6 +251,16 @@ fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: R
                     });
                 });
         });
+}
+
+/// While the screen is up the keys and buttons are taken away before the game sees them, like
+/// dialog.rs does: typing the name (`KeyboardInput`, read by `type_name`) doesn't walk, jump or
+/// shoot, then or after the screen closes (a key still held stays up until pressed again).
+fn swallow_keys(screen: Query<(), With<CharacterScreen>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>) {
+    if !screen.is_empty() {
+        keys.reset_all();
+        mouse.reset_all();
+    }
 }
 
 /// Typing edits the name (letters, digits, spaces, dashes); Enter plays.
