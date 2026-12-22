@@ -12,6 +12,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 
 ## In progress
+- `fix/foot-speeds` (`common.rs` speeds, `pedestrians.rs`, `police.rs` officer speed, `player.rs` tests, `assets/defs/stamina.json`): cars must always be faster than people on foot. After halving vehicles, the truck (1.15) and the old car (1.3) were slower than running (1.5). Scale every on-foot speed by 2/3 (run 1.5 -> 1.0, walk 0.8 -> 0.53, officers = walk, fleeing pedestrians 0.9 x run), keep the order test, and add a test that every vehicle's `max_speed` beats `RUN_SPEED` with a margin. Retune stamina so a full run still gets you out of an officer's sight.
 
 - `feat/skids-and-tracks` (after `feat/car-anatomy`, which owns `vehicles.rs` and adds the wheel positions; a new `tracks.rs`): proper handbrake skids, and tyre marks.
   - Handbrake (Space, `HANDBRAKE_KEY`; it exists: it lowers grip to `handbrake_grip`): make it a real skid that you can steer: the back wheels lock and slide out, the car slows, and you can swing it round a corner. Drive-align must not work against it: no aligning while the handbrake is held or while the car slides sideways. Tune after the speed halving, so a skid is fun at the new speeds; numbers per vehicle in the defs.
@@ -86,7 +87,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- After halving car speeds: the truck (1.15) and the old car (1.3) are slower than running (1.5); camera.rs still zooms out by the old top speeds, so half as much now. AI cars only blink while steering hard, not before a turn. `parts.track` is unused. Lamp children exist for parked cars too.
+- After halving car speeds: camera.rs still zooms out by the old top speeds, so half as much now. AI cars only blink while steering hard, not before a turn. `parts.track` is unused. Lamp children exist for parked cars too.
 - Police station: no visible officers inside (the desk officer has no sprite); patrol cars don't drive back to it.
 - Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital; not yet played on the islands.
 - Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
