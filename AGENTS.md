@@ -30,9 +30,8 @@ Update this list when you start or finish something; one owner per file.
 
 - `feat/parking-ai`: `traffic.rs`, `parking.rs`.
 - `feat/police-escape`: `police.rs`, `hud.rs`.
-- `feat/crash-damage`: `damage.rs`, `vehicles.rs`, `tools/textures/crash.py` (new).
 - `perf/big-map`: `map.rs`, `editor.rs` (mesh building and object drawing).
-- (nobody): `scenario.rs`, `garage.rs`, `pickups.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `player.rs`, `pedestrians.rs`, `graphics.rs`.
+- (nobody): `scenario.rs`, `garage.rs`, `damage.rs`, `vehicles.rs`, `pickups.rs`, `world.rs`, `camera.rs`, `melee.rs`, `weapons.rs`, `player.rs`, `pedestrians.rs`, `graphics.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
