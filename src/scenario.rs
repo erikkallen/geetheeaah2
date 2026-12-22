@@ -2853,6 +2853,7 @@ fn character(
 #[derive(Default)]
 struct MissionTest {
     step: u32,
+    all_frames: u32,
     since: f32,
     frames: u32,
     money: u32,
@@ -2890,8 +2891,9 @@ fn missions_play(
     let name = scenario.name.clone();
     let t = scenario.clock(&time);
     test.frames += 1;
+    test.all_frames += 1;
     // the dialog pauses the clock: count frames too
-    if t > 40.0 || test.frames > 20_000 {
+    if t > 40.0 || test.all_frames > 6000 {
         return scenario.finish(&time, false, format!("stuck at step {}", test.step));
     }
     let since = t - test.since;
@@ -2922,6 +2924,7 @@ fn missions_play(
             next(&mut test, 1);
         }
         1 if dialog.is_open() => {
+            test.frames = 0;
             let (who, line) = dialog.lines.front().cloned().unwrap_or_default();
             scenario.log(&format!("dialog: {who}: {line}"));
             if who != "Jake" || !dialog.lines.iter().any(|(w, l)| w == "Sam" || l.contains("Sam")) || on != Some(0) {
@@ -2933,6 +2936,13 @@ fn missions_play(
         2 if dialog.is_open() => {
             if !virtual_time.is_paused() && test.frames % 2 == 0 {
                 return scenario.finish(&time, false, "the dialog doesn't pause play".into());
+            }
+            // the first line stays a moment, for the screenshot
+            if test.frames == 20 && name == "mission-intro" {
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-mission-dialog.png"));
+            }
+            if test.frames < 30 {
+                return;
             }
             let last = dialog.lines.len() == 1;
             keys.press(if last { KeyCode::KeyE } else { KeyCode::Enter });
@@ -2977,7 +2987,7 @@ fn missions_play(
             driving.0 = test.car;
             next(&mut test, 6);
         }
-        6 if on == Some(2) && name == "mission-cars" => {
+        6 if on == Some(2) && name == "mission-cars" && since > 0.3 => {
             let Some(garage) = guidance.target else { return scenario.finish(&time, false, "deliver: no arrow".into()) };
             scenario.log(&format!("stolen; deliver to the garage at {garage:.1} ({:?})", guidance.objective));
             if !(4.0..7.0).contains(&garage.x) || !(4.0..7.0).contains(&garage.z) {
@@ -2988,7 +2998,7 @@ fn missions_play(
             }
             next(&mut test, 7);
         }
-        7 if name == "mission-cars" && run.is_none() => {
+        7 if name == "mission-cars" && run.is_none() && shown.is_some() => {
             let paid = money.0 - test.money;
             let ok = missions.done[0] == 2 && (1000..=2000).contains(&paid) && shown.as_ref().is_some_and(|s| s.starts_with("MISSION PASSED"));
             scenario.finish(&time, ok, format!("delivered: paid {paid}, done {}, banner {shown:?}", missions.done[0]));
@@ -3004,7 +3014,7 @@ fn missions_play(
             scenario.log("out of the car, far away; blowing it up");
             next(&mut test, 7);
         }
-        7 if name == "mission-fail" && run.is_none() => {
+        7 if name == "mission-fail" && run.is_none() && shown.is_some() => {
             scenario.log(&format!("banner {shown:?}"));
             if !shown.as_ref().is_some_and(|s| s.starts_with("MISSION FAILED") && s.contains("destroyed")) || missions.done[0] != 1 || missions.waiting() != Some((0, 1)) {
                 return scenario.finish(&time, false, format!("car destroyed: banner {shown:?}, done {}, waiting {:?}", missions.done[0], missions.waiting()));
@@ -3019,7 +3029,7 @@ fn missions_play(
             damage.write(crate::events::Damage { target: pe, amount: 10_000.0, source: None });
             next(&mut test, 9);
         }
-        9 if run.is_none() => {
+        9 if run.is_none() && shown.as_ref().is_some_and(|s| s.contains("WASTED")) => {
             let ok = shown.as_ref().is_some_and(|s| s.starts_with("MISSION FAILED") && s.contains("WASTED")) && missions.done[0] == 1;
             scenario.finish(&time, ok, format!("died: banner {shown:?}, done {}", missions.done[0]));
         }
@@ -3055,7 +3065,7 @@ fn missions_play(
             wanted.level = 0;
             next(&mut test, 7);
         }
-        7 if name == "mission-cop" && run.is_none() => {
+        7 if name == "mission-cop" && run.is_none() && shown.is_some() => {
             let paid = money.0 - test.money;
             let ok = missions.done[0] == 3 && paid == 2500 && missions.unlocked.contains("gunshop:shotgun") && shown.as_ref().is_some_and(|s| s.starts_with("MISSION PASSED"));
             scenario.finish(&time, ok, format!("lost the police: paid {paid}, done {}, unlocked {:?}, banner {shown:?}", missions.done[0], missions.unlocked));

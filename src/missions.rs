@@ -27,6 +27,7 @@ use crate::garage::CarUpgrades;
 use crate::map::Surface;
 use crate::police::{Officer, Police};
 use crate::schedule::Stage;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -371,6 +372,7 @@ fn spawn_rings(mut commands: Commands, map: Res<MapRes>, mut phones: ResMut<Phon
             // flat on the ground plane, above the phone's top
             Transform::from_translation(*p + Vec3::Y * 0.8).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             Visibility::Hidden,
+            NotShadowCaster,
         ));
     }
 }

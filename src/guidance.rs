@@ -84,10 +84,13 @@ fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ImageNode::new(images.add(arrow_image())).with_color(TARGET_COLOR),
         UiTransform::IDENTITY,
         Visibility::Hidden,
-        children![(HudArrowLabel, Text::new(""), TextFont::from_font_size(14.0), TextColor(PHONE_COLOR), Node { position_type: PositionType::Absolute, top: px(ARROW), ..default() })],
     ));
+    // beside the arrow, not on it: it would turn with it
+    commands.spawn((InPlay, HudArrowLabel, Text::new(""), TextFont::from_font_size(14.0), TextColor(PHONE_COLOR), Node { position_type: PositionType::Absolute, ..default() }, Visibility::Hidden));
     commands.spawn((
         InPlay,
+        // over the garage menu
+        GlobalZIndex(4),
         Node { position_type: PositionType::Absolute, top: percent(22.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() },
         children![(
             HudBanner { left: 0.0 },
@@ -133,12 +136,14 @@ fn arrow(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
     arrow: Single<(&mut Node, &mut UiTransform, &mut ImageNode, &mut Visibility), With<HudArrow>>,
-    mut label: Single<&mut Text, With<HudArrowLabel>>,
+    label: Single<(&mut Text, &mut Node, &mut Visibility), (With<HudArrowLabel>, Without<HudArrow>)>,
 ) {
     let (mut node, mut turn, mut image, mut vis) = arrow.into_inner();
+    let (mut label, mut label_node, mut label_vis) = label.into_inner();
     let (cam, at) = *camera;
     let Some(p) = guidance.target.and_then(|t| cam.world_to_viewport(at, t).ok()) else {
         *vis = Visibility::Hidden;
+        *label_vis = Visibility::Hidden;
         return;
     };
     let (corner, angle) = arrow_spot(window.size(), p);
@@ -146,21 +151,27 @@ fn arrow(
     turn.rotation = Rot2::radians(angle);
     image.color = if guidance.phone { PHONE_COLOR } else { TARGET_COLOR };
     label.0 = if guidance.phone { "phone".into() } else { String::new() };
+    // under the arrow, or over it when that's the screen's bottom edge
+    let below = if corner.y + ARROW + 20.0 < window.height() { ARROW } else { -18.0 };
+    (label_node.left, label_node.top) = (px(corner.x - 2.0), px(corner.y + below));
     *vis = Visibility::Inherited;
+    *label_vis = Visibility::Inherited;
 }
 
 fn banner(
     time: Res<Time<Real>>,
     mut guidance: ResMut<Guidance>,
-    banner: Single<(Entity, &mut HudBanner, &mut Text, &mut TextColor, &mut Visibility)>,
-    mut writer: TextUiWriter,
+    banner: Single<(&mut HudBanner, &mut Text, &mut TextColor, &mut Visibility, &Children)>,
+    mut spans: Query<&mut TextSpan>,
 ) {
-    let (e, mut b, mut text, mut colour, mut vis) = banner.into_inner();
+    let (mut b, mut text, mut colour, mut vis, children) = banner.into_inner();
     if let Some((passed, line)) = guidance.banner.take() {
         b.left = BANNER_SECS;
         text.0 = if passed { "MISSION PASSED\n" } else { "MISSION FAILED\n" }.into();
         colour.0 = if passed { Color::srgb(1.0, 0.85, 0.2) } else { Color::srgb(0.95, 0.2, 0.15) };
-        *writer.text(e, 1) = line;
+        if let Some(mut span) = children.first().and_then(|&c| spans.get_mut(c).ok()) {
+            span.0 = line;
+        }
     }
     b.left -= time.delta_secs();
     *vis = if b.left > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
