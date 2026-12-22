@@ -22,6 +22,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Tests: headless, within the test budget: one round completed, and each way to fail.
 
 
+- `docs/readme` (last, once everything above is merged): update README.md (features, controls, the islands, missions in Lua, how to test: `cargo test`, `tools/scenario.sh`, `tools/test-times.sh`), take a new `docs/screenshot.png` (and maybe a map preview from `python3 tools/gen_map.py <png>`), then commit and push `main` to origin (the user asked for the push).
+
 ## In progress
 
 - `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
