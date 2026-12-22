@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 27] = [
+const SCENARIOS: [&str; 28] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -69,6 +69,9 @@ const SCENARIOS: [&str; 27] = [
     // doorway or parking bay, overlaps another object or cuts off a bit of sidewalk; the camera
     // looks at a busy roof while the AI traffic still moves (like smoke)
     "decorations-map",
+    // one AI car made to want a bay: in 90 s it pulls into a free one, stands lined up in it for 10-40 s,
+    // pulls out and drives on along the road
+    "parking-ai",
     // wanted 2, standing in a park away from the roads: officers get out and bust the player on
     // foot within 30 s
     "police-foot",
@@ -217,7 +220,8 @@ impl Plugin for ScenarioPlugin {
                     witness.run_if(is("witness")),
                     wasted.run_if(is("wasted")),
                     garage.run_if(is("garage")),
-                    eight_bit.run_if(is("8bit")),
+                    // nested: a tuple of systems holds at most 20
+                    (eight_bit.run_if(is("8bit")), parking_ai.run_if(is("parking-ai"))),
                     wrap_up,
                 )
                     .chain()
@@ -251,11 +255,12 @@ fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut
     }
 }
 
-/// AI cars that moved more than a cell since the last call; resets the starting points.
-fn moved(cars: &Query<(Entity, &Car, Has<CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
-    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, _)| c.pos.xz().distance(*from) > 1.0)).count();
+/// AI cars that moved more than a cell since the last call (or are parking in a bay on
+/// purpose); resets the starting points.
+fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
+    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, ai)| c.pos.xz().distance(*from) > 1.0 || ai.is_some_and(|a| a.parking()))).count();
     let total = last.len();
-    *last = cars.iter().filter(|(_, _, ai)| *ai).map(|(e, c, _)| (e, c.pos.xz())).collect();
+    *last = cars.iter().filter(|(_, _, ai)| ai.is_some()).map(|(e, c, _)| (e, c.pos.xz())).collect();
     (moved, total)
 }
 
@@ -264,7 +269,7 @@ fn smoke(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Query<&Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     if last.is_empty() {
@@ -292,7 +297,7 @@ fn traffic(
     time: Res<Time>,
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
     mut window: Local<u32>,
     mut on_road: Local<(u32, u32)>,
@@ -305,7 +310,7 @@ fn traffic(
         return;
     }
     for (_, c, ai) in &cars {
-        if ai {
+        if ai.is_some_and(|a| !a.parking()) {
             on_road.1 += 1;
             on_road.0 += map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable()) as u32;
         }
@@ -814,14 +819,14 @@ fn parking(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Single<&Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     use crate::parking::{bay_at, nearest_free_bay};
     let map = &map.map;
     if last.is_empty() {
         let bays = &map.parking;
-        let parked: Vec<&Car> = cars.iter().filter(|(_, _, ai)| !ai).map(|(_, c, _)| c).collect();
+        let parked: Vec<&Car> = cars.iter().filter(|(_, _, ai)| ai.is_none()).map(|(_, c, _)| c).collect();
         // in a bay, and lined up with it (either way round)
         let in_bay = parked.iter().filter(|c| bay_at(map, c.pos.xz()).is_some_and(|b| (c.heading - b.angle).sin().abs() < 0.05)).count();
         let on_road = bays.iter().filter(|b| {
@@ -1144,7 +1149,7 @@ fn decorations_map(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     mut player: Single<&mut Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     let map = &map.map;
@@ -1979,5 +1984,108 @@ fn knock_over(
         // a moment for the litter, puddle and spray to load and show
         3 if since > 1.0 => scenario.finish(&time, true, "the can and the hydrant went down, the bollard held".into()),
         _ => {}
+    }
+}
+
+/// The parking-ai scenario's car, and where and when it parked and left.
+#[derive(Default)]
+struct ParkingAiTest {
+    car: Option<Entity>,
+    parked: Option<(Vec2, f32)>,
+    /// Checked it stands in a bay; took the screenshot.
+    checked: bool,
+    shot: bool,
+    left: Option<(Vec2, f32)>,
+}
+
+fn parking_ai(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<(Entity, &Car, Option<&mut CarAi>)>,
+    mut test: Local<ParkingAiTest>,
+) {
+    use crate::parking::bay_at;
+    let map = &map.map;
+    let now = scenario.clock(&time);
+    // a car that fits a bay (not a truck), best one with a bay beside its lane a little ahead
+    let bay_ahead = |c: &Car| {
+        map.parking.iter().any(|b| {
+            let rel = Vec2::new(b.pos[0], b.pos[2]) - c.pos.xz();
+            (2.5..6.0).contains(&rel.dot(forward(c.heading))) && (0.3..0.8).contains(&rel.dot(right(c.heading)))
+        })
+    };
+    let fits: Vec<(Entity, bool)> = cars.iter().filter(|(_, c, ai)| ai.is_some() && c.half.x < 0.3).map(|(e, c, _)| (e, bay_ahead(c))).collect();
+    let Some(e) = test.car.or_else(|| fits.iter().find(|f| f.1).or(fits.first()).map(|f| f.0)) else {
+        return scenario.finish(&time, false, "no AI car".into());
+    };
+    if test.car.is_none() {
+        scenario.log(&format!("following car {e}"));
+    }
+    test.car = Some(e);
+    let Ok((_, c, Some(mut ai))) = cars.get_mut(e) else {
+        return scenario.finish(&time, false, "the car lost its driver".into());
+    };
+    let pos = c.pos.xz();
+    match (test.parked, test.left) {
+        (None, _) => {
+            ai.want_bay();
+            if ai.parked() {
+                test.parked = Some((pos, now));
+            } else if now > 90.0 {
+                scenario.finish(&time, false, "not parked after 90 s".into());
+            }
+        }
+        (Some((at, since)), None) => {
+            // a second to come to a standstill; then lined up in a bay, and standing still
+            if !test.checked && now - since > 1.0 {
+                test.checked = true;
+                let Some(b) = bay_at(map, pos) else {
+                    return scenario.finish(&time, false, format!("parked at {pos}, not in a bay"));
+                };
+                let (centre, off) = (Vec2::new(b.pos[0], b.pos[2]), (c.heading - b.angle).sin().abs());
+                scenario.log(&format!("parked after {since:.1} s, {:.3} from the bay's centre, {:.1} degrees off its line", pos.distance(centre), off.asin().to_degrees()));
+                if off > 0.05 {
+                    return scenario.finish(&time, false, "not lined up with the bay".into());
+                }
+                test.parked = Some((pos, since));
+                // stand on the sidewalk beside the bay (away from the road) for the screenshots
+                let side = right(b.angle) * 0.5;
+                let spot = [centre + side, centre - side].into_iter().find(|p| !map.surface_at(p.x, b.pos[1], p.y, 0.3, 0.2).is_some_and(|s| s.drivable()));
+                if let Some(p) = spot {
+                    player.pos = Vec3::new(p.x, b.pos[1], p.y);
+                }
+                return;
+            }
+            if test.checked && !test.shot && now - since > 2.0 {
+                test.shot = true;
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-parking-ai-parked.png"));
+            }
+            if ai.parked() {
+                if test.checked && pos.distance(at) > 0.05 {
+                    return scenario.finish(&time, false, format!("moved {:.2} while parked", pos.distance(at)));
+                }
+                if now - since > 45.0 {
+                    return scenario.finish(&time, false, "still parked after 45 s".into());
+                }
+            } else {
+                scenario.log(&format!("pulling out after {:.1} s", now - since));
+                if now - since < 9.5 || !test.checked {
+                    return scenario.finish(&time, false, "left the bay too soon".into());
+                }
+                test.left = Some((pos, now));
+            }
+        }
+        (Some((at, _)), Some((_, out_at))) => {
+            let on_road = map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable());
+            if !ai.parking() && on_road && pos.distance(at) > 3.0 {
+                return scenario.finish(&time, true, format!("parked, left and {:.1} cells on along the road {:.1} s after pulling out", pos.distance(at), now - out_at));
+            }
+            if now - out_at > 20.0 {
+                scenario.finish(&time, false, format!("20 s after pulling out: {:.1} cells from the bay, on the road: {on_road}", pos.distance(at)));
+            }
+        }
     }
 }
