@@ -18,12 +18,21 @@ fn nearest_police(game: &mut Game) -> f32 {
     cars.iter().map(|&c| game.get::<Car>(c).pos.xz().distance(p.xz())).fold(f32::INFINITY, f32::min)
 }
 
-/// was `police`: wanted 2, standing on the sidewalk: police cars turn up and drive up.
+/// was `police`: wanted 2, standing on the sidewalk: police cars turn up, from the road in
+/// front of the police station (the building, with a room and its door onto the road), and drive up.
 #[test]
 fn wanted_brings_police_cars() {
-    let mut game = Game::new(maps::plain());
-    game.place(Vec3::new(8.5, 1.0, 15.5));
+    let mut map = maps::plain();
+    map.blocks.remove(&[25, 1, 14]);
+    map.blocks.remove(&[25, 1, 15]);
+    let desk = Vec3::new(25.5, 1.0, 14.5);
+    map.objects.push(crate::map::Object { pos: desk.into(), angle: 0.0, sprite: crate::police::STATION_SIGN.into(), size: [0.4, 0.4], lift: 0.0, radius: 0.0, trunk: 0.0 });
+    let mut game = Game::new(map);
+    game.place(Vec3::new(18.5, 1.0, 15.5));
     game.res_mut::<Wanted>().level = 2;
+    game.until(1.0, |g| !g.all::<Police>().is_empty());
+    let first = game.all::<Police>().first().map(|&c| game.get::<Car>(c).pos);
+    assert!(first.is_some_and(|p| p.xz().distance(Vec2::new(25.5, 16.5)) < 0.1), "the first police car at {first:?}, not at the station");
     let close = game.until(15.0, |g| nearest_police(g) < 2.0);
     let n = game.all::<Police>().len();
     assert!(close, "{n} police cars, the nearest {:.1} cells away after 15 s", nearest_police(&mut game));

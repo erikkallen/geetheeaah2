@@ -25,7 +25,7 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "roof_tar", "roof_gravel", "roof_slate", "roof_edge", "roof_corner", "roof_tar_edge", "roof_tar_corner",
          "roof_gravel_edge", "roof_gravel_corner", "roof_tiles_edge", "roof_tiles_edge_e", "roof_tiles_corner",
          "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner",
-         "wall_hospital", "wall_gunshop", "wall_clothes"]
+         "wall_hospital", "wall_gunshop", "wall_clothes", "wall_police"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -1311,6 +1311,33 @@ for sprite, wall in SHOP_LOOKS:
     obj(bx * STEP + 3.5, bz * STEP + 3.5, sprite, 0.4, angle=0.0, lift=0.02)
 print("shops at", ", ".join(f"{s} {doorway_cell(*b)}" for s, b in shops.items()))
 
+# the police station (src/police.rs, src/shops.rs): a city building facing a road that isn't a
+# garage or a shop. Its ground floor gets the blue-and-white police front, the room the front desk
+# sign (BUSTED lets you go outside its door; the desk sells a lost star), and the two parking bays
+# in front of it police cars (the bays' cars recoloured, or new ones in empty bays). Own random
+# sequence, objects and cars appended or changed in place: nothing else moves.
+strng = random.Random(83)
+station = strng.choice([b for b in sorted(built) if b not in garages and b not in shops.values() and faces_road(b)])
+bx, bz = station
+for x in range(bx * STEP + 2, bx * STEP + 5):
+    for z in range(bz * STEP + 2, bz * STEP + 5):
+        if (x, 1, z) in blocks:
+            faces, collides = blocks[(x, 1, z)]
+            blocks[(x, 1, z)] = ([faces[0]] + [tile(IDX["wall_police"])] * 4, collides)
+obj(bx * STEP + 3.5, bz * STEP + 3.5, "shop_police", 0.4, angle=0.0, lift=0.02)
+side = doors[station]
+station_bays = [(px, pz, a) for px, pz, a in bay_spots
+                if (math.floor(px), math.floor(pz)) in {(bx * STEP + RING[side](k)[0], bz * STEP + RING[side](k)[1]) for k in (2, 4)}]
+for px, pz, a in station_bays:
+    at = f"pos: ({px:.3f}, 1.0, {pz:.3f})"
+    i = next((i for i, c in enumerate(cars) if at in c), None)
+    car = f'        ({at}, angle: {a + strng.choice((0.0, 3.14159)):.5f}, sprite: "police_car", parked: true),'
+    if i is None:
+        cars.append(car)
+    else:
+        cars[i] = re.sub(r'sprite: "\w+"', 'sprite: "police_car"', cars[i])
+print("police station at", doorway_cell(*station), "with", len(station_bays), "bays")
+
 # roof borders: each roof cell open to the sky gets its roof's _edge or _corner version on the
 # sides with no block beside it (a parapet on flat roofs, an eave on the others), turned or
 # mirrored to fit. Rows of tiles and metal ribs run east-west, so those roofs are only mirrored.
@@ -1389,6 +1416,23 @@ for sprite, (bx, bz) in shops.items():
                 reach.add(c)
                 todo.append(c)
     assert (24, 24) in reach, f"{sprite}: can't walk from the doorway to the middle of the city"
+# the police station: its desk sign, an open doorway onto the sidewalk, on foot from there to
+# the middle of the city, and two bays in front with police cars in them
+assert sum('sprite: "shop_police"' in o for o in objects) == 1, "not exactly one police desk"
+room, door = (bx * STEP + 3, bz * STEP + 3), doorway_cell(*station)
+front = (bx * STEP + RING[side](3)[0], bz * STEP + RING[side](3)[1])
+assert (room[0], 1, room[1]) not in blocks and (door[0], 1, door[1]) not in blocks, "the police station is walled up"
+assert top(*front) == tile(IDX["sidewalk"]) and (front[0], 1, front[1]) not in blocks, "no sidewalk in front of the police station"
+reach, todo = {front}, [front]
+while todo and (24, 24) not in reach:
+    x, z = todo.pop()
+    for a, b in SIDES.values():
+        c = (x + a, z + b)
+        if c not in reach and top(*c) not in (None, tile(IDX["water"])) and (c[0], 1, c[1]) not in blocks:
+            reach.add(c)
+            todo.append(c)
+assert (24, 24) in reach, "can't walk from the police station to the middle of the city"
+assert len(station_bays) == 2 and sum('"police_car", parked: true' in c for c in cars) == 2, "the police station's bays"
 print("islands:", "; ".join(f"{w}: " + ", ".join(f"{n} {c}" for n, c in sorted(p.items())) for w, p in sorted(parts.items())))
 focus = [sum(k[i] + 0.5 for k in blocks) / len(blocks) for i in (0, 2)]
 assert all(0 <= f < N for f in focus), f"the editor's focus (the middle of all blocks) {focus} is off the city's island"
