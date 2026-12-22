@@ -363,7 +363,6 @@ mod tests {
 
     #[test]
     fn weapon_bar_adds_merges_and_cycles() {
-        let kinds = |b: &WeaponBar| b.guns.iter().map(|g| (g.kind.as_str(), g.ammo)).collect::<Vec<_>>();
         let mut b = WeaponBar::default();
         assert!(b.held().is_none(), "fists");
         b.cycle(1);
@@ -373,7 +372,8 @@ mod tests {
         assert_eq!(b.add("smg", 90), 2);
         assert_eq!(b.selected, 1, "another gun doesn't replace the one in hand");
         assert_eq!(b.add("pistol", 10), 1);
-        assert_eq!(kinds(&b), [("pistol", 34), ("smg", 90)], "the same gun again: its ammo");
+        let kinds: Vec<_> = b.guns.iter().map(|g| (g.kind.as_str(), g.ammo)).collect();
+        assert_eq!(kinds, [("pistol", 34), ("smg", 90)], "the same gun again: its ammo");
         b.cycle(1);
         assert_eq!(b.held().unwrap().kind, "smg");
         b.cycle(1);
