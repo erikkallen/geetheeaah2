@@ -75,3 +75,13 @@ pub struct Punched {
 pub struct Busted {
     pub player: Entity,
 }
+
+/// A car knocked over map object `object` (an index into `Map::objects`; a trash can, a
+/// hydrant) while moving at `vel`. vehicles.rs has already set its `radius` to 0 (was `radius`)
+/// so nothing bumps into it any more; damage.rs shows it and puts the radius back after play.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Knocked {
+    pub object: usize,
+    pub radius: f32,
+    pub vel: Vec2,
+}

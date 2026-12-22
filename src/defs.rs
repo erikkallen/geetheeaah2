@@ -77,6 +77,11 @@ pub struct Damage {
     pub explode_radius: f32,
     /// Damage to a car right next to it, less further out.
     pub explode_damage: f32,
+    /// Crashes (`min_crash_speed` or faster) until a small flame: random in this range.
+    pub small_flame_hits: [u32; 2],
+    /// Crashes until a big flame, and the seconds from then until it explodes.
+    pub big_flame_hits: u32,
+    pub boom_after: f32,
 }
 
 /// Editor presets: picking the sprite fills the object brush with these.
@@ -91,6 +96,12 @@ pub struct ObjectDef {
     pub radius: f32,
     #[serde(default)]
     pub trunk: f32,
+    /// A car knocks it over instead of stopping, leaving this decal (texture name) behind.
+    #[serde(default)]
+    pub knock: Option<String>,
+    /// Water sprays out where it was knocked off (hydrants).
+    #[serde(default)]
+    pub spray: bool,
     /// Which defs file it came from ("objects", "decorations"...): the editor groups by it.
     #[serde(default)]
     pub group: String,
