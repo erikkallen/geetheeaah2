@@ -341,6 +341,7 @@ impl Map {
     }
 
     /// Whether a blocking object's radius covers (x, z) within `body` of height `y`.
+    #[cfg(test)]
     fn in_object(&self, x: f32, y: f32, z: f32, body: f32) -> bool {
         self.in_object_past(x, y, z, body, &|_| false)
     }
