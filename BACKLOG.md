@@ -16,15 +16,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Motorbikes drive around with no one on them: draw a rider on every motorbike with a driver (AI, police, the player), in the person's look (the player's `PlayerLook` sheet when it's you); 8-bit too.
   - Crashing breaks cars too easily: since the speed halving `min_crash_speed` is 0.5, so light bumps count as crash hits (6 hits = boom). Raise what counts as a crash (relative to the new speeds) and/or the hits needed, so ordinary city driving and parking bumps leave a car fine, a few real crashes dent and smoke it, and only a lot of hard crashes blow it up.
   - Turning is better but can be spicier: the player's cars steer quicker and a bit tighter (steer rate and max steer per vehicle), still controllable and still with drive-align and skids working.
-- `feat/more-missions` (`missions.rs`, `script.rs`, `assets/missions/`, `docs/missions.md`): a second mission chain with new kinds of jobs, as Lua scripts, plus the game functions they need.
-  - Get one specific car (not a type): the script spawns or picks a particular car (a named colour/kind, maybe with a plate or marker), the arrow shows it; only that car counts.
-  - Pick someone up and drop them elsewhere (a chauffeur job with a named person, not a taxi fare).
-  - Deliver things to people standing still: several people waiting at places; drive or walk to each and hand over a package; maybe on a timer.
-  - New functions as needed (e.g. `wait_enter(car)`, `give(person)`, a marker over a person or car), documented in docs/missions.md and tested headless.
 
 
 ## Done
 
+- `feat/more-missions`: Lola of the Pink Flamingo, a second chain that takes turns with Jake's on the phone: (1) steal her ex's one white sports car, (2) drive her singer Candy to the club, (3) deliver four packages to marked people, (4) steal Big Sal's ice-cream truck and sell from it; new Lua functions `wait_enter`, `wait_hand_over`, `mark`/`unmark`; a "marked job" hint.
 - `fix/slide-around`: the body is a circle that slides round objects (pushed to the edge of their circle), along walls and round corners, in sub-steps so nothing is passed at speed; one shared `common::slide` for the player, pedestrians and officers; the headless harness seeds `Rng`, which fixes a 1% flaky police test.
 - `feat/traffic-density`: `keep_traffic` keeps moving AI traffic around the player everywhere (target 24, at most one per 6 road cells; far cars reused, new ones out of view facing in; a weighted mix with more taxis; `assets/defs/traffic.json`); AI cars may steer past the player's full lock and follow the lane tighter: on a test grid, cars stuck over 3 s went from 14 to 7 of 56.
 - `feat/miami-look` (another session): a Miami / 80s restyle of every texture with one shared palette for both looks (`tools/textures/_palette.py`), redrawn walls, shops, cars and palms, beach umbrellas, 6 new cars, 9 pedestrian looks, neon glowing in its own colour at night, a turquoise sea through the day.
@@ -92,6 +88,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Lola: nothing reads the `garage:lola` unlock yet; delivery recipients wave like taxi fares; Candy has no look of her own; the club and delivery spots are random kerbs (no club building on the map).
 - The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
 - Day and night: no key to go back in time; see-through buildings get no window glow; the window-tile list and lamp-head positions are copied tables (update them if the atlas or lamp sprites change); street-light pools don't light cars or people.
 - audio.rs screeches the tyres on its own rule (over 1.2 cells/s sideways); it should use `tracks::marking`, so sharp corners and hard braking screech too. Tyre marks may look faint (width 0.035, opacity 0.75 in tracks.json).

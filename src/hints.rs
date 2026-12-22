@@ -217,6 +217,7 @@ fn watch(
     missions: Option<Res<crate::missions::Missions>>,
     shop: Option<Res<crate::shops::ShopMenu>>,
     garage: Option<Res<crate::garage::GarageMenu>>,
+    marks: Query<(), With<crate::missions::Mark>>,
 ) {
     let (busted, died) = (busted.read().count() > 0, died.read().any(|d| player.contains(d.entity)));
     if !settings.enabled {
@@ -233,6 +234,7 @@ fn watch(
         ("phone", missions.is_some_and(|m| m.waiting().is_some())),
         ("menu", menu),
         ("alarm", !alarms.is_empty()),
+        ("mark", !marks.is_empty()),
     ] {
         if now {
             hints.first(id);
