@@ -8,6 +8,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
+  - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
+  - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
+  - Data stays data: dialog text, prices and car values may stay in JSON/tables next to the script.
+  - Rewrite Jake's three missions and the taxi fares as scripts; remove the old `StepKind` machinery once nothing uses it.
+  - Errors show the script name and line; a broken script fails the mission, not the game.
+  - Tests: a headless test runs every mission script to the end with scripted events (within the test budget in AGENTS.md), plus tests for waiting, failure and errors.
 
 
 ## In progress
