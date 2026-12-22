@@ -40,8 +40,8 @@
         "handbrake_brake": 1.2,
         "height": 0.3,
         "step": 0.2,
-        "align": 1.0,
-        "align_angle": 0.44
+        "align": 3.5,
+        "align_angle": 0.61
       }
     },
     "sports": {

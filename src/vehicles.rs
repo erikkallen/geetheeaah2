@@ -414,7 +414,9 @@ mod app_tests {
     #[test]
     fn not_steering_on_a_road_lines_up() {
         let small = 10f32.to_radians();
-        assert!(run(Surface::Road, None, true, small, 240).0.abs() < 0.01, "10 degrees off: back in line");
+        assert!(run(Surface::Road, None, true, small, 60).0.abs() < 0.005, "10 degrees off: back in line within a second");
+        let wide = 30f32.to_radians();
+        assert!(run(Surface::Road, None, true, wide, 60).0.abs() < 0.01, "30 degrees off: back in line too");
         let turned = 40f32.to_radians();
         assert_eq!(run(Surface::Road, None, true, turned, 240).0, turned, "40 degrees: a real turn, kept");
         assert_eq!(run(Surface::Ground, None, true, small, 240).0, small, "off-road: free");
