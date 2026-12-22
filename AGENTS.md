@@ -35,6 +35,7 @@ Update this list when you start or finish something; one owner per file.
 - `fix/foot-speeds`: on-foot speed constants (`common.rs`, `pedestrians.rs`, `police.rs`), `player.rs` speed tests, `stamina.json`.
 - `fix/island-roads`: `tools/gen_map.py`, `assets/map.ron`, `src/checks/map_data.rs`.
 - `feat/traffic-density`: `traffic.rs`, `sim_area.rs`.
+- `feat/miami-look` (another session, started by the user): the Miami / 80s restyle: `assets/textures/`, `assets/textures_8bit/`, `assets/tiles*.png`, `tools/textures/`, `tools/gen_textures.py`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
