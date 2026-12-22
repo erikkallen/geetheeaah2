@@ -367,16 +367,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clock_cycles() {
+    fn clock_light_and_windows() {
         let mut t = TimeOfDay { hours: 23.0, day_minutes: 12.0, step: 1.0 };
         t.advance(60.0); // a real minute = 2 game hours
         assert!((t.hours - 1.0).abs() < 1e-4, "{}", t.hours);
         assert_eq!(clock_text(21.5), "21:30");
         assert_eq!(clock_text(0.0), "00:00");
         assert_eq!(clock_text(23.999), "23:59");
+        // (one test, not three: each test costs ~50 M instructions to start; AGENTS.md budget)
+        noon_looks_as_before_and_midnight_is_dark_blue();
+        only_window_glass_glows();
     }
 
-    #[test]
     fn noon_looks_as_before_and_midnight_is_dark_blue() {
         let start: DayNightDefs = crate::defs::settings(crate::defs::DEFS_DIR, "daynight.json", "daynight").unwrap();
         assert_eq!(light_at(start.start), DAY, "the default start looks like the game before day and night");
@@ -394,7 +396,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn only_window_glass_glows() {
         // a 2-slot-wide atlas row is enough: slot 11 is a wall tile, slot 3 (water) is not
         let slot = (ATLAS_TILE_PX + 2 * crate::map::ATLAS_GUTTER) as usize;
