@@ -18,6 +18,7 @@ mod daynight;
 mod garage;
 mod hints;
 mod hud;
+mod lola;
 mod map_data;
 mod on_foot;
 mod pickups;
