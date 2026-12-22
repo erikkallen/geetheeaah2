@@ -28,11 +28,19 @@
         { "name": "New shirt", "kind": "shirt", "wanted": 1, "price": 200 },
         { "name": "New cap", "kind": "cap", "wanted": 1, "price": 150 }
       ]
+    },
+    "police": {
+      "sprite": "shop_police",
+      "title": "POLICE",
+      "items": [
+        { "name": "Pay off a star", "kind": "pardon", "wanted": 1, "price": 500 }
+      ]
     }
   },
   "objects": {
     "shop_hospital": { "sprite": "shop_hospital", "size": 0.4, "lift": 0.02 },
     "shop_guns": { "extends": "shop_hospital", "sprite": "shop_guns" },
-    "shop_clothes": { "extends": "shop_hospital", "sprite": "shop_clothes" }
+    "shop_clothes": { "extends": "shop_hospital", "sprite": "shop_clothes" },
+    "shop_police": { "extends": "shop_hospital", "sprite": "shop_police" }
   }
 }

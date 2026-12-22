@@ -8,9 +8,10 @@
 //!
 //! Better guns are only on sale once their `unlock` is in `Missions::unlocked`. After WASTED the
 //! player wakes up at the shop with a `respawn_fee` (the hospital) and pays it, as far as their
-//! money goes. After BUSTED they are let go at the hospital too, for free: the map has no police
-//! building, and the hospital is the one place every map with shops has (police.rs takes the
-//! weapon and the stars, as before).
+//! money goes. After BUSTED they are let go outside the police station's door, for free
+//! (`police::station`; at the hospital on a map without one); police.rs takes the weapon and the
+//! stars. The station's front desk is a shop too: it takes money to drop a wanted star, but the
+//! officer at the desk sees whoever walks in (police.rs).
 
 use crate::AppState;
 use crate::character::{CAPS, PlayerLook, Rgb, SHIRTS};
@@ -44,7 +45,7 @@ impl Plugin for ShopsPlugin {
             // before toggle_play (Update) sees Esc, so closing the menu doesn't leave play mode
             .add_systems(PreUpdate, shop.after(InputSystems).run_if(in_state(AppState::Play)))
             // after player.rs / police.rs have put the player at the start spot (Stage::Deaths)
-            .add_systems(Update, wake_at_hospital.in_set(Stage::Effects))
+            .add_systems(Update, wake_up.in_set(Stage::Effects))
             .add_systems(Update, show_menu.in_set(Stage::Presentation));
     }
 }
@@ -61,6 +62,8 @@ pub enum Kind {
     /// A shirt or cap in the colour picked (`PlayerLook`).
     Shirt,
     Cap,
+    /// `wanted` stars fewer (the police desk); not sold while not wanted.
+    Pardon,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -163,6 +166,8 @@ pub fn buy(item: &ShopItem, defs: &Defs, b: &mut Buyer) -> Result<(), &'static s
             *(if item.kind == Kind::Shirt { &mut b.look.shirt } else { &mut b.look.cap }) = b.colour;
             b.wanted = b.wanted.saturating_sub(item.wanted);
         }
+        Kind::Pardon if b.wanted == 0 => return Err("You're not wanted"),
+        Kind::Pardon => b.wanted = b.wanted.saturating_sub(item.wanted),
     }
     b.money -= item.price;
     Ok(())
@@ -286,8 +291,8 @@ fn shop(
 }
 
 /// WASTED: wake up at the hospital (the shop with a `respawn_fee`) and pay for it. BUSTED: let go
-/// there, free.
-fn wake_at_hospital(
+/// outside the police station, free (at the hospital on a map without a station).
+fn wake_up(
     mut died: MessageReader<Died>,
     mut busted: MessageReader<Busted>,
     map: Res<MapRes>,
@@ -302,14 +307,16 @@ fn wake_at_hospital(
     if !wasted && !busted {
         return;
     }
-    let Some((at, fee)) = shops.hospital(&map.map) else { return };
+    let station = crate::police::station(&map.map).filter(|_| !wasted).map(|(desk, out)| desk + out * 2.0);
+    let hospital = shops.hospital(&map.map);
+    let Some(at) = station.or(hospital.map(|h| h.0)) else { return };
     p.pos = at;
     p.vy = 0.0;
-    if wasted {
+    if let (true, Some((_, fee))) = (wasted, hospital) {
         money.0 -= respawn_fee(money.0, fee);
     }
-    // no menu popping up on waking: step off the sign and on again for it
-    *menu = ShopMenu { dismissed: true, ..default() };
+    // no menu popping up on waking on the hospital's sign: step off and on again for it
+    *menu = ShopMenu { dismissed: station.is_none(), ..default() };
 }
 
 const MENU_TEXT: f32 = 24.0;
@@ -525,6 +532,8 @@ mod app_tests {
     const GUNS: Vec3 = Vec3::new(6.5, 1.0, 2.5);
     const AWAY: Vec3 = Vec3::new(4.5, 1.0, 6.5);
     const CLOTHES: Vec3 = Vec3::new(6.5, 1.0, 6.5);
+    /// The police desk, in a room open to the south (walls on the other three sides).
+    const DESK: Vec3 = Vec3::new(4.5, 1.0, 4.5);
 
     fn sign(at: Vec3, sprite: &str) -> Object {
         Object { pos: at.to_array(), angle: 0.0, sprite: sprite.into(), size: [0.4, 0.4], lift: 0.02, radius: 0.0, trunk: 0.0 }
@@ -537,7 +546,10 @@ mod app_tests {
                 map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 });
             }
         }
-        map.objects = vec![sign(HOSPITAL, "shop_hospital"), sign(GUNS, "shop_guns"), sign(CLOTHES, "shop_clothes")];
+        for [x, z] in [[4, 3], [3, 4], [5, 4]] {
+            map.blocks.insert([x, 1, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 });
+        }
+        map.objects = vec![sign(HOSPITAL, "shop_hospital"), sign(GUNS, "shop_guns"), sign(CLOTHES, "shop_clothes"), sign(DESK, crate::police::STATION_SIGN)];
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
@@ -631,14 +643,23 @@ mod app_tests {
     }
 
     #[test]
-    fn busted_lets_you_go_at_the_hospital_for_free() {
+    fn busted_lets_you_go_outside_the_police_station_for_free() {
         let (mut app, player) = app();
         app.world_mut().resource_mut::<Money>().0 = 1000;
         app.world_mut().write_message(Busted { player });
         app.update();
-        assert_eq!(app.world().get::<Player>(player).unwrap().pos, HOSPITAL);
+        assert_eq!(app.world().get::<Player>(player).unwrap().pos, DESK + Vec3::Z * 2.0, "outside its door, on the open side");
         assert_eq!(money(&app), 1000, "no hospital bill");
         assert_eq!(app.world().resource::<ShopMenu>().sign, None, "no menu either");
+        // the desk: a star off for money, nothing to pay off when not wanted
+        app.world_mut().resource_mut::<Wanted>().level = 2;
+        walk_to(&mut app, player, DESK);
+        tap(&mut app, KeyCode::Enter);
+        let price = app.world().resource::<ShopDefs>().0["police"].items[0].price;
+        assert_eq!((money(&app), app.world().resource::<Wanted>().level), (1000 - price, 1));
+        app.world_mut().resource_mut::<Wanted>().level = 0;
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!(app.world().resource::<ShopMenu>().message, "You're not wanted");
     }
 
     #[test]
