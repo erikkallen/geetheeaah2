@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 9] = [
+const SCENARIOS: [&str; 10] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -51,6 +51,9 @@ const SCENARIOS: [&str; 9] = [
     // with its buttons' actions and a name typed, Enter: the player's sprite has the look and
     // the name is kept; opened again, Skip gives the default look and "Sam"
     "character",
+    // a parked taxi beside the player with its alarm going: only its headlights and indicators
+    // glow orange (screenshot), the car itself keeps its colours
+    "alarm",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -61,6 +64,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("decorations", "plain"),
     ("perf-town", "town"),
     ("character", "plain"),
+    ("alarm", "plain"),
 ];
 
 #[derive(Resource)]
@@ -134,6 +138,7 @@ impl Plugin for ScenarioPlugin {
                     decorations.run_if(is("decorations")),
                     decorations_map.run_if(is("decorations-map")),
                     eight_bit.run_if(is("8bit")),
+                    alarm.run_if(is("alarm")),
                     wrap_up,
                 )
                     .chain()
@@ -252,6 +257,35 @@ fn hud(
     } else if loaded || scenario.clock(&time) > SETTLE {
         let t = scenario.clock(&time);
         scenario.finish(&time, loaded, format!("pistol icon {pistol_icon}, health icon {health_icon} after {t:.1} s"));
+    }
+}
+
+/// A taxi with its alarm held on (in the lit half of a blink); done once its texture is loaded
+/// and its lights show.
+fn alarm(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    player: Single<&Player>,
+    assets: Res<AssetServer>,
+    lamps: Query<(&crate::car_lights::Lamp, &Visibility)>,
+    cam: Single<&Transform, With<Camera3d>>,
+    mut car: Local<Option<Entity>>,
+) {
+    let Some(e) = *car else {
+        let pos = player.pos + Vec3::new(0.6, 0.0, 0.0);
+        let spawn = crate::map::CarSpawn { pos: pos.into(), angle: 0.0, sprite: "car_yellow".into(), parked: true, driver: false };
+        *car = Some(crate::vehicles::spawn_car(&mut commands, spawn));
+        return;
+    };
+    commands.entity(e).insert(crate::alarms::Alarm(1.1));
+    let lit = lamps.iter().filter(|(_, v)| **v != Visibility::Hidden).count();
+    let loaded = ["textures/car_yellow.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p)));
+    // the camera eases down from the editor's height to the player's
+    let close = cam.translation.y - player.pos.y < 6.5;
+    if (loaded && lit > 0 && close) || scenario.clock(&time) > SETTLE {
+        let t = scenario.clock(&time);
+        scenario.finish(&time, lit > 0, format!("{lit} lamps lit after {t:.1} s"));
     }
 }
 

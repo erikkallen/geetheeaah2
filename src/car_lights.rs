@@ -21,9 +21,12 @@ use std::collections::HashMap;
 pub const BLINK: f32 = 0.25;
 /// Seconds per roof light flash.
 const FLASH: f32 = 0.15;
-/// A glow's size in sprite pixels (128 = a cell): a little bigger than the lamp drawn.
-const GLOW: Vec2 = Vec2::new(6.0, 4.0);
-const ROOF_GLOW: Vec2 = Vec2::new(8.0, 5.0);
+/// A glow's size in sprite pixels (128 = a cell): bigger than the lamp drawn, so it reads at
+/// the play camera's height.
+const GLOW: Vec2 = Vec2::new(9.0, 7.0);
+const ROOF_GLOW: Vec2 = Vec2::new(10.0, 8.0);
+/// Corners of a glow's round shape.
+const SIDES: u32 = 10;
 /// Above the car's sprite.
 const LIFT: f32 = 0.005;
 
@@ -76,7 +79,7 @@ struct LampAssets {
     materials: HashMap<&'static str, Handle<StandardMaterial>>,
 }
 
-/// The colours, as unlit glows added on top of what's below.
+/// The colours (unlit, a little see-through).
 const COLOURS: [(&str, [f32; 3]); 7] = [
     ("head", [1.0, 0.95, 0.7]),
     ("tail", [0.45, 0.02, 0.02]),
@@ -105,7 +108,7 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
         if assets.materials.is_empty() {
             let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
             for (name, [r, g, b]) in COLOURS {
-                let m = StandardMaterial { base_color: Color::srgb(r, g, b), unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() };
+                let m = StandardMaterial { base_color: Color::srgba(r, g, b, 0.85), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() };
                 assets.materials.insert(name, materials.add(m));
             }
         }
@@ -142,17 +145,21 @@ fn material(lamp: Lamp, alt: bool) -> &'static str {
     }
 }
 
-/// One mesh of glow quads (`size` sprite px) at `points` of a sprite (see `Parts`), in the car's
-/// space (front is -z, as `sprite::quad`).
+/// One mesh of round glows (`size` sprite px across) at `points` of a sprite (see `Parts`), in
+/// the car's space (front is -z, as `sprite::quad`).
 fn glows(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
-    let (x, z) = (size.x / 256.0, size.y / 256.0);
+    let r = size / 256.0;
     let mut pos = Vec::new();
     let mut idx = Vec::new();
-    for (i, &p) in points.iter().enumerate() {
+    for &p in points {
         let o = Parts::offset(p, car);
-        pos.extend([[o.x - x, 0.0, -o.y + z], [o.x + x, 0.0, -o.y + z], [o.x + x, 0.0, -o.y - z], [o.x - x, 0.0, -o.y - z]]);
-        let b = i as u32 * 4;
-        idx.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+        let b = pos.len() as u32;
+        pos.push([o.x, 0.0, -o.y]);
+        for k in 0..SIDES {
+            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+            pos.push([o.x + r.x * a.cos(), 0.0, -o.y + r.y * a.sin()]);
+            idx.extend([b, b + 1 + k, b + 1 + (k + 1) % SIDES]);
+        }
     }
     let n = pos.len();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
