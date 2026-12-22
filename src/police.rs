@@ -72,7 +72,7 @@ const DESPAWN_FAR: f32 = 25.0;
 /// Police cars patrolling (with the traffic AI) while you're not wanted.
 const PATROL_CARS: usize = 3;
 /// A cop sees a crime this far away (cells), with nothing in between...
-const SIGHT: f32 = 8.0;
+pub(crate) const SIGHT: f32 = 8.0;
 /// ...looking from this high above their feet (or the car's wheels) to as high above the crime.
 const EYE: f32 = 0.3;
 /// Below this speed (cells per second) a car counts as stopped.
@@ -105,7 +105,7 @@ const STALL_PROGRESS: f32 = 0.5;
 const STALLED_SECS: f32 = 3.0;
 const STALLED_RANGE: f32 = 10.0;
 /// Officers on foot: as fast as you walk, so only running gets you away.
-const OFFICER_SPEED: f32 = WALK_SPEED;
+pub(crate) const OFFICER_SPEED: f32 = WALK_SPEED;
 /// Punches to knock one out for good (bullets and cars kill at once).
 const OFFICER_HEALTH: f32 = 5.0 * crate::melee::PUNCH_DAMAGE;
 /// An officer this close to you on foot (feet to feet, same level) for `BUST_ON_FOOT_SECS` busts you.
@@ -665,17 +665,32 @@ fn get_out(
             Some(spot.with_y(map.map.ground_at(spot.x, spot.y, spot.z, PERSON_HEIGHT, PERSON_STEP)?))
         });
         for pos in doors.take(crew(wanted.level)) {
-            commands.spawn((
-                InPlay,
-                Mesh3d(looks.frames[0].clone()),
-                MeshMaterial3d(looks.walk.clone()),
-                sprite::transform(pos, c.heading, 0.03),
-                Pedestrian { pos, heading: c.heading, turn_in: 0.0, look: 0 },
-                Health::new(OFFICER_HEALTH),
-                Officer { car: e, walked: 0.0, shoot_in: rng.range(0.3, SHOOT_EVERY), search: None },
-            ));
+            commands.spawn(officer(&looks, pos, c.heading, e, rng.range(0.3, SHOOT_EVERY)));
         }
     }
+}
+
+/// An officer on foot at `pos`, out of police car `car`, first shot in `shoot_in` s.
+fn officer(looks: &OfficerLooks, pos: Vec3, heading: f32, car: Entity, shoot_in: f32) -> impl Bundle {
+    (
+        InPlay,
+        Mesh3d(looks.frames[0].clone()),
+        MeshMaterial3d(looks.walk.clone()),
+        sprite::transform(pos, heading, 0.03),
+        Pedestrian { pos, heading, turn_in: 0.0, look: 0 },
+        Health::new(OFFICER_HEALTH),
+        Officer { car, walked: 0.0, shoot_in, search: None },
+    )
+}
+
+/// For scenarios: an officer on foot at `pos`, out of police car `car` (which then waits for them).
+pub fn spawn_officer(commands: &mut Commands, pos: Vec3, heading: f32, car: Entity) -> Entity {
+    let e = commands.spawn_empty().id();
+    commands.queue(move |world: &mut World| {
+        let bundle = officer(world.resource::<OfficerLooks>(), pos, heading, car, SHOOT_EVERY);
+        world.entity_mut(e).insert(bundle);
+    });
+    e
 }
 
 /// One step of `dist` along `heading` from `pos`, if a person can go there: floor (no wall, no

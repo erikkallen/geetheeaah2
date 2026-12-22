@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 31] = [
+const SCENARIOS: [&str; 35] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -121,6 +121,17 @@ const SCENARIOS: [&str; 31] = [
     "perf-big",
     // the same on the "town" test map (96x96 cells, nothing random spawned)
     "perf-town",
+    // wanted 1 on the long road, an officer on foot 1.5 cells behind: walking away the gap
+    // doesn't grow; running it does, out of their sight before the stamina is gone
+    "outrun-foot",
+    // running in a small circle: the stamina (and its HUD bar) runs dry after max / drain s,
+    // then only walking with Shift held, running again once some is back; standing, it fills up
+    "stamina",
+    // run dry, then onto a pill: the stamina is back by the pill's amount and the pill is gone
+    "pill",
+    // a pedestrian fleeing 1.5 cells ahead on the long road: running after them, the player
+    // catches up and punches them
+    "catch",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -148,6 +159,10 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("crash-damage", "plain"),
     ("knock-over", "plain"),
     ("perf-town", "town"),
+    ("outrun-foot", "strip"),
+    ("stamina", "plain"),
+    ("pill", "plain"),
+    ("catch", "strip"),
 ];
 
 #[derive(Resource)]
@@ -210,6 +225,13 @@ impl Plugin for ScenarioPlugin {
             .add_systems(
                 Update,
                 (escape_hidden.run_if(|s: Res<Scenario>| s.name.starts_with("escape-") && s.name != "escape-drive"), escape_drive.run_if(is("escape-drive")), crash_damage.run_if(is("crash-damage")), knock_over.run_if(is("knock-over")))
+                    .after(Stage::Presentation)
+                    .before(wrap_up)
+                    .run_if(in_state(AppState::Play)),
+            )
+            .add_systems(
+                Update,
+                (outrun_foot.run_if(is("outrun-foot")), stamina.run_if(is("stamina")), pill.run_if(is("pill")), catch.run_if(is("catch")))
                     .after(Stage::Presentation)
                     .before(wrap_up)
                     .run_if(in_state(AppState::Play)),
@@ -2252,5 +2274,260 @@ fn parking_ai(
                 scenario.finish(&time, false, format!("20 s after pulling out: {:.1} cells from the bay, on the road: {on_road}", pos.distance(at)));
             }
         }
+    }
+}
+
+/// Where the stamina scenarios start on the long road (strip): beside it, facing east.
+const STRIP_START: Vec3 = Vec3::new(20.5, 1.0, 1.5);
+
+#[derive(Default)]
+struct Outrun {
+    step: u32,
+    since: f32,
+    officer: Option<Entity>,
+    /// Widest gap while walking.
+    walk_gap: f32,
+}
+
+/// Walk away from an officer on foot (the gap stays), then run (it grows out of sight).
+#[allow(clippy::too_many_arguments)]
+fn outrun_foot(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut wanted: ResMut<Wanted>,
+    mut busted: MessageReader<Busted>,
+    player: Single<(&mut Player, &crate::player::Stamina)>,
+    officers: Query<&Pedestrian, With<Officer>>,
+    mut test: Local<Outrun>,
+) {
+    let t = scenario.clock(&time);
+    let (mut p, stamina) = player.into_inner();
+    if busted.read().count() > 0 {
+        return scenario.finish(&time, false, format!("busted at step {} after {t:.1} s", test.step));
+    }
+    let east = std::f32::consts::FRAC_PI_2;
+    if test.step == 0 {
+        let cop = spawn_car(&mut commands, CarSpawn { pos: (STRIP_START - Vec3::X * 10.0 + Vec3::Z * 2.0).into(), angle: east, sprite: "police_car".into(), parked: true, driver: false });
+        commands.entity(cop).insert(Police::default());
+        test.officer = Some(crate::police::spawn_officer(&mut commands, STRIP_START - Vec3::X * 1.5, east, cop));
+        (p.pos, p.heading, wanted.level) = (STRIP_START, east, 1);
+        keys.press(KeyCode::KeyW);
+        (test.step, test.since) = (1, t);
+        scenario.log("wanted 1, an officer on foot 1.5 cells behind: walking east");
+        return;
+    }
+    let Some(o) = test.officer.and_then(|e| officers.get(e).ok()) else { return };
+    let gap = p.pos.x - o.pos.x;
+    let since = t - test.since;
+    match test.step {
+        1 => {
+            test.walk_gap = test.walk_gap.max(gap);
+            if since > 8.0 {
+                scenario.log(&format!("walked 8 s: gap {gap:.2}, at most {:.2}", test.walk_gap));
+                if test.walk_gap > 1.8 {
+                    return scenario.finish(&time, false, format!("got away walking: gap up to {:.2}", test.walk_gap));
+                }
+                keys.press(KeyCode::ShiftLeft);
+                (test.step, test.since) = (2, t);
+            }
+        }
+        _ => {
+            if gap > crate::police::SIGHT + 0.5 {
+                keys.release_all();
+                let ok = stamina.left < stamina.max;
+                return scenario.finish(&time, ok, format!("ran {since:.1} s: {gap:.1} cells ahead, out of sight (stamina {:.0}/{:.0})", stamina.left, stamina.max));
+            }
+            if since > 20.0 {
+                scenario.finish(&time, false, format!("still only {gap:.1} cells ahead after 20 s of running (stamina {:.0})", stamina.left));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct StaminaTest {
+    step: u32,
+    since: f32,
+    last: Option<Vec3>,
+    /// Path walked and seconds since the speed was last measured.
+    path: f32,
+    window: f32,
+}
+
+/// Run in a small circle until the stamina is gone; walk; run again; stand until it is full.
+#[allow(clippy::too_many_arguments)]
+fn stamina(
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    defs: Res<crate::player::StaminaDefs>,
+    player: Single<(&mut Player, &crate::player::Stamina)>,
+    hud: Single<&Node, With<crate::hud::HudStamina>>,
+    mut test: Local<StaminaTest>,
+) {
+    use crate::common::{RUN_SPEED, WALK_SPEED};
+    let t = scenario.clock(&time);
+    let (mut p, s) = player.into_inner();
+    let n = defs.player;
+    if t > 60.0 {
+        return scenario.finish(&time, false, format!("stuck at step {} (stamina {:.0})", test.step, s.left));
+    }
+    // the speed over the last half second (the circle is wide enough for steps to be straight)
+    let step = test.last.map_or(0.0, |l| l.xz().distance(p.pos.xz()));
+    test.last = Some(p.pos);
+    test.path += step;
+    test.window += time.delta_secs();
+    let speed = (test.window >= 0.5).then(|| {
+        let v = test.path / test.window;
+        (test.path, test.window) = (0.0, 0.0);
+        v
+    });
+    let since = t - test.since;
+    let bar = match hud.width {
+        Val::Percent(w) => w,
+        _ => -1.0,
+    };
+    match test.step {
+        0 => {
+            p.pos = Vec3::new(8.5, 1.0, 8.5);
+            keys.press(KeyCode::KeyW);
+            keys.press(KeyCode::ShiftLeft);
+            keys.press(KeyCode::KeyA);
+            (test.step, test.since) = (1, t);
+            scenario.log("running in a circle");
+        }
+        1 => {
+            if let Some(v) = speed.filter(|_| since < 3.0 && !s.spent)
+                && (v - RUN_SPEED).abs() > 0.1
+            {
+                return scenario.finish(&time, false, format!("running at {v:.2}, not {RUN_SPEED}"));
+            }
+            if s.spent {
+                let expected = n.max / n.drain;
+                scenario.log(&format!("stamina gone after {since:.1} s of running (expected {expected:.1}); bar {bar:.0}%"));
+                if (since - expected).abs() > 0.5 || bar > 1.0 {
+                    return scenario.finish(&time, false, format!("ran {since:.1} s, expected {expected:.1}; bar {bar:.0}%"));
+                }
+                (test.step, test.since) = (2, t);
+                (test.path, test.window) = (0.0, 0.0);
+            }
+        }
+        2 => {
+            // Shift still held: walking only, until `run_again` is back
+            if let Some(v) = speed.filter(|_| s.spent)
+                && (v - WALK_SPEED).abs() > 0.1
+            {
+                return scenario.finish(&time, false, format!("out of stamina but going {v:.2}, not {WALK_SPEED}"));
+            }
+            if !s.spent {
+                let expected = n.run_again / n.regen;
+                scenario.log(&format!("running again after {since:.1} s (expected {expected:.1})"));
+                if (since - expected).abs() > 0.5 {
+                    return scenario.finish(&time, false, format!("ran again after {since:.1} s, expected {expected:.1}"));
+                }
+                keys.release_all();
+                (test.step, test.since) = (3, t);
+            }
+        }
+        _ => {
+            if s.left >= s.max {
+                let expected = (n.max - n.run_again) / n.regen;
+                let ok = (since - expected).abs() < 1.0 && (bar - 100.0).abs() < 0.01;
+                return scenario.finish(&time, ok, format!("standing: full again after {since:.1} s (expected about {expected:.1}), bar {bar:.0}%"));
+            }
+            if since > 30.0 {
+                scenario.finish(&time, false, format!("standing 30 s: stamina only {:.0}", s.left));
+            }
+        }
+    }
+}
+
+/// Out of stamina, step onto a pill: it gives its amount back and is gone. A second pill
+/// stays in view for the screenshot.
+#[allow(clippy::too_many_arguments)]
+fn pill(
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut map: ResMut<MapRes>,
+    defs: Res<crate::player::StaminaDefs>,
+    player: Single<(&mut Player, &mut crate::player::Stamina)>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Visibility)>,
+    mut test: Local<(u32, f32, f32, usize)>,
+) {
+    let t = scenario.clock(&time);
+    let (mut p, mut s) = player.into_inner();
+    let (step, since) = (test.0, t - test.1);
+    if t > 20.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step}"));
+    }
+    let size = 0.2;
+    let object = |at: Vec3| crate::map::Object { pos: at.into(), angle: 0.0, sprite: defs.pill.sprite.clone(), size: [size, size], lift: 0.0, radius: 0.0, trunk: 0.0 };
+    match step {
+        0 => {
+            p.pos = Vec3::new(8.5, 1.0, 8.5);
+            p.heading = std::f32::consts::FRAC_PI_2;
+            test.3 = map.map.objects.len();
+            map.map.objects.push(object(p.pos + Vec3::X));
+            map.map.objects.push(object(p.pos + Vec3::new(0.6, 0.0, -0.4)));
+            map.generation += 1;
+            *test = (1, t, 0.0, test.3);
+        }
+        // give the textures a moment, run dry, then step onto the first pill
+        1 if since > 1.5 => {
+            (s.left, s.spent) = (0.0, true);
+            p.pos += Vec3::X;
+            *test = (2, t, s.left, test.3);
+        }
+        2 if since > 0.3 => {
+            let before = test.2;
+            let hidden = sprites.iter().any(|(o, v)| o.0 == test.3 && *v == Visibility::Hidden);
+            // a bit refills by itself meanwhile
+            let regen = defs.player.regen * (since + 0.1);
+            let got = s.left - before;
+            scenario.log(&format!("stamina {before:.0} -> {:.0} (pill {}), pill sprite hidden {hidden}", s.left, defs.pill.amount));
+            p.pos -= Vec3::X; // back beside the other pill for the screenshot
+            let ok = got >= defs.pill.amount && got <= defs.pill.amount + regen && hidden && !s.spent;
+            scenario.finish(&time, ok, format!("the pill gave {got:.0} stamina (amount {}), sprite gone {hidden}", defs.pill.amount));
+        }
+        _ => {}
+    }
+}
+
+/// Run after a fleeing pedestrian (holding the punch key) until a punch lands on them.
+#[allow(clippy::too_many_arguments)]
+fn catch(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut punched: MessageReader<crate::events::Punched>,
+    player: Single<(&mut Player, &crate::player::Stamina)>,
+    pedestrians: Query<&Pedestrian>,
+    mut test: Local<(Option<Entity>, f32)>,
+) {
+    let t = scenario.clock(&time);
+    let (mut p, s) = player.into_inner();
+    let Some(ped) = test.0 else {
+        let east = std::f32::consts::FRAC_PI_2;
+        (p.pos, p.heading) = (STRIP_START, east);
+        let e = spawn_pedestrian(&mut commands, STRIP_START + Vec3::X * 1.5, east);
+        commands.entity(e).insert(Panic { from: STRIP_START.xz(), left: 60.0 });
+        *test = (Some(e), t);
+        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::ShiftLeft);
+        keys.press(crate::weapons::FIRE_KEY);
+        scenario.log("a pedestrian flees 1.5 cells ahead: running after them");
+        return;
+    };
+    let since = t - test.1;
+    let gap = pedestrians.get(ped).map_or(f32::NAN, |o| o.pos.xz().distance(p.pos.xz()));
+    if punched.read().any(|h| h.target == ped) {
+        keys.release_all();
+        return scenario.finish(&time, true, format!("caught and punched after {since:.1} s of running (stamina {:.0}/{:.0})", s.left, s.max));
+    }
+    if since > 15.0 {
+        scenario.finish(&time, false, format!("not caught in 15 s: {gap:.2} cells ahead (stamina {:.0})", s.left));
     }
 }

@@ -1,0 +1,9 @@
+{
+  "stamina": {
+    "player": { "max": 100, "drain": 8, "regen": 10, "run_again": 30 },
+    "pill": { "sprite": "pill", "amount": 60, "respawn": 30 }
+  },
+  "objects": {
+    "pill": { "extends": "gun_pistol", "sprite": "pill" }
+  }
+}

@@ -1,4 +1,4 @@
-//! The heads-up display in play mode: health bar, armor bar (while wearing any), wanted stars
+//! The heads-up display in play mode: health bar, armor bar (while wearing any), stamina bar, wanted stars
 //! (while wanted; blinking while the police are losing track) and money (top left), the weapon and its ammo (top right), speed while driving
 //! (bottom right) and a big "WASTED" when the player dies.
 //!
@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::common::{Armor, Car, Driving, Health, InPlay, Money, Player, Wanted, Weapon};
 use crate::defs::{Defs, PickupKind};
 use crate::events::{Busted, Died};
+use crate::player::{Stamina, StaminaDefs};
 use crate::schedule::Stage;
 use bevy::prelude::*;
 
@@ -26,6 +27,10 @@ const BAR_EMPTY: Color = Color::srgb(0.25, 0.05, 0.05);
 const BAR_FULL: Color = Color::srgb(0.85, 0.15, 0.15);
 const ARMOR_EMPTY: Color = Color::srgb(0.08, 0.12, 0.25);
 const ARMOR_FULL: Color = Color::srgb(0.35, 0.55, 0.95);
+const STAMINA_EMPTY: Color = Color::srgb(0.15, 0.2, 0.05);
+const STAMINA_FULL: Color = Color::srgb(0.75, 0.9, 0.2);
+/// Run dry and not yet back to running.
+const STAMINA_SPENT: Color = Color::srgb(0.9, 0.45, 0.1);
 const MONEY_COLOR: Color = Color::srgb(0.55, 0.9, 0.5);
 /// On-screen size of an icon (the textures are 64x64).
 const ICON: f32 = 32.0;
@@ -64,6 +69,10 @@ pub struct HudArmorRow;
 #[derive(Component)]
 pub struct HudArmor;
 
+/// The stamina part of its bar; its width is the share left, orange while run dry.
+#[derive(Component)]
+pub struct HudStamina;
+
 /// The money text, e.g. "$ 1,250".
 #[derive(Component)]
 pub struct HudMoney;
@@ -94,7 +103,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_hud)
-            .add_systems(Update, (health, armor, money, stars, weapon, speed, message).in_set(Stage::Presentation));
+            .add_systems(Update, (health, armor, stamina, money, stars, weapon, speed, message).in_set(Stage::Presentation));
     }
 }
 
@@ -141,7 +150,7 @@ fn kind_icon(defs: &Defs, kind: PickupKind, fallback: &str) -> String {
     icon_path(icon.unwrap_or(fallback))
 }
 
-fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>) {
+fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, pill: Res<StaminaDefs>) {
     // top left: health bar, armor bar, the wanted stars and money under it
     commands.spawn((
         InPlay,
@@ -162,6 +171,7 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>) 
                 Node { display: Display::None, ..default() },
                 children![icon_row(icon_node(assets.load(kind_icon(&defs, PickupKind::Armor, "icon_armor"))), bar(HudArmor, ARMOR_EMPTY, ARMOR_FULL))],
             ),
+            icon_row(icon_node(assets.load(icon_path(&pill.pill.sprite))), bar(HudStamina, STAMINA_EMPTY, STAMINA_FULL)),
             (
                 HudStars,
                 Text::new(""),
@@ -259,6 +269,12 @@ fn armor(player: Query<Option<&Armor>, With<Player>>, mut row: Query<&mut Node, 
     let share = a.map_or(0.0, |a| (a.points / a.max).clamp(0.0, 1.0));
     row.display = if share > 0.0 { Display::Flex } else { Display::None };
     bar.width = percent(100.0 * share);
+}
+
+fn stamina(player: Query<&Stamina, With<Player>>, mut bar: Query<(&mut Node, &mut BackgroundColor), With<HudStamina>>) {
+    let (Ok(s), Ok((mut bar, mut colour))) = (player.single(), bar.single_mut()) else { return };
+    bar.width = percent(100.0 * (s.left / s.max).clamp(0.0, 1.0));
+    colour.0 = if s.spent { STAMINA_SPENT } else { STAMINA_FULL };
 }
 
 fn money(money: Res<Money>, mut text: Query<&mut Text, With<HudMoney>>) {
