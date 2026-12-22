@@ -34,7 +34,6 @@ Update this list when you start or finish something; one owner per file.
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
 - `feat/skids-and-tracks`: `vehicles.rs`, `tracks.rs` (new), `camera.rs` (speed zoom).
 - `feat/day-night`: `daynight.rs` (new), the sun and lights in `editor.rs`/`world.rs` where they are set up, street lights and windows.
-- `feat/sound`: `audio.rs` (new), `assets/sounds/`, its generator.
 - `fix/foot-speeds`: on-foot speed constants (`common.rs`, `pedestrians.rs`, `police.rs`), `player.rs` speed tests, `stamina.json`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
