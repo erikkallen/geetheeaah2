@@ -1254,35 +1254,6 @@ fn decorations_map(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::decoration_problems;
-    use crate::map::{Block, FULL, Map, Object, Surface};
-
-    #[test]
-    fn a_decoration_across_a_corridor_cuts_it() {
-        // a corridor 2 cells wide (z = 1..3) between walls
-        let mut map = Map::default();
-        let block = Block { corners: [FULL; 4], faces: [None; 5], collides: true, surface: Surface::Ground, flow: 0 };
-        for x in -1..4 {
-            for z in 0..4 {
-                map.blocks.insert([x, 0, z], block);
-            }
-            map.blocks.insert([x, 1, 0], block);
-            map.blocks.insert([x, 1, 3], block);
-        }
-        let bin = |radius| Object { pos: [1.5, 1.0, 2.0], angle: 0.0, sprite: "bin".into(), size: [0.1, 0.1], lift: 0.1, radius, trunk: 0.0 };
-        let sprites = ["bin".to_string()].into();
-        map.objects.push(bin(0.05));
-        let problems = decoration_problems(&map, &sprites).3;
-        assert!(problems.is_empty(), "a small bin leaves room: {problems:?}");
-        map.objects[0] = bin(0.95);
-        map.objects_changed();
-        let problems = decoration_problems(&map, &sprites).3;
-        assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
-    }
-}
-
 /// What `pickups_map` saw: the pickup sprites' heights at the first look, and when.
 #[derive(Default)]
 struct BobTest {

@@ -1138,3 +1138,38 @@ fn tile_rect(index: u16) -> egui::Rect {
     let (c, r) = ((index as u32 % ATLAS_TILES) as f32, (index as u32 / ATLAS_TILES) as f32);
     egui::Rect::from_min_max(egui::pos2(c / n, r / n), egui::pos2((c + 1.0) / n, (r + 1.0) / n))
 }
+
+/// For headless tests (src/checks): an editor looking at `focus` on level 0, so play starts there.
+#[cfg(test)]
+pub fn test_editor(focus: Vec3) -> Editor {
+    Editor {
+        mode: Mode::Build,
+        level: 0,
+        tool: BuildTool::Place,
+        shape: ShapeKind::Box,
+        ramp_dir: Dir::North,
+        walls: true,
+        shared: true,
+        corner_marker: None,
+        brush: ObjectBrush { sprite: String::new(), size: 0.0, lift: 0.0, radius: 0.0, trunk: 0.0, angle: 0.0, random_turn: false },
+        sprites: Vec::new(),
+        sprite_tex: Vec::new(),
+        search: String::new(),
+        tile: Tile::default(),
+        apply: Apply::Face,
+        clear: false,
+        collides: true,
+        surface: Surface::Ground,
+        hide_above: false,
+        textures: true,
+        focus,
+        distance: 25.0,
+        yaw: 0.0,
+        pitch: 0.0,
+        hover: None,
+        place: None,
+        status: String::new(),
+        atlas: Handle::default(),
+        atlas_tex: None,
+    }
+}

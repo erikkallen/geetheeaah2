@@ -23,6 +23,8 @@ mod pickups;
 mod player;
 mod police;
 mod scenario;
+#[cfg(test)]
+mod checks;
 mod schedule;
 mod sprite;
 mod traffic;

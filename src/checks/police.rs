@@ -1,0 +1,152 @@
+//! The police: turning up, busting, shooting, witnesses, losing them.
+
+use super::*;
+use crate::common::{Car, Driver, Health, RespawnPoint, Wanted};
+use crate::events::{Crime, CrimeKind, ShotFired};
+use crate::police::{Officer, Police, set_unseen};
+
+/// A police car with its crew in it, standing still.
+fn police_car(game: &mut Game, pos: Vec3, angle: f32) -> Entity {
+    let car = game.car("police_car", pos, angle, true);
+    game.world().entity_mut(car).insert((Police::default(), Driver));
+    car
+}
+
+fn nearest_police(game: &mut Game) -> f32 {
+    let p = game.player_pos();
+    let cars = game.all::<Police>();
+    cars.iter().map(|&c| game.get::<Car>(c).pos.xz().distance(p.xz())).fold(f32::INFINITY, f32::min)
+}
+
+/// was `police`: wanted 2, standing on the sidewalk: police cars turn up and drive up.
+#[test]
+fn wanted_brings_police_cars() {
+    let mut game = Game::new(maps::plain());
+    game.place(Vec3::new(8.5, 1.0, 15.5));
+    game.res_mut::<Wanted>().level = 2;
+    let close = game.until(15.0, |g| nearest_police(g) < 2.0);
+    let n = game.all::<Police>().len();
+    assert!(close, "{n} police cars, the nearest {:.1} cells away after 15 s", nearest_police(&mut game));
+}
+
+/// was `busted`: wanted 1 with a police car stopped beside you: busted, home, not wanted.
+#[test]
+fn a_police_car_beside_you_busts_you() {
+    let mut game = Game::new(maps::plain());
+    let home = game.res::<RespawnPoint>().0;
+    game.place(Vec3::new(8.5, 1.0, 15.5));
+    police_car(&mut game, Vec3::new(8.5, 1.0, 16.1), std::f32::consts::FRAC_PI_2);
+    game.res_mut::<Wanted>().level = 1;
+    game.record::<crate::events::Busted>();
+    let busted = game.until(10.0, |g| !g.seen::<crate::events::Busted>().is_empty());
+    assert!(busted, "not busted in 10 s (wanted {})", game.wanted());
+    assert_eq!(game.wanted(), 0);
+    assert!(game.player_pos().distance(home) < 0.01, "not sent home: {}", game.player_pos());
+}
+
+/// was `police-shoot`: at wanted 4 an officer on foot shoots you.
+#[test]
+fn officers_shoot_from_four_stars() {
+    let mut game = Game::new(maps::plain());
+    game.record::<ShotFired>();
+    game.place(Vec3::new(8.5, 1.0, 10.5));
+    let car = police_car(&mut game, Vec3::new(3.5, 1.0, 16.5), 0.0);
+    let officer = crate::police::spawn_officer(&mut game.world().commands(), Vec3::new(8.5, 1.0, 13.5), 0.0, car);
+    game.world().flush();
+    game.res_mut::<Wanted>().level = 4;
+    let p = game.player;
+    let hit = game.until(5.0, |g| g.get::<Health>(p).hp < g.get::<Health>(p).max);
+    let shots = game.seen::<ShotFired>().iter().filter(|s| s.shooter == officer).count();
+    assert!(hit && shots > 0, "{shots} officer shots, health {:?} after 5 s", game.get::<Health>(p));
+    assert!(game.has::<Officer>(officer));
+}
+
+/// was `witness`: a crime no cop sees leaves you unwanted; in front of a patrol car it counts.
+#[test]
+fn only_crimes_the_police_see_count() {
+    let mut game = Game::new(maps::strip(80));
+    game.place(Vec3::new(12.5, 1.0, 1.5));
+    let car = police_car(&mut game, Vec3::new(10.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
+    game.frame();
+    let by = game.player;
+    game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at: Vec3::new(60.5, 1.0, 1.5) });
+    game.frames(5);
+    assert_eq!(game.wanted(), 0, "an unseen crime made you wanted");
+    let at = game.get::<Car>(car).pos + Vec3::X;
+    game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at });
+    game.frames(5);
+    assert!(game.wanted() > 0, "a crime in front of a patrol car didn't count");
+}
+
+/// The "escape" map: sidewalk with a ring road (x and z 6..8 and 40..42) and a walled yard in
+/// the middle (walls round x and z 20..=28) to hide in.
+fn escape_map() -> Map {
+    let mut map = maps::ground(48, 48);
+    for (a, b) in [(6, 8), (40, 42)] {
+        maps::paint(&mut map, a..b, 6..42, crate::map::Surface::Road);
+        maps::paint(&mut map, 6..42, a..b, crate::map::Surface::Road);
+    }
+    for (x, z) in [(20..29, 20..21), (20..29, 28..29), (20..21, 20..29), (28..29, 20..29)] {
+        maps::wall(&mut map, x, z);
+    }
+    map
+}
+
+const REPORTED_AT: Vec3 = Vec3::new(8.5, 1.0, 8.5);
+const HIDEOUT: Vec3 = Vec3::new(24.5, 1.0, 24.5);
+
+/// Wanted `level`, reported on the ring road, then hiding in the yard.
+fn hidden(level: u32) -> Game {
+    let mut game = Game::new(escape_map());
+    game.place(REPORTED_AT);
+    game.res_mut::<Wanted>().level = level;
+    game.frame();
+    game.place(HIDEOUT);
+    game.seconds(1.0);
+    game
+}
+
+/// was `escape-hide`: unseen 20 s the stars blink, 30 s one goes, while the police search.
+#[test]
+fn hidden_the_stars_blink_then_one_goes() {
+    let mut game = hidden(2);
+    assert!(!game.all::<Police>().is_empty(), "no police searching");
+    set_unseen(game.world(), 19.9);
+    game.seconds(0.2);
+    assert!(game.res::<Wanted>().blinking, "not blinking after 20 s unseen");
+    assert_eq!(game.wanted(), 2);
+    set_unseen(game.world(), 29.9);
+    game.seconds(0.2);
+    assert_eq!(game.wanted(), 1, "no star gone after 30 s unseen");
+}
+
+/// was `escape-five`: at five stars they never give up.
+#[test]
+fn hidden_at_five_stars_nothing_goes() {
+    let mut game = hidden(5);
+    set_unseen(game.world(), 59.9);
+    game.seconds(0.5);
+    assert_eq!(game.wanted(), 5);
+    assert!(!game.res::<Wanted>().blinking);
+}
+
+/// was `escape-drive`: a sports car outruns a police car; out of sight the last star goes.
+#[test]
+fn a_sports_car_gets_away() {
+    let mut game = Game::new(maps::strip(240));
+    let east = std::f32::consts::FRAC_PI_2;
+    let at = Vec3::new(14.5, 1.0, 2.5);
+    let car = game.car("car_sport", at, east, true);
+    let cop = police_car(&mut game, at - Vec3::X * 4.5, east);
+    game.drive(Some(car));
+    game.res_mut::<Wanted>().level = 1;
+    game.record::<crate::events::Busted>();
+    game.press(KeyCode::KeyW);
+    let away = game.until(20.0, |g| g.get::<Car>(car).pos.x - g.get::<Car>(cop).pos.x > 12.0);
+    let gap = game.get::<Car>(car).pos.x - game.get::<Car>(cop).pos.x;
+    assert!(away, "the police car is still {gap:.1} cells behind after 20 s");
+    assert!(game.seen::<crate::events::Busted>().is_empty(), "busted");
+    set_unseen(game.world(), 29.9);
+    game.seconds(0.2);
+    assert_eq!(game.wanted(), 0, "still wanted out of sight");
+}

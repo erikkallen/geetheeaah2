@@ -197,6 +197,13 @@ pub fn test_officer(car: Entity) -> Officer {
     Officer { car, walked: 0.0, shoot_in: SHOOT_EVERY, search: None }
 }
 
+/// For headless tests (src/checks): seconds since the police last saw the player, as if they
+/// had been out of sight that long.
+#[cfg(test)]
+pub fn set_unseen(world: &mut World, secs: f32) {
+    world.resource_mut::<Heat>().unseen = secs;
+}
+
 /// Officer sprites and the tracer of their shots, made once.
 #[derive(Resource)]
 struct OfficerLooks {
