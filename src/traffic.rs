@@ -163,31 +163,37 @@ fn corner_speed(h: &Handling, radius: f32) -> f32 {
 /// Which way to leave road `cell` when coming in going `came`: one of its exits at random
 /// (straight on, left or right), back the way it came only at a dead end. Not out of the
 /// simulation `area` while there is another way (sim_area.rs: no traffic comes in from out
-/// there).
+/// there); with no other way, it turns round just before the edge (`EDGE_TURN`) rather than
+/// drive out and freeze there.
 // ponytail: roads on one level only; ramps between road levels need neighbours at +-1
 fn choose(map: &Map, cell: IVec3, came: Dir, area: Option<&SimArea>, rng: &mut Rng) -> Option<Dir> {
     let back = came.rotated(2);
     let exits = map.exits(cell);
     let options: Vec<Dir> = exits.iter().copied().filter(|&d| d != back).collect();
-    let staying: Vec<Dir> = options.iter().copied().filter(|&d| area.is_none_or(|a| !leads_out(map, a, cell, d))).collect();
-    let options = if staying.is_empty() { options } else { staying };
+    let out = |d: Dir| area.and_then(|a| leads_out(map, a, cell, d));
+    let staying: Vec<Dir> = options.iter().copied().filter(|&d| out(d).is_none()).collect();
+    let at_edge = options.iter().all(|&d| out(d).is_some_and(|n| n <= EDGE_TURN));
+    let options = if !staying.is_empty() { staying } else if at_edge { Vec::new() } else { options };
     if options.is_empty() { exits.contains(&back).then_some(back) } else { Some(options[rng.pick(options.len())]) }
 }
 
-/// Whether the road from `cell` going `d` leaves `area` before it comes to a junction.
-// ponytail: a road that leaves with no junction before the edge still takes cars out (they
-// freeze there); turn them round at the edge if the area thins out
-fn leads_out(map: &Map, area: &SimArea, mut cell: IVec3, mut d: Dir) -> bool {
-    for _ in 0..crate::map::CHUNK {
+/// Every way on leaves the simulation area this many cells (or fewer) past a cell: turn round
+/// there.
+const EDGE_TURN: usize = 1;
+
+/// How many road cells past `cell` going `d` the road leaves `area` (0: the next cell is out),
+/// if it does before it comes to a junction.
+fn leads_out(map: &Map, area: &SimArea, mut cell: IVec3, mut d: Dir) -> Option<usize> {
+    for n in 0..crate::map::CHUNK as usize {
         cell += d.step();
         if !area.contains_cell(cell.x, cell.z) {
-            return true;
+            return Some(n);
         }
         let ahead: Vec<Dir> = map.exits(cell).into_iter().filter(|&e| e != d.rotated(2)).collect();
-        let [only] = ahead[..] else { return false };
+        let [only] = ahead[..] else { return None };
         d = only;
     }
-    false
+    None
 }
 
 /// Points along the lanes, every `SAMPLE`, each with the top speed there and the distance
@@ -751,12 +757,15 @@ mod tests {
         let area = SimArea { centre: IVec2::ZERO, chunks: 1, active: (0, 0) };
         let mut rng = Rng(1);
         let at = IVec3::new(20, 0, 4);
-        assert!(leads_out(&map, &area, at, Dir::East) && !leads_out(&map, &area, at, Dir::South));
+        assert_eq!((leads_out(&map, &area, at, Dir::East), leads_out(&map, &area, at, Dir::South)), (Some(11), None));
         for _ in 0..30 {
             assert_eq!(choose(&map, at, Dir::East, Some(&area), &mut rng), Some(Dir::South));
         }
-        // no other way: out it goes
+        // no other way: on it goes, and turns round just before the edge
         assert_eq!(choose(&map, IVec3::new(10, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
+        assert_eq!(choose(&map, IVec3::new(29, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
+        assert_eq!(choose(&map, IVec3::new(30, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
+        assert_eq!(choose(&map, IVec3::new(31, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
     }
 
     #[test]

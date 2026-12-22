@@ -143,3 +143,23 @@ fn carjacking_and_not_a_police_car() {
     assert_eq!(game.res::<Driving>().0, None, "the player got into a police car");
     assert!(game.res::<Wanted>().level >= 1, "not wanted for trying");
 }
+
+/// A car on a long road with no junction before the edge of the simulated area turns round
+/// there instead of driving out and freezing (the area: x -16..32 around the player at x 5).
+#[test]
+fn traffic_turns_round_at_the_edge_of_the_simulated_area() {
+    let mut game = Game::build(maps::strip(60), SpawnSettings::none(), |app| {
+        app.add_plugins(crate::sim_area::SimAreaPlugin);
+    });
+    game.place(Vec3::new(5.5, 1.0, 0.5));
+    let car = game.car("car_red", Vec3::new(24.5, 1.0, 2.7), EAST, false);
+    let mut furthest = 0.0f32;
+    let back = game.until(15.0, |g| {
+        let x = g.get::<Car>(car).pos.x;
+        furthest = furthest.max(x);
+        assert!(!g.has::<crate::sim_area::Frozen>(car), "frozen at x {x}");
+        furthest > 29.0 && x < furthest - 3.0
+    });
+    assert!(back, "didn't turn round: furthest x {furthest}, now {}", game.get::<Car>(car).pos.x);
+    assert!(furthest < 32.0, "drove out of the area to x {furthest}");
+}
