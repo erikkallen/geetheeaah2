@@ -1,4 +1,9 @@
-//! Weapons: shooting (Left Ctrl, on foot). Guns and ammo are picked up in pickups.rs.
+//! Weapons: the weapon bar and shooting (Left Ctrl, on foot). Guns and ammo are picked up in pickups.rs.
+//!
+//! The bar (`WeaponBar` on the player) holds the fists, always there, and every gun carried;
+//! 1-9 or the scroll wheel pick a slot, Z / X step back and forth (E is enter car). `Weapon` on
+//! the player is the gun in hand, kept in step with the bar by `bar_input`: no `Weapon` with the
+//! fists in hand.
 //!
 //! A shot is hitscan: each pellet flies along the player's heading (plus some spread) and hits
 //! the nearest pedestrian, car or wall in range. Hits send `Damage`; damage.rs and the victim's
@@ -9,10 +14,11 @@
 use crate::common::{Car, Dead, Driving, Health, InPlay, PERSON_RADIUS, Pedestrian, Player, Rng, Sinking, Weapon, forward, right};
 use crate::defs::Defs;
 use crate::editor::MapRes;
-use crate::events::{Crime, CrimeKind, Damage, Died, ShotFired};
+use crate::events::{Busted, Crime, CrimeKind, Damage, Died, ShotFired};
 use crate::map::{Map, raycast};
 use crate::schedule::Stage;
 use crate::sprite;
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 
 pub struct WeaponsPlugin;
@@ -20,6 +26,7 @@ pub struct WeaponsPlugin;
 impl Plugin for WeaponsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_effects)
+            .add_systems(Update, bar_input.in_set(Stage::Input))
             .add_systems(Update, fire.in_set(Stage::Combat))
             .add_systems(Update, (fade, drop_on_death).in_set(Stage::Effects));
     }
@@ -27,6 +34,21 @@ impl Plugin for WeaponsPlugin {
 
 /// The fire button (Space jumps, E enters cars, Shift runs).
 pub const FIRE_KEY: KeyCode = KeyCode::ControlLeft;
+/// Keys that pick a weapon bar slot: 1 the fists, 2.. the guns.
+pub const SLOT_KEYS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+/// Step to the previous / next slot (Q / E would clash with E, enter car).
+pub const PREV_KEY: KeyCode = KeyCode::KeyZ;
+pub const NEXT_KEY: KeyCode = KeyCode::KeyX;
 /// Things more than this far above or below the shooter (another level) are out of reach.
 const LEVEL_REACH: f32 = 0.6;
 /// Where the gun is, from the player's feet: a bit ahead, to the right, at hip height.
@@ -40,6 +62,67 @@ const FLASH_SIZE: f32 = 0.18;
 const TRACER_WIDTH: f32 = 0.025;
 /// Shooting is reported to the police at most this often (seconds).
 const CRIME_EVERY: f32 = 1.0;
+
+/// The weapons the player carries: slot 0 the fists, then the guns in the order picked up.
+#[derive(Component, Clone, Debug, Default)]
+pub struct WeaponBar {
+    pub guns: Vec<Weapon>,
+    /// The slot in hand: 0 the fists, `i` is `guns[i - 1]`.
+    pub selected: usize,
+    /// The `Weapon` `bar_input` last put in the player's hand, to see what others did to it since.
+    hand: Option<Weapon>,
+}
+
+impl WeaponBar {
+    /// The gun in hand; `None` with the fists.
+    pub fn held(&self) -> Option<&Weapon> {
+        self.guns.get(self.selected.checked_sub(1)?)
+    }
+
+    /// Adds `ammo` to gun `kind`, a new one going at the end of the bar (and in hand when the
+    /// fists are). Returns its slot.
+    pub fn add(&mut self, kind: &str, ammo: u32) -> usize {
+        if let Some(i) = self.guns.iter().position(|g| g.kind == kind) {
+            self.guns[i].ammo += ammo;
+            return i + 1;
+        }
+        self.guns.push(Weapon { kind: kind.into(), ammo });
+        if self.selected == 0 {
+            self.selected = self.guns.len();
+        }
+        self.guns.len()
+    }
+
+    /// Takes slot `slot` in hand, if there is one.
+    pub fn select(&mut self, slot: usize) {
+        if slot <= self.guns.len() {
+            self.selected = slot;
+        }
+    }
+
+    /// `step` slots on (negative: back), round the end to the start.
+    pub fn cycle(&mut self, step: i32) {
+        self.selected = (self.selected as i32 + step).rem_euclid(self.guns.len() as i32 + 1) as usize;
+    }
+
+    /// What others did to the `Weapon` in hand since `bar_input` last set it: shots fired take
+    /// ammo off its slot, a gun put in hand (scenarios) joins the bar in hand, the gun taken away
+    /// (busted) leaves only the fists.
+    fn take_hand(&mut self, now: Option<&Weapon>) {
+        let key = |w: Option<&Weapon>| w.map(|w| (w.kind.clone(), w.ammo));
+        let was = self.hand.take();
+        match (now, was.as_ref()) {
+            _ if key(now) == key(was.as_ref()) => {}
+            // by difference, so ammo picked up meanwhile stays
+            (Some(w), Some(was)) if w.kind == was.kind => {
+                let slot = self.add(&w.kind, w.ammo);
+                self.guns[slot - 1].ammo -= was.ammo.min(self.guns[slot - 1].ammo);
+            }
+            (Some(w), _) => self.selected = self.add(&w.kind, w.ammo),
+            (None, _) => *self = WeaponBar::default(),
+        }
+    }
+}
 
 /// Meshes and materials for the shot effects, made once.
 #[derive(Resource)]
@@ -118,6 +201,41 @@ pub fn object_distance(map: &Map, from: Vec2, dir: Vec2, y: f32, range: f32) -> 
         .fold(range, f32::min)
 }
 
+/// Picks a weapon bar slot (1-9, Z / X, the scroll wheel) and puts its gun in the player's
+/// hand as `Weapon` (none for the fists).
+fn bar_input(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    player: Single<(Entity, Option<&Weapon>, Option<&mut WeaponBar>), With<Player>>,
+) {
+    let (pe, now, bar) = player.into_inner();
+    let missing = bar.is_none();
+    let mut new = WeaponBar::default();
+    let bar = match bar {
+        Some(b) => b.into_inner(),
+        None => &mut new,
+    };
+    bar.take_hand(now);
+    if let Some(slot) = SLOT_KEYS.iter().position(|&k| keys.just_pressed(k)) {
+        bar.select(slot);
+    }
+    // wheel up: back, down: on
+    let wheel = scroll.delta.y;
+    bar.cycle(keys.just_pressed(NEXT_KEY) as i32 - keys.just_pressed(PREV_KEY) as i32 + (wheel < 0.0) as i32 - (wheel > 0.0) as i32);
+    let held = bar.held().cloned();
+    if held.as_ref().map(|w| (&w.kind, w.ammo)) != now.map(|w| (&w.kind, w.ammo)) {
+        match &held {
+            Some(w) => commands.entity(pe).insert(w.clone()),
+            None => commands.entity(pe).remove::<Weapon>(),
+        };
+    }
+    bar.hand = held;
+    if missing {
+        commands.entity(pe).insert(new);
+    }
+}
+
 /// Left Ctrl held: fire at the gun's rate while there is ammo.
 #[allow(clippy::too_many_arguments)]
 fn fire(
@@ -190,11 +308,12 @@ fn fire(
     }
 }
 
-/// WASTED: the player respawns without a gun (player.rs sends `Died`).
-fn drop_on_death(mut commands: Commands, mut deaths: MessageReader<Died>, players: Query<(), (With<Player>, With<Weapon>)>) {
-    for d in deaths.read() {
-        if players.contains(d.entity) {
-            commands.entity(d.entity).remove::<Weapon>();
+/// WASTED or BUSTED: the player starts again with only the fists (player.rs sends `Died`,
+/// police.rs `Busted`).
+fn drop_on_death(mut commands: Commands, mut deaths: MessageReader<Died>, mut busted: MessageReader<Busted>, players: Query<(), With<Player>>) {
+    for e in deaths.read().map(|d| d.entity).chain(busted.read().map(|b| b.player)) {
+        if players.contains(e) {
+            commands.entity(e).remove::<(Weapon, WeaponBar)>();
         }
     }
 }
@@ -240,6 +359,52 @@ mod tests {
         assert!(car.covers(Vec2::new(t + 0.01, 0.0), 0.0));
         assert_eq!(ray_car(Vec2::ZERO, -east, &car), None, "behind");
         assert_eq!(ray_car(Vec2::new(0.0, 1.0), east, &car), None, "passes behind its back");
+    }
+
+    #[test]
+    fn weapon_bar_adds_merges_and_cycles() {
+        let mut b = WeaponBar::default();
+        assert!(b.held().is_none(), "fists");
+        b.cycle(1);
+        assert_eq!(b.selected, 0, "only the fists: nowhere to go");
+        assert_eq!(b.add("pistol", 24), 1);
+        assert_eq!(b.held().unwrap().kind, "pistol", "a first gun goes in hand");
+        assert_eq!(b.add("smg", 90), 2);
+        assert_eq!(b.selected, 1, "another gun doesn't replace the one in hand");
+        assert_eq!(b.add("pistol", 10), 1);
+        let kinds: Vec<_> = b.guns.iter().map(|g| (g.kind.as_str(), g.ammo)).collect();
+        assert_eq!(kinds, [("pistol", 34), ("smg", 90)], "the same gun again: its ammo");
+        b.cycle(1);
+        assert_eq!(b.held().unwrap().kind, "smg");
+        b.cycle(1);
+        assert!(b.held().is_none(), "round to the fists");
+        b.cycle(-1);
+        assert_eq!(b.selected, 2, "back round to the last");
+        b.select(5);
+        assert_eq!(b.selected, 2, "no such slot");
+        b.select(0);
+        assert!(b.held().is_none());
+    }
+
+    #[test]
+    fn weapon_bar_follows_the_hand() {
+        let w = |kind: &str, ammo| Weapon { kind: kind.into(), ammo };
+        let mut b = WeaponBar::default();
+        b.take_hand(Some(&w("pistol", 12)));
+        assert_eq!((b.selected, b.guns.len()), (1, 1), "a gun put in hand joins the bar");
+        b.hand = b.held().cloned();
+        b.guns[0].ammo += 24; // ammo picked up ...
+        b.take_hand(Some(&w("pistol", 10))); // ... while two shots were fired
+        assert_eq!(b.guns[0].ammo, 34);
+        b.add("smg", 90);
+        b.select(0);
+        b.hand = None;
+        b.take_hand(None);
+        assert_eq!(b.guns.len(), 2, "fists in hand: guns kept");
+        b.select(2);
+        b.hand = b.held().cloned();
+        b.take_hand(None);
+        assert!(b.guns.is_empty() && b.selected == 0, "the gun taken away: fists only");
     }
 
     #[test]

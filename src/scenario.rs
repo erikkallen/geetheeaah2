@@ -21,7 +21,7 @@ use crate::map::CarSpawn;
 use crate::pedestrians::spawn_pedestrian;
 use crate::vehicles::spawn_car;
 use crate::events::{Busted, ShotFired};
-use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudStars, HudWeapon, HudWeaponIcon, HudWeaponText, icon_path};
+use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudSlot, HudSlotAmmo, HudSlotIcon, HudStars, SLOT_SELECTED, icon_path};
 use crate::map::Surface;
 use crate::pedestrians::Panic;
 use crate::police::{Officer, Police};
@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 35] = [
+const SCENARIOS: [&str; 36] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -132,6 +132,11 @@ const SCENARIOS: [&str; 35] = [
     // a pedestrian fleeing 1.5 cells ahead on the long road: running after them, the player
     // catches up and punches them
     "catch",
+    // onto a pistol and an SMG pickup: both in the weapon bar, the pistol still in hand; X to
+    // the SMG and fire it (only its ammo goes down), 1 to the fists and punch a pedestrian (no
+    // shots), the wheel to the pistol, Z back to the fists, 3 to the SMG: the HUD bar shows
+    // fists, pistol and SMG, the SMG highlighted with its ammo
+    "weapon-bar",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -163,6 +168,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("stamina", "plain"),
     ("pill", "plain"),
     ("catch", "strip"),
+    ("weapon-bar", "plain"),
 ];
 
 #[derive(Resource)]
@@ -222,6 +228,8 @@ impl Plugin for ScenarioPlugin {
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
+            // presses keys before the weapon bar reads them
+            .add_systems(Update, weapon_bar.run_if(is("weapon-bar")).run_if(in_state(AppState::Play)).before(Stage::Input))
             .add_systems(
                 Update,
                 (escape_hidden.run_if(|s: Res<Scenario>| s.name.starts_with("escape-") && s.name != "escape-drive"), escape_drive.run_if(is("escape-drive")), crash_damage.run_if(is("crash-damage")), knock_over.run_if(is("knock-over")))
@@ -413,9 +421,9 @@ fn hud(
     bar: Single<&Node, With<HudHealth>>,
     stars: Single<(&Text, &Children), With<HudStars>>,
     spans: Query<&TextSpan>,
-    weapon: Single<&Visibility, With<HudWeapon>>,
-    weapon_text: Single<&Text, With<HudWeaponText>>,
-    weapon_icon: Single<(&ImageNode, &InheritedVisibility), With<HudWeaponIcon>>,
+    slots: Query<(&HudSlot, &BackgroundColor, &Children)>,
+    slot_icons: Query<(&ImageNode, &InheritedVisibility), With<HudSlotIcon>>,
+    slot_ammo: Query<&Text, With<HudSlotAmmo>>,
     health_icon: Single<(&ImageNode, &InheritedVisibility), With<HudHealthIcon>>,
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
@@ -427,7 +435,11 @@ fn hud(
     let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
         vis.get() && image.image == assets.load::<Image>(icon_path(name)) && images.contains(&image.image)
     };
-    let (pistol_icon, health_icon) = (icon_ok(*weapon_icon, "icon_pistol"), icon_ok(*health_icon, "icon_health"));
+    // the slot in hand: its icon and ammo
+    let held = slots.iter().find(|(_, bg, _)| bg.0 == SLOT_SELECTED).map(|(_, _, c)| c);
+    let held_icon = held.and_then(|c| c.iter().find_map(|e| slot_icons.get(e).ok()));
+    let held_ammo = held.and_then(|c| c.iter().find_map(|e| slot_ammo.get(e).ok())).map_or("", |t| t.0.as_str());
+    let (pistol_icon, health_icon) = (held_icon.is_some_and(|i| icon_ok(i, "icon_pistol")), icon_ok(*health_icon, "icon_health"));
     let loaded = pistol_icon && health_icon && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
     let (e, h) = &mut *player;
     match *step {
@@ -441,8 +453,8 @@ fn hud(
         1 if loaded || scenario.clock(&time) > SETTLE => {
             let unlit = stars.1.first().and_then(|&c| spans.get(c).ok()).map_or("", |s| s.0.as_str());
             let shown = format!(
-                "health {:?}, stars '{}'+'{unlit}', weapon '{}' {:?}, pistol icon {pistol_icon}, health icon {health_icon}",
-                bar.width, stars.0.0, weapon_text.0, *weapon
+                "health {:?}, stars '{}'+'{unlit}', ammo in hand '{held_ammo}', pistol icon {pistol_icon}, health icon {health_icon}",
+                bar.width, stars.0.0
             );
             scenario.log(&shown);
             // the bar shows the health now: half, or less once officers (3 stars) have shot
@@ -450,8 +462,7 @@ fn hud(
                 && h.hp <= h.max / 2.0
                 && stars.0.0 == "***"
                 && unlit == "**"
-                && weapon_text.0 == "PISTOL 12"
-                && **weapon != Visibility::Hidden
+                && held_ammo == "12"
                 && pistol_icon
                 && health_icon;
             if !ok {
@@ -2534,5 +2545,188 @@ fn catch(
     }
     if since > 15.0 {
         scenario.finish(&time, false, format!("not caught in 15 s: {gap:.2} cells ahead (stamina {:.0})", s.left));
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+enum BarStep {
+    #[default]
+    Settle,
+    Pistol,
+    Smg,
+    Next,
+    Fire,
+    Fists,
+    Punch,
+    Wheel,
+    Back,
+    Hud,
+}
+
+#[derive(Default)]
+struct BarTest {
+    step: BarStep,
+    since: f32,
+    start: Vec3,
+    heading: f32,
+    ped: Option<Entity>,
+    shots: u32,
+    ammo: (u32, u32),
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn weapon_bar(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
+    mut player: Single<(&mut Player, Option<&Weapon>, Option<&crate::weapons::WeaponBar>)>,
+    mut pedestrians: Query<&mut Pedestrian>,
+    slots: Query<(&HudSlot, &Node, &BackgroundColor, &Children)>,
+    slot_icons: Query<&ImageNode, With<HudSlotIcon>>,
+    slot_ammo: Query<&Text, With<HudSlotAmmo>>,
+    assets: Res<AssetServer>,
+    mut shots: MessageReader<ShotFired>,
+    mut punched: MessageReader<crate::events::Punched>,
+    mut test: Local<BarTest>,
+) {
+    use crate::weapons::{FIRE_KEY, NEXT_KEY, PREV_KEY, SLOT_KEYS};
+    let t = scenario.clock(&time);
+    if scenario.result.is_some() {
+        return;
+    }
+    if t > 30.0 {
+        keys.release_all();
+        return scenario.finish(&time, false, format!("stuck at {:?}", test.step));
+    }
+    test.shots += shots.read().count() as u32;
+    let hit = punched.read().any(|p| Some(p.target) == test.ped);
+    let since = t - test.since;
+    let (p, weapon, bar) = &mut *player;
+    let kind = weapon.map(|w| w.kind.as_str());
+    let carried = bar.map_or(0, |b| b.guns.len());
+    let gun_ammo = |k: &str| bar.and_then(|b| b.guns.iter().find(|g| g.kind == k)).map_or(0, |g| g.ammo);
+    let fwd = forward(test.heading);
+    match test.step {
+        BarStep::Settle if t > 0.5 => {
+            test.start = p.pos;
+            let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_pistol") else {
+                return scenario.finish(&time, false, "no gun_pistol pickup on the map".into());
+            };
+            p.pos = Vec3::from(gun.pos);
+            (test.step, test.since) = (BarStep::Pistol, t);
+        }
+        BarStep::Pistol if kind == Some("pistol") => {
+            let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
+                return scenario.finish(&time, false, "no gun_smg pickup on the map".into());
+            };
+            p.pos = Vec3::from(gun.pos);
+            (test.step, test.since) = (BarStep::Smg, t);
+        }
+        BarStep::Smg if carried == 2 => {
+            if kind != Some("pistol") {
+                return scenario.finish(&time, false, format!("the SMG pickup put {kind:?} in hand instead of keeping the pistol"));
+            }
+            scenario.log("both guns in the bar, the pistol still in hand");
+            p.pos = test.start;
+            let Some(h) = clear_heading(&map.map, p, 1.0) else {
+                return scenario.finish(&time, false, "walls all around the start".into());
+            };
+            (test.heading, p.heading) = (h, h);
+            keys.press(NEXT_KEY);
+            (test.step, test.since) = (BarStep::Next, t);
+        }
+        BarStep::Next => {
+            keys.release(NEXT_KEY);
+            if kind == Some("smg") {
+                test.ammo = (gun_ammo("pistol"), gun_ammo("smg"));
+                test.shots = 0;
+                keys.press(FIRE_KEY);
+                (test.step, test.since) = (BarStep::Fire, t);
+            } else if since > 1.0 {
+                return scenario.finish(&time, false, format!("{NEXT_KEY:?} left {kind:?} in hand"));
+            }
+        }
+        BarStep::Fire if since > 0.5 => {
+            keys.release(FIRE_KEY);
+            let (pistol, smg) = (gun_ammo("pistol"), gun_ammo("smg"));
+            scenario.log(&format!("{} SMG shots: ammo pistol {} -> {pistol}, SMG {} -> {smg}", test.shots, test.ammo.0, test.ammo.1));
+            if test.shots == 0 || pistol != test.ammo.0 || smg + test.shots != test.ammo.1 {
+                return scenario.finish(&time, false, "firing the SMG didn't take (only) its ammo".into());
+            }
+            keys.press(SLOT_KEYS[0]);
+            (test.step, test.since) = (BarStep::Fists, t);
+        }
+        BarStep::Fists => {
+            keys.release(SLOT_KEYS[0]);
+            if weapon.is_none() {
+                test.ped = Some(spawn_pedestrian(&mut commands, p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * 0.25, 0.0));
+                test.shots = 0;
+                (test.step, test.since) = (BarStep::Punch, t);
+            } else if since > 1.0 {
+                return scenario.finish(&time, false, format!("1 left {kind:?} in hand"));
+            }
+        }
+        BarStep::Punch => {
+            if let Some(mut ped) = test.ped.and_then(|e| pedestrians.get_mut(e).ok()) {
+                ped.pos = p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * 0.25;
+            }
+            if !hit {
+                // one press per punch: press, and let go the next frame
+                if keys.pressed(FIRE_KEY) {
+                    keys.release(FIRE_KEY);
+                } else {
+                    keys.press(FIRE_KEY);
+                }
+                return;
+            }
+            keys.release(FIRE_KEY);
+            if test.shots > 0 || weapon.is_some() {
+                return scenario.finish(&time, false, format!("punching with the fists fired {} shots", test.shots));
+            }
+            scenario.log("the fists punched the pedestrian");
+            scroll.delta.y = -1.0;
+            (test.step, test.since) = (BarStep::Wheel, t);
+        }
+        BarStep::Wheel => {
+            if kind == Some("pistol") {
+                keys.press(PREV_KEY);
+                (test.step, test.since) = (BarStep::Back, t);
+            } else if since > 1.0 {
+                return scenario.finish(&time, false, format!("the wheel left {kind:?} in hand"));
+            }
+        }
+        BarStep::Back => {
+            keys.release(PREV_KEY);
+            if weapon.is_none() && bar.is_some_and(|b| b.selected == 0) {
+                keys.press(SLOT_KEYS[2]);
+                (test.step, test.since) = (BarStep::Hud, t);
+            } else if since > 1.0 {
+                return scenario.finish(&time, false, format!("{PREV_KEY:?} left {kind:?} in hand"));
+            }
+        }
+        BarStep::Hud => {
+            keys.release(SLOT_KEYS[2]);
+            if kind != Some("smg") || since < 0.3 {
+                return;
+            }
+            let ammo = gun_ammo("smg").to_string();
+            let mut shown = Vec::new();
+            let mut list: Vec<_> = slots.iter().collect();
+            list.sort_by_key(|(slot, ..)| slot.0);
+            for (slot, node, bg, children) in list {
+                if node.display == Display::None {
+                    continue;
+                }
+                let icon = children.iter().find_map(|c| slot_icons.get(c).ok()).and_then(|i| assets.get_path(&i.image)).map(|p| p.to_string()).unwrap_or_default();
+                let text = children.iter().find_map(|c| slot_ammo.get(c).ok()).map_or(String::new(), |t| t.0.clone());
+                shown.push(format!("{}:{icon}{}{}", slot.0, if bg.0 == SLOT_SELECTED { "*" } else { "" }, if text.is_empty() { String::new() } else { format!("({text})") }));
+            }
+            let want = [format!("0:{}", icon_path("icon_fist")), format!("1:{}", icon_path("icon_pistol")), format!("2:{}*({ammo})", icon_path("icon_smg"))];
+            scenario.finish(&time, shown == want, format!("HUD bar {shown:?}"));
+        }
+        _ => {}
     }
 }

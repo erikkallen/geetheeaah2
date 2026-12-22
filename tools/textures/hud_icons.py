@@ -83,6 +83,15 @@ def money(d):
     d.line([(32 * S, 25 * S), (32 * S, 39 * S)], fill=(140, 215, 130), width=2 * S)  # a "1"
 
 
+def fist(d):
+    # a clenched fist from the front: four knuckles over a palm, the thumb across
+    c, dark = (235, 190, 150), (170, 120, 90)
+    r(d, (14, 22, 50, 52), 6, fill=c)  # palm
+    for x in (14, 23, 32, 41):  # fingers
+        r(d, (x, 12, x + 9, 30), 4, fill=c, outline=dark, width=S)
+    r(d, (14, 32, 40, 40), 4, fill=c, outline=dark, width=S)  # thumb
+
+
 icon(pistol, "icon_pistol")
 icon(shotgun, "icon_shotgun")
 icon(smg, "icon_smg")
@@ -90,3 +99,4 @@ icon(ammo, "icon_ammo")
 icon(health, "icon_health")
 icon(armor, "icon_armor")
 icon(money, "icon_money")
+icon(fist, "icon_fist")
