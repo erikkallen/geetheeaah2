@@ -191,6 +191,12 @@ pub struct Officer {
     search: Option<(Vec3, f32)>,
 }
 
+/// An officer on foot out of `car`, for headless tests in other files (missions.rs).
+#[cfg(test)]
+pub fn test_officer(car: Entity) -> Officer {
+    Officer { car, walked: 0.0, shoot_in: SHOOT_EVERY, search: None }
+}
+
 /// Officer sprites and the tracer of their shots, made once.
 #[derive(Resource)]
 struct OfficerLooks {

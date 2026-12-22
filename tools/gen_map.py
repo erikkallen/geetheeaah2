@@ -9,7 +9,7 @@ from PIL import Image
 
 ROOT = Path(__file__).parent.parent
 TEX = ROOT / "assets/textures"
-ATLAS_TILES, TILE = 8, 128  # must match map::ATLAS_TILES, map::ATLAS_TILE_PX
+ATLAS_TILES, TILE = 16, 128  # must match map::ATLAS_TILES, map::ATLAS_TILE_PX
 
 # Atlas order = tile index. Append only, or existing maps get repainted.
 ATLAS = ["grass", "sidewalk", "road", "water", "roof",
@@ -19,7 +19,12 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "garage_floor", "wall_garage_door",
          "dirt", "field_crops", "field_wheat", "concrete", "metal_plate", "roof_tiles", "roof_metal",
          "wall_metal", "wall_container_red", "wall_container_blue", "wall_container_green", "wall_barn",
-         "wall_barn_door", "wall_house", "wall_house_door", "wall_house_blue", "wall_house_blue_door"]
+         "wall_barn_door", "wall_house", "wall_house_door", "wall_house_blue", "wall_house_blue_door",
+         "wall_plaster", "wall_plaster_blue", "wall_glass", "wall_brick_dark", "wall_stone",
+         "wall_shop_red", "wall_shop_green", "wall_shop_blue", "wall_house_yellow", "wall_house_yellow_door",
+         "roof_tar", "roof_gravel", "roof_slate", "roof_edge", "roof_corner", "roof_tar_edge", "roof_tar_corner",
+         "roof_gravel_edge", "roof_gravel_corner", "roof_tiles_edge", "roof_tiles_edge_e", "roof_tiles_corner",
+         "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -112,8 +117,8 @@ blocks = {}  # (x, level, z) -> (faces[top,n,e,s,w], collides); corners left out
 surfaces = {}  # (x, level, z) -> "Road" | "Crossing" | "Water" | "Garage"; everything else is plain ground
 
 
-def tile(index, rot=0):
-    return f"Some((index: {index}, rot: {rot}, flip: false))"
+def tile(index, rot=0, flip=False):
+    return f"Some((index: {index}, rot: {rot}, flip: {str(flip).lower()}))"
 
 
 def ground(x, z, index, rot=0, surface=None):
@@ -166,10 +171,19 @@ for x in range(-SEA, N + SEA):
 # buildings: 3x3 footprint in the middle of each full city block, ring of sidewalk around it.
 # Ground floor is a room: hollow centre cell and an open doorway in the middle of one side.
 # Taller towards the middle of the island.
+# Looks (walls, a shop front on the ground floor, the roof) come from their own random sequence,
+# so choosing them moves nothing else; the old brick/concrete draw stays for the same reason.
+lrng = random.Random(97)
+CITY_WALLS = ("wall_brick", "wall_concrete", "wall_plaster", "wall_plaster_blue", "wall_glass", "wall_brick_dark", "wall_stone")
+SHOPS = ("wall_shop_red", "wall_shop_green", "wall_shop_blue")
+wall_deck = list(CITY_WALLS) * 3  # dealt, not drawn: with only ~17 buildings every style shows up
+lrng.shuffle(wall_deck)
 doors = {}
 for bx, bz in sorted(built):
-    brick = random.random() < 0.5
-    wall, door = ("wall_brick", "wall_brick_door") if brick else ("wall_concrete", "wall_concrete_door")
+    random.random()  # was: brick or concrete
+    wall = wall_deck.pop()
+    ground_floor = lrng.choice(SHOPS) if lrng.random() < 0.6 else wall
+    roof = lrng.choice(("roof", "roof_tar", "roof_gravel"))
     centre_d = math.hypot(bx * STEP + 3 - C, bz * STEP + 3 - C)
     height = max(1, min(6, round(6 - centre_d / 4 + random.uniform(-1, 1))))
     door_side = doors[(bx, bz)] = random.choice("nesw")
@@ -183,7 +197,7 @@ for bx, bz in sorted(built):
                 doorway = any(outward[d] and middle[d] for d in door_side)
                 if lvl == 1 and (centre or doorway):
                     continue  # the room and its doorway
-                blocks[(x, lvl, z)] = ([tile(IDX["roof"])] + [tile(IDX[wall])] * 4, "true")
+                blocks[(x, lvl, z)] = ([tile(IDX[roof])] + [tile(IDX[ground_floor if lvl == 1 else wall])] * 4, "true")
 
 # garages: on a few buildings whose doorway faces a road, the doorway is a garage entrance. The
 # doorway and the room behind it get the garage floor (surface Garage: stopping a car there opens
@@ -709,12 +723,13 @@ def suburb(lot):
                 cols = (px + 1, px + 2) if front == "w" else (px, px + 1)
                 cells = [(c, pz + o + a) for a in (0, 1) for c in cols]
                 door_row = [(cols[0] if front == "w" else cols[1], pz + o + a) for a in (0, 1)]
-            blue = mrng.random() < 0.5
-            wall = "wall_house_blue" if blue else "wall_house"
+            mrng.random()  # was: blue or not; the looks come from lrng, so the layout stays
+            wall = lrng.choice(("wall_house", "wall_house_blue", "wall_house_yellow"))
+            roof = lrng.choice(("roof_tiles", "roof_slate"))
             levels = 1 if mrng.random() < 0.65 else 2
             door = mrng.choice(door_row)
             for c in cells:
-                box(*c, levels, "roof_tiles", wall, faces={(1, front): wall + "_door"} if c == door else None)
+                box(*c, levels, roof, wall, faces={(1, front): wall + "_door"} if c == door else None)
             part("suburbs", "houses")
             # the gate: the front yard cell in front of the door; a picket fence either side of it
             gate = (door[0] + dx, door[1] + dz)
@@ -935,6 +950,52 @@ for sprite, where in MPLAN:
             part(where, "pickups")
             break
 
+# roof borders: each roof cell open to the sky gets its roof's _edge or _corner version on the
+# sides with no block beside it (a parapet on flat roofs, an eave on the others), turned or
+# mirrored to fit. Rows of tiles and metal ribs run east-west, so those roofs are only mirrored.
+ROOFS = {"roof": False, "roof_tar": False, "roof_gravel": False, "roof_tiles": True, "roof_slate": True, "roof_metal": True}
+MID = {"n": (0.5, 0), "e": (1, 0.5), "s": (0.5, 1), "w": (0, 0.5)}
+
+
+def shown(sides, rot, flip):
+    """The sides of a face that show the texture's `sides`, under map::tile_uv's flip and rotation."""
+    def tex_side(face_side):
+        u, v = MID[face_side]
+        u = 1 - u if flip else u
+        for _ in range(rot):
+            u, v = v, 1 - u
+        return next(k for k, m in MID.items() if m == (u, v))
+    return {s for s in "nesw" if tex_side(s) in sides}
+
+
+def border_tile(roof, open_sides):
+    variants = [("edge", "n"), ("corner", "ne")] + [("edge_e", "e")] * ROOFS[roof]
+    for suffix, sides in variants:
+        for rot in (0, 2) if ROOFS[roof] else range(4):
+            for flip in (False, True):
+                if shown(set(sides), rot, flip) == open_sides:
+                    return tile(IDX[f"{roof}_{suffix}"], rot, flip)
+    raise AssertionError(f"no {roof} border for open sides {sorted(open_sides)}")
+
+
+assert shown({"n"}, 1, False) == {"e"} and shown({"e"}, 0, True) == {"w"} and shown({"n", "e"}, 2, True) == {"s", "e"}
+roof_tops = {tile(IDX[r]): r for r in ROOFS}
+bordered = 0
+for (x, lvl, z), (faces, collides) in list(blocks.items()):
+    if lvl == 0 or faces[0] not in roof_tops or (x, lvl + 1, z) in blocks:
+        continue
+    open_sides = {d for d, (dx, dz) in SIDES.items() if (x + dx, lvl, z + dz) not in blocks}
+    if open_sides:
+        blocks[(x, lvl, z)] = ([border_tile(roof_tops[faces[0]], open_sides)] + list(faces[1:]), collides)
+        bordered += 1
+print(f"{bordered} roof cells with a border")
+# every wall and roof look is in use, and no roof cell open to the sky on a side is left plain
+used = {f for faces, _ in blocks.values() for f in faces}
+looks = CITY_WALLS + SHOPS + ("wall_house", "wall_house_blue", "wall_house_yellow", "wall_house_yellow_door") + tuple(ROOFS)
+assert all(tile(IDX[n]) in used for n in looks), f"looks never used: {[n for n in looks if tile(IDX[n]) not in used]}"
+assert not [k for k, (faces, _) in blocks.items() if k[1] and faces[0] in roof_tops and (k[0], k[1] + 1, k[2]) not in blocks
+            and any((k[0] + dx, k[1], k[2] + dz) not in blocks for dx, dz in SIDES.values())], "a roof edge without a border"
+
 # checks: every new road can be reached from the middle of the city, every area has its parts
 seen, todo = {(24, 24)}, [(24, 24)]
 while todo:
@@ -977,6 +1038,8 @@ if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars
         sx, sy = slot_of(idx)
         im = atlas.crop((sx + GUTTER, sy + GUTTER, sx + GUTTER + TILE, sy + GUTTER + TILE))
         im = im.rotate(-90 * rot).resize((cell, cell))
+        if "flip: true" in face:
+            im = im.transpose(Image.FLIP_LEFT_RIGHT)
         if y:  # lighten roofs a bit by height so buildings read in the preview
             im = Image.blend(im, Image.new("RGBA", im.size, (255, 255, 255, 255)), 0.06 * y)
         p.paste(im, ((x + off) * cell, (z + off) * cell))
