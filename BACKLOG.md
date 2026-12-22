@@ -8,7 +8,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
 
 - `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
   - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
@@ -24,7 +23,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
   - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
-- `feat/character` (no dependencies; `player.rs`, the player textures): a character select and design screen when play starts: body, skin, hair, clothes colours, and the player's name (default Sam). It can be skipped (a "Skip" button, and always skipped in scenarios). The look is stored as a `PlayerLook` and the player's sprites are generated or tinted from it.
 - `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
 - `feat/building-looks` (with or after `feat/map-expansion`; textures and `tools/gen_map.py`):
   - Wall variety: more wall textures (colours, window styles, shop fronts, ground floors that differ from upper floors) so buildings don't all look alike.
@@ -32,15 +30,17 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/stamina` (after `fix/speeds`; `player.rs`, `police.rs`, `hud.rs`, `pickups.rs`): officers on foot run as fast as the player walks, so you only get away by running, and running uses stamina: a stamina bar in the HUD that drains while running and refills while walking or standing. A pill pickup gives a burst of stamina (and a texture for it). Pedestrians run slightly slower than the player, so you can catch them to punch.
+- `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
+- `feat/character` (no dependencies; `player.rs`, the player textures): a character select and design screen when play starts: body, skin, hair, clothes colours, and the player's name (default Sam). It can be skipped (a "Skip" button, and always skipped in scenarios). The look is stored as a `PlayerLook` and the player's sprites are generated or tinted from it.
 - `feat/map-expansion` (after `perf/big-map`): a much bigger island in `tools/gen_map.py`.
   - Areas: the city as now; suburbs (houses with gardens, fences, quiet streets); an industrial area with platforms at different heights, metal walkways and ramps between them, warehouses, containers and cranes; farms (fields, barns, dirt roads, fences).
   - A bridge to a second part of the map. Roads connect every area.
   - Traffic, pedestrians, police, parking, pickups and decorations work everywhere.
-- `fix/known-issues`: the small known issues below that touch only `vehicles.rs`, `defs.rs`, `vehicles.json`, `garage.rs`, `weapons.rs`, `damage.rs`.
 
 ## Done
 
+- `feat/stamina`: stamina bar (12.5 s of running, 10 s to refill), pill pickup (+60), officers on foot as fast as you walk, fleeing pedestrians catchable; `pixelate.py <names>` makes 8-bit files with the existing palette. Pills not yet on the island map.
+- `fix/known-issues`: knock check via the object index (`Map::objects_in`), unused `crash_damage` removed, police rams count only from 2.5, weapon dropped on death, bullets stop at trunks and posts.
 - `feat/police-escape`: police find you only by line of sight, search your last known spot, stars blink after 20 s unseen and drop 10 s later (never at 5); a fast car can get away; 3 escape scenarios (`76273d5`).
 - `perf/big-map`: chunked map mesh, per-cell object index, bounded raycast, shared object meshes; `perf`, `perf-big`, `perf-town` scenarios (island play about 9-10 ms a frame) (`55d7eb5`).
 - `feat/parking-ai`: AI drivers pull into free bays and out again; no more jams at dead ends; `traffic-long` passes 3/3 (`a05b13b`).
@@ -70,11 +70,9 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- The weapon stays after respawning.
+- Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so `pickups-map` does not check it.
+- `traffic-long` can exceed `tools/scenario.sh`'s 300 s limit when the machine is busy.
 - Player deaths don't scare pedestrians: `Died` carries no position.
-- Bullets pass through tree trunks and lamp posts.
 - gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).
 - The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
-- `crash_damage` in `vehicles.json` / defs and the garage armour's crash factor are unused since crash damage became hit-counted: clean up. Police rams count as crash hits (six rams blow up your car): maybe too harsh.
 - Adding textures: `gen_textures.py --8bit` re-derives the palette from all textures, so every 8-bit file changes; pixelate only new images with the existing palette, or regenerate everything on purpose.
-- The knock-over check in `vehicles.rs` scans every map object for every moving car each frame; use the per-cell object index (from `perf/big-map`) before the map grows.
