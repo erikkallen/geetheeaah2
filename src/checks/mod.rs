@@ -20,6 +20,7 @@ mod hud;
 mod map_data;
 mod on_foot;
 mod pickups;
+mod sound;
 mod taxis;
 mod police;
 mod vehicles;

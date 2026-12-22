@@ -3,6 +3,7 @@
 
 mod alarms;
 mod ambulance;
+mod audio;
 mod camera;
 mod character;
 mod common;
@@ -104,6 +105,7 @@ fn main() -> AppExit {
             ambulance::AmbulancePlugin,
             alarms::AlarmsPlugin,
             hints::HintsPlugin,
+            audio::SoundPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {

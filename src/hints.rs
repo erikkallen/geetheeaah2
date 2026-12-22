@@ -61,8 +61,14 @@ impl Default for HintSettings {
 
 /// `$XDG_DATA_HOME/geetheeaah2/hints_seen.json`, else `$HOME/.local/share/...`.
 fn seen_file(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    data_file(xdg, home, "hints_seen.json")
+}
+
+/// `name` in `$XDG_DATA_HOME/geetheeaah2/`, else in `$HOME/.local/share/geetheeaah2/` (also the
+/// sound settings, audio.rs).
+pub fn data_file(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>, name: &str) -> Option<PathBuf> {
     let base = xdg.filter(|x| !x.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(home?).join(".local/share")))?;
-    Some(base.join("geetheeaah2/hints_seen.json"))
+    Some(base.join("geetheeaah2").join(name))
 }
 
 /// One entry of the "hints" section: the box's title, its text and its keys line.
@@ -100,6 +106,8 @@ pub fn key_name(k: KeyCode) -> String {
         KeyCode::ShiftLeft | KeyCode::ShiftRight => "Shift".into(),
         KeyCode::ControlLeft | KeyCode::ControlRight => "Ctrl".into(),
         KeyCode::Escape => "Esc".into(),
+        KeyCode::Minus => "-".into(),
+        KeyCode::Equal => "=".into(),
         _ => ["Key", "Digit", "Arrow"].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(&s).into(),
     }
 }
@@ -128,6 +136,9 @@ pub fn placeholders(fee: Option<u32>) -> Vec<(&'static str, String)> {
         ("menu_ok", key_name(ok)),
         ("menu_back", key_name(back)),
         ("close", key_name(CLOSE_KEY)),
+        ("horn", key_name(crate::audio::HORN_KEY)),
+        ("mute", key_name(crate::audio::MUTE_KEY)),
+        ("volume", crate::audio::VOLUME_KEYS.map(key_name).join("/")),
         ("fee", fee.map_or("a".into(), |f| format!("${f}"))),
     ]
 }
