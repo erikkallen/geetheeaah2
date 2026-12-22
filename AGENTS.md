@@ -32,7 +32,6 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
-- `feat/day-night`: `daynight.rs` (new), the sun and lights in `editor.rs`/`world.rs` where they are set up, street lights and windows.
 - `fix/foot-speeds`: on-foot speed constants (`common.rs`, `pedestrians.rs`, `police.rs`), `player.rs` speed tests, `stamina.json`.
 - `fix/island-roads`: `tools/gen_map.py`, `assets/map.ron`, `src/checks/map_data.rs`.
 - `feat/traffic-density`: `traffic.rs`, `sim_area.rs`.
