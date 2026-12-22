@@ -8,11 +8,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/car-alarms` (`player.rs`, a new `alarms.rs`, its own defs file): stealing a car doesn't always make you wanted. Today every time you get into a car sends `CrimeKind::CarTheft` (player.rs, near line 346), even for a car you stole before.
-  - Parked cars: when you break in, there's a chance (in the defs, e.g. 30%) the car alarm goes off: the car flashes its lights (and a sound once there is audio) for a while. Only an alarm is a crime, and like other crimes it only raises the wanted level when a cop sees it (police.rs `witnessed`). No alarm, or no cop seeing it: no wanted level.
-  - Only the first steal counts: a car you have stolen before (a `Stolen` marker) never sends a crime when you get back in, alarm or not.
-  - Pulling a driver out of a car (carjacking) stays a crime as now.
-  - Tests: headless, within the test budget: no alarm = no crime; alarm with no cop near = not wanted; alarm seen by a cop = wanted 1; getting back into your stolen car = nothing; carjacking still a crime.
 - `feat/ambulances` (new `ambulance.rs`, an ambulance vehicle in its own defs file and texture group; after `fix/sim-area-cars`, which changes `traffic.rs`): dead bodies get cleaned up.
   - An ambulance (new vehicle: white with a red cross and roof lights, plus its 8-bit version) is sent for a body in the simulated area: it drives there along the lanes like traffic, stops next to the body, the body is taken away, and the ambulance drives off and leaves the area.
   - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
@@ -34,6 +29,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `feat/car-alarms` (`player.rs`, a new `alarms.rs`, its own defs file): stealing a car doesn't always make you wanted. Today every time you get into a car sends `CrimeKind::CarTheft` (player.rs, near line 346), even for a car you stole before.
+  - Parked cars: when you break in, there's a chance (in the defs, e.g. 30%) the car alarm goes off: the car flashes its lights (and a sound once there is audio) for a while. Only an alarm is a crime, and like other crimes it only raises the wanted level when a cop sees it (police.rs `witnessed`). No alarm, or no cop seeing it: no wanted level.
+  - Only the first steal counts: a car you have stolen before (a `Stolen` marker) never sends a crime when you get back in, alarm or not.
+  - Pulling a driver out of a car (carjacking) stays a crime as now.
+  - Tests: headless, within the test budget: no alarm = no crime; alarm with no cop near = not wanted; alarm seen by a cop = wanted 1; getting back into your stolen car = nothing; carjacking still a crime.
 - `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
 - `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
 - `test/speed` (after the branches now in progress): bring every test under 1,000 M instructions (`tools/test-times.sh`). Heaviest outside the running branches: `traffic::tests::traffic_keeps_its_lane...` (3,895 M), `map::tests::chunks_add_up_to_the_whole_mesh` (2,848 M), `map::tests::object_index_matches_a_scan` (1,575 M), `map::tests::sample_map_loads` (1,207 M). Share the loaded map.ron between tests.
