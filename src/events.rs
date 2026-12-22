@@ -69,7 +69,7 @@ pub struct Punched {
     pub by: Entity,
 }
 
-/// The police caught `player`: they are back at the respawn point, on foot, not wanted and
+/// The police caught `player`: they wake up at the hospital (shops.rs), on foot, not wanted and
 /// without a weapon (police.rs). For the HUD to show "BUSTED".
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Busted {
