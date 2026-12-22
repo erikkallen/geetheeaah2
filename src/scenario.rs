@@ -207,16 +207,29 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
     }
 }
 
-/// Screenshot, verdict, exit.
+/// The verdict's screenshot: 0 none yet, 1 saved (`save_to_disk` writes it first), 2 black
+/// or one colour (nothing drawn yet: shaders still compiling), take another.
+static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Screenshot, verdict, exit as soon as a screenshot with something on it is saved.
 fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut shot: Local<bool>, mut exit: MessageWriter<AppExit>) {
+    use bevy::render::view::screenshot::ScreenshotCaptured;
+    use std::sync::atomic::Ordering::Relaxed;
     let Some((pass, message, at)) = &scenario.result else { return };
     if !*shot {
-        *shot = true;
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-{}.png", scenario.name)));
         scenario.log(&format!("{} {message}", if *pass { "PASS" } else { "FAIL" }));
     }
-    // give the screenshot a moment to be written
-    if time.elapsed_secs() - at > 0.7 {
+    if !*shot || SHOT.load(Relaxed) == 2 {
+        *shot = true;
+        SHOT.store(0, Relaxed);
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-{}.png", scenario.name))).observe(|c: On<ScreenshotCaptured>| {
+            // more than one colour: not just black or the clear colour
+            let drawn = c.image.data.as_ref().is_some_and(|d| d.chunks(4).any(|p| p[..3] != d[..3]));
+            SHOT.store(if drawn { 1 } else { 2 }, Relaxed);
+        });
+    }
+    // ponytail: gives up on a drawn screenshot after 10 s
+    if SHOT.load(Relaxed) == 1 || time.elapsed_secs() - at > 10.0 {
         exit.write(if *pass { AppExit::Success } else { AppExit::from_code(1) });
     }
 }
@@ -569,8 +582,8 @@ fn decorations_map(
         player.pos = Vec3::new(x as f32 + 0.15, o.pos[1], z as f32 + 0.15);
         return;
     }
-    let textures = drawn.iter().filter_map(|m| materials.get(&m.0)?.base_color_texture.clone());
-    let loaded = assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) && textures.into_iter().all(|t| assets.is_loaded(&t));
+    let textures: Vec<_> = drawn.iter().filter_map(|m| materials.get(&m.0)?.base_color_texture.clone()).collect();
+    let loaded = !textures.is_empty() && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) && textures.into_iter().all(|t| assets.is_loaded(&t));
     let t = scenario.clock(&time);
     if loaded && t > 0.5 || t > 10.0 {
         scenario.finish(&time, loaded, format!("on the busiest roof; textures loaded {loaded} after {t:.1} s"));
