@@ -15,13 +15,13 @@
     "aircon_small": {
       "sprite": "aircon_small",
       "size": 0.16,
-      "lift": 0.06,
+      "lift": 0.02,
       "radius": 0.07
     },
     "roof_vent": {
       "sprite": "roof_vent",
       "size": 0.12,
-      "lift": 0.05,
+      "lift": 0.02,
       "radius": 0.05
     },
     "roof_fan": {
@@ -33,7 +33,7 @@
     "water_tank": {
       "sprite": "water_tank",
       "size": 0.45,
-      "lift": 0.5,
+      "lift": 0.09,
       "radius": 0.2
     },
     "antenna": {
@@ -46,7 +46,7 @@
     "satellite_dish": {
       "sprite": "satellite_dish",
       "size": 0.2,
-      "lift": 0.12,
+      "lift": 0.03,
       "radius": 0.07
     },
     "skylight": {
@@ -57,45 +57,45 @@
     "roof_hatch": {
       "sprite": "roof_hatch",
       "size": 0.16,
-      "lift": 0.05,
+      "lift": 0.04,
       "radius": 0.07
     },
     "trash_can": {
       "sprite": "trash_can",
       "size": 0.12,
-      "lift": 0.12,
+      "lift": 0.02,
       "radius": 0.05,
       "knock": "litter"
     },
     "trash_can_full": {
       "sprite": "trash_can_full",
       "size": 0.15,
-      "lift": 0.12,
+      "lift": 0.02,
       "radius": 0.05,
       "knock": "litter"
     },
     "dumpster": {
       "sprite": "dumpster",
       "size": 0.36,
-      "lift": 0.15,
+      "lift": 0.03,
       "radius": 0.12
     },
     "mailbox": {
       "sprite": "mailbox",
       "size": 0.13,
-      "lift": 0.15,
+      "lift": 0.02,
       "radius": 0.05
     },
     "bench": {
       "sprite": "bench",
       "size": 0.3,
-      "lift": 0.06,
+      "lift": 0.02,
       "radius": 0.06
     },
     "hydrant": {
       "sprite": "hydrant",
       "size": 0.09,
-      "lift": 0.08,
+      "lift": 0.0,
       "radius": 0.035,
       "knock": "puddle",
       "spray": true
@@ -103,30 +103,30 @@
     "bollard": {
       "sprite": "bollard",
       "size": 0.06,
-      "lift": 0.1,
+      "lift": 0.0,
       "radius": 0.025
     },
     "newspaper_box": {
       "sprite": "newspaper_box",
       "size": 0.13,
-      "lift": 0.13,
+      "lift": 0.02,
       "radius": 0.05
     },
     "bus_shelter": {
       "sprite": "bus_shelter",
       "size": 0.6,
-      "lift": 0.4
+      "lift": 0.04
     },
     "planter": {
       "sprite": "planter",
       "size": 0.2,
-      "lift": 0.08,
+      "lift": 0.03,
       "radius": 0.1
     },
     "planter_round": {
       "sprite": "planter_round",
       "size": 0.18,
-      "lift": 0.08,
+      "lift": 0.03,
       "radius": 0.09
     }
   }
