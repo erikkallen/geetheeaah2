@@ -28,9 +28,8 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `feat/weapon-bar`: `weapons.rs`, `melee.rs`, `hud.rs`.
+- `feat/missions`: `missions.rs`, `dialog.rs` (new), `assets/missions/`; HUD objective line and arrow in `hud.rs`.
 - `feat/map-expansion`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`.
-- `feat/character`: `character.rs` (new), the player textures; small additive hooks in `player.rs`.
 - (nobody): `scenario.rs`, `traffic.rs`, `parking.rs`, `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `police.rs`, `pickups.rs`, `pedestrians.rs`, `player.rs` (small edits by weapon-bar and character only).
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
