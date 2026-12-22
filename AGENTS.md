@@ -9,6 +9,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/schedule.rs`: the stages every frame runs through, in order: Input, Ai, Movement, Combat, Damage, Deaths, Effects, Presentation. Also registers the events and shared resources.
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
 - `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Armor`, `Money`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
+- `src/sim_area.rs`: which cars and people are simulated (`Frozen` for those far from the player); systems that move things skip `Frozen`.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
@@ -29,7 +30,6 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `perf/sim-chunks`: `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`, `grid.rs`.
 - `test/fast-checks`: `src/scenario.rs`, `tools/scenario.sh`, `tools/gen_test_maps.py`, new test files under `src/checks/`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.

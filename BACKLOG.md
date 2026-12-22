@@ -13,11 +13,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `perf/sim-chunks` (after `refactor/simple-traffic`; `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`): simulation chunks, so the cost stays flat however big the map gets. Only cars and pedestrians within a few map chunks (`map::CHUNK`) of the player run AI and physics. Further away they are frozen, or despawned and respawned near the player as they move, keeping traffic and crowd density around the player the same as now. Police chasing you and mission targets always stay active. Parked cars and map objects stay as they are. Check: `perf-big` and the island `perf` log how many cars and pedestrians are active, and play time no longer grows with map size; traffic and pedestrian scenarios still pass.
 - `test/fast-checks` (started early; skips the traffic and player-walking scenarios, which their own branches change; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
 
 ## Done
 
+- `perf/sim-chunks`: only cars and people within 1 chunk (a 3x3 block, 48x48 cells) of the player are simulated (`Frozen` marker, `src/sim_area.rs`, `assets/defs/sim_area.json`); police while wanted, officers and the mission car always; an invisible edge keeps traffic and walkers in the area; test: 400 cars on a 160x160 map, at most 36 simulated.
 - `fix/player-directions`: WASD/arrows walk up/left/down/right on screen (diagonals too), facing the way you walk; driving unchanged.
 - `fix/dumpster-height`: 17 street and roof objects lowered (dumpster lift 0.15 -> 0.03) so their shadows sit under them; map regenerated (only lifts changed); a defs test guards it.
 - `refactor/simple-traffic`: tile-based traffic AI: two lanes per road cell, random exit at junctions (no U-turns), one car per junction, brake for anything 2.5 cells ahead in the lane, pass a standing obstacle after 3 s (10 s for an AI car); AI cars never park; traffic.rs 1,215 -> 888 lines; traffic scenarios replaced by headless tests.
@@ -59,6 +59,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Sim area: cars on a long road with no junction before the edge, and panicking pedestrians, can still leave the area and freeze there; perf scenarios should log `SimArea.active`.
 - Not yet seen on screen: the new traffic AI, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
 - Shops: BUSTED still sends you to the start spot; clothes step to the next colour instead of a picker; menus and sign size not yet checked on screen.
 - Builds are slow (about a minute after one change, minutes under load): debug info on, default linker, Bevy linked statically. Try `debug = "line-tables-only"`, lld, and `bevy/dynamic_linking` for dev.
