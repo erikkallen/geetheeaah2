@@ -118,6 +118,9 @@ fn drive(
     let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
         cars.iter().map(|(e, c, _, d, police)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
+    let grid = crate::grid::Grid::new(others.iter().map(|o| o.1));
+    // two cars touch only with their middles less than their half lengths apart
+    let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     for (e, mut c, mut t, d, police) in &mut cars {
         let h = c.handling;
@@ -182,7 +185,7 @@ fn drive(
             let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
             // another car in the way (moving apart from one you already touch is fine)
             let here = (c.pos.xz(), c.heading, c.half);
-            let hit = others.iter().find(|o| {
+            let hit = grid.near(next, c.half.x + longest).into_iter().map(|i| &others[i]).find(|o| {
                 let other = (o.1, o.2, o.3);
                 o.0 != e && overlap((next, heading, c.half), other) && !(overlap(here, other) && next.distance(o.1) > here.0.distance(o.1))
             });

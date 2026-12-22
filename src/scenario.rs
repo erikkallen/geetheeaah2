@@ -2022,6 +2022,8 @@ struct PerfTimes {
     edits: Vec<f32>,
     play: Vec<f32>,
     frame: u32,
+    /// Pairs checked per play frame (`grid::take_checks`).
+    checks: Vec<usize>,
 }
 
 fn perf(
@@ -2056,8 +2058,10 @@ fn perf(
         return;
     }
     let play = scenario.clock(&time);
+    let checks = crate::grid::take_checks();
     if play > 1.0 && play <= 11.0 {
         t.play.push(dt);
+        t.checks.push(checks);
     }
     if play > 11.0 && scenario.result.is_none() {
         let stats = |v: &[f32]| (v.iter().sum::<f32>() / v.len().max(1) as f32, v.iter().copied().fold(0.0, f32::max));
@@ -2066,6 +2070,8 @@ fn perf(
         scenario.log(&format!("{} blocks, {} objects, {} cars, {} entities", m.blocks.len(), m.objects.len(), m.cars.len(), entities.iter().count()));
         scenario.log(&format!("editor idle: mean {im:.2} ms, worst {iw:.1} ms ({} frames)", t.idle.len()));
         scenario.log(&format!("editor edits: mean {em:.2} ms, worst {ew:.1} ms ({} frames)", t.edits.len()));
+        let most = t.checks.iter().copied().max().unwrap_or(0);
+        scenario.log(&format!("pairs checked per play frame (car-car, car-person): mean {}, most {most}", t.checks.iter().sum::<usize>() / t.checks.len().max(1)));
         scenario.log(&format!("play: mean {pm:.2} ms ({:.0} fps), worst {pw:.1} ms ({} frames)", 1000.0 / pm, t.play.len()));
         // ponytail: only a gross regression fails; the numbers are for reading
         let ok = pm < 100.0 && ew < 2000.0;

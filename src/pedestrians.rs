@@ -233,8 +233,12 @@ fn wander(
     let map = &map.map;
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
+    let grid = crate::grid::Grid::new(all_cars.iter().map(|c| c.pos.xz()));
+    let reach = all_cars.iter().map(|c| c.half.length()).fold(0.0, f32::max) + outline.iter().map(|o| o.length()).fold(0.0, f32::max);
     for (e, mut p, mut w, mut t, panic) in &mut pedestrians {
-        let cars = blocking_cars(map, &all_cars, p.pos, &outline);
+        // a car under any point of the outline, this step or the next, has its middle this near
+        let cars: Vec<&Car> = grid.near(p.pos.xz(), reach + PANIC_SPEED.max(PEDESTRIAN_SPEED) * dt).into_iter().map(|i| all_cars[i]).collect();
+        let cars = blocking_cars(map, &cars, p.pos, &outline);
         let speed = if let Some(mut panic) = panic {
             panic.left -= dt;
             if panic.left <= 0.0 {

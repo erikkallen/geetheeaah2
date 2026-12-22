@@ -8,6 +8,7 @@
 use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, floor_for, forward, right};
 use crate::defs::Handling;
 use crate::editor::MapRes;
+use crate::grid::Grid;
 use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
 use bevy::prelude::*;
@@ -605,6 +606,22 @@ impl CarAi {
     }
 }
 
+/// Everything to keep clear of, and where: a grid by the middle circle, which none of the
+/// circles (with its radius) is more than `reach` from.
+struct Obstacles {
+    list: Vec<Obstacle>,
+    grid: Grid,
+    reach: f32,
+}
+
+impl Obstacles {
+    fn new(list: Vec<Obstacle>) -> Obstacles {
+        let mid = |o: &Obstacle| o.circles[o.circles.len() / 2];
+        let reach = list.iter().flat_map(|o| o.circles.iter().map(move |q| q.distance(mid(o)) + o.radius)).fold(0.0, f32::max);
+        Obstacles { grid: Grid::new(list.iter().map(mid)), reach, list }
+    }
+}
+
 /// Something to keep clear of: circles along it, how it moves, which way it faces.
 struct Obstacle {
     entity: Entity,
@@ -618,7 +635,6 @@ struct Obstacle {
 
 /// AI drivers press the pedals: steer along the path, keep to the speed the path, the
 /// traffic ahead and the junctions allow, and get unstuck.
-// ponytail: checks every car against everything, fine for a few dozen
 fn traffic(
     time: Res<Time>,
     map: Res<MapRes>,
@@ -643,6 +659,7 @@ fn traffic(
         people.push((player.0, player.1.pos.xz()));
     }
     obstacles.extend(people.iter().map(|&(e, p)| Obstacle { entity: e, circles: vec![p], radius: PERSON_RADIUS, vel: Vec2::ZERO, heading: None, traffic: false }));
+    let obstacles = Obstacles::new(obstacles);
     // who holds which junction
     let mut held: HashMap<IVec3, Entity> = HashMap::new();
     for (e, _, ai) in &cars {
@@ -738,7 +755,7 @@ fn traffic(
         // driving round something: move that stretch of the path over to the left
         if let Some((dodged, left)) = &mut ai.dodge {
             *left -= dt;
-            let at = obstacles.iter().find(|o| o.entity == *dodged).and_then(|o| path.beside(o.circles[0], near.s - 1.0, near.s + FOLLOW_AHEAD, 0.6));
+            let at = obstacles.list.iter().find(|o| o.entity == *dodged).and_then(|o| path.beside(o.circles[0], near.s - 1.0, near.s + FOLLOW_AHEAD, 0.6));
             match at {
                 Some((s, _)) if *left > 0.0 && s > near.s - c.half.x - 0.3 => {
                     path.shift(s, DODGE_BY);
@@ -846,9 +863,13 @@ fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
 /// between it and `until` along it (but `skip`); what that is and how fast it may go behind it,
 /// and whether it's a car coming the other way.
 #[allow(clippy::too_many_arguments)]
-fn traffic_ahead<'a>(path: &Path, near: &Near, c: &Car, e: Entity, obstacles: &'a [Obstacle], skip: Option<Entity>, until: f32, mut target: f32) -> (f32, Option<(&'a Obstacle, f32)>, bool) {
+fn traffic_ahead<'a>(path: &Path, near: &Near, c: &Car, e: Entity, obstacles: &'a Obstacles, skip: Option<Entity>, until: f32, mut target: f32) -> (f32, Option<(&'a Obstacle, f32)>, bool) {
     let (mut blocker, mut nose_to_nose) = (None, false);
-    for o in obstacles.iter().filter(|o| o.entity != e && Some(o.entity) != skip) {
+    // the path from `near.s` to `until` is no further from the car than its length plus `off`
+    // (plus a dodge's shift, which moves points without changing `s`)
+    let r = (until - near.s).max(0.0) + near.off + c.half.y + LANE_CLEAR + obstacles.reach + 2.0 * DODGE_BY;
+    let around = obstacles.grid.near(c.pos.xz(), r);
+    for o in around.into_iter().map(|i| &obstacles.list[i]).filter(|o| o.entity != e && Some(o.entity) != skip) {
         for &p in &o.circles {
             let Some((s, dir)) = path.beside(p, near.s, until, c.half.y + o.radius + LANE_CLEAR) else { continue };
             let v = follow_speed(s - near.s - c.half.x - o.radius, o.vel.dot(dir));
@@ -897,7 +918,7 @@ fn stanley(path: &Path, c: &Car) -> f32 {
 
 /// Into the bay, standing there, out again: steering and speed like on the route. When done
 /// (or it gives up) it takes the lane again and drives on.
-fn park(ai: &mut CarAi, e: Entity, c: &mut Car, map: &Map, obstacles: &[Obstacle], rng: &mut Rng, dt: f32) {
+fn park(ai: &mut CarAi, e: Entity, c: &mut Car, map: &Map, obstacles: &Obstacles, rng: &mut Rng, dt: f32) {
     let Some(p) = &mut ai.park else { return };
     p.time += dt;
     let (pos, speed) = (c.pos.xz(), c.speed());
@@ -911,7 +932,7 @@ fn park(ai: &mut CarAi, e: Entity, c: &mut Car, map: &Map, obstacles: &[Obstacle
             }
             // out when nobody is coming along the lane (or it's been waiting long enough)
             let merge = p.lane + p.dir * (pos - p.lane).dot(p.dir);
-            let coming = obstacles.iter().filter(|o| o.entity != e && o.heading.is_some()).any(|o| {
+            let coming = obstacles.list.iter().filter(|o| o.entity != e && o.heading.is_some()).any(|o| {
                 let r = o.circles[1] - merge;
                 (-CLEAR_BEHIND..1.0).contains(&r.dot(p.dir)) && r.dot(p.dir.perp()).abs() < 0.3
             });
