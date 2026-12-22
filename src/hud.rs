@@ -1,4 +1,4 @@
-//! The heads-up display in play mode: health bar, armor bar (while wearing any), stamina bar, wanted stars
+//! The heads-up display in play mode: the player's name (`PlayerLook.name`), health bar, armor bar (while wearing any), stamina bar, wanted stars
 //! (while wanted; blinking while the police are losing track) and money (top left), the weapon bar (top right: fists and the guns
 //! carried, the one in hand highlighted with its ammo under it), speed while driving
 //! (bottom right) and a big "WASTED" when the player dies.
@@ -11,6 +11,7 @@
 //! `icon_row(icon_node(..), <bar or text>)`.
 
 use crate::AppState;
+use crate::character::PlayerLook;
 use crate::common::{Armor, Car, Driving, Health, InPlay, Money, Player, Wanted};
 use crate::defs::{Defs, PickupKind};
 use crate::events::{Busted, Died};
@@ -53,6 +54,10 @@ const MESSAGE_SIZE: f32 = 96.0;
 /// The weapon bar slot in hand.
 pub const SLOT_SELECTED: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
 const AMMO_SIZE: f32 = 16.0;
+
+/// The player's name, over the health bar.
+#[derive(Component)]
+pub struct HudName;
 
 /// The red part of the health bar; its width is the share of health left.
 #[derive(Component)]
@@ -111,8 +116,9 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Play), spawn_hud)
-            .add_systems(Update, (health, armor, stamina, money, stars, weapon, speed, message).in_set(Stage::Presentation));
+        app.init_resource::<PlayerLook>()
+            .add_systems(OnEnter(AppState::Play), spawn_hud)
+            .add_systems(Update, (name, health, armor, stamina, money, stars, weapon, speed, message).in_set(Stage::Presentation));
     }
 }
 
@@ -160,7 +166,7 @@ fn kind_icon(defs: &Defs, kind: PickupKind, fallback: &str) -> String {
 }
 
 fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, pill: Res<StaminaDefs>) {
-    // top left: health bar, armor bar, stamina bar, the wanted stars and money under it
+    // top left: the name, health bar, armor bar, stamina bar, the wanted stars and money under it
     commands.spawn((
         InPlay,
         Node {
@@ -174,6 +180,7 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, 
         },
         BackgroundColor(PANEL),
         children![
+            (HudName, Text::new(""), TextFont::from_font_size(TEXT_SIZE), TextColor(Color::WHITE)),
             icon_row((HudHealthIcon, icon_node(assets.load(icon_path("icon_health")))), bar(HudHealth, BAR_EMPTY, BAR_FULL)),
             (
                 HudArmorRow,
@@ -262,6 +269,14 @@ pub fn money_text(amount: u32) -> String {
         out.push(c);
     }
     out
+}
+
+fn name(look: Res<PlayerLook>, mut text: Query<&mut Text, With<HudName>>) {
+    for mut text in &mut text {
+        if text.0 != look.name {
+            text.0.clone_from(&look.name);
+        }
+    }
 }
 
 fn health(player: Query<&Health, With<Player>>, mut bar: Query<&mut Node, With<HudHealth>>) {
