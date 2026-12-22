@@ -8,6 +8,7 @@ use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::events::Knocked;
 use crate::map::CarSpawn;
+use crate::police::Police;
 use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
@@ -89,6 +90,12 @@ fn touches(car: (Vec2, f32, Vec2), at: Vec2, r: f32) -> bool {
     d.dot(forward(heading)).abs() < half.x + r && d.dot(right(heading)).abs() < half.y + r
 }
 
+/// The crash a bump of `closing` speed is for a car (`Car::impact`): a police car ramming it
+/// (`by_police`) only counts from `ram_speed`.
+fn crash_impact(closing: f32, by_police: bool, ram_speed: f32) -> f32 {
+    if by_police && closing < ram_speed { 0.0 } else { closing }
+}
+
 /// Whether two car footprints (position, heading, half size) overlap.
 fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let reach = a.2.y + b.2.y;
@@ -103,14 +110,16 @@ fn drive(
     defs: Res<Defs>,
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
-    mut cars: Query<(Entity, &mut Car, &mut Transform), Without<Sinking>>,
+    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>), Without<Sinking>>,
     mut knocked: MessageWriter<Knocked>,
 ) {
     let dt = time.delta_secs();
     // where everyone was at the start of the frame, for car-to-car bumps
-    let others: Vec<(Entity, Vec2, f32, Vec2, Vec2)> = cars.iter().map(|(e, c, _)| (e, c.pos.xz(), c.heading, c.half, c.vel)).collect();
+    let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
+    let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
+        cars.iter().map(|(e, c, _, d, police)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
-    for (e, mut c, mut t) in &mut cars {
+    for (e, mut c, mut t, d, police) in &mut cars {
         let h = c.handling;
         let driven = driving.0 == Some(e);
         let key = |k| (driven && keys.pressed(k)) as i32 as f32;
@@ -192,8 +201,8 @@ fn drive(
                     if closing > 0.0 {
                         let j = closing * (1.0 + BOUNCE) / 2.0;
                         c.vel -= n * j;
-                        c.impact = c.impact.max(closing);
-                        pushes.push((o.0, n * j, closing));
+                        c.impact = c.impact.max(crash_impact(closing, o.5, ram_speed(d)));
+                        pushes.push((o.0, n * j, crash_impact(closing, police, o.6)));
                     }
                 }
                 // into a wall or off a ledge: bounce back
@@ -212,7 +221,7 @@ fn drive(
         }
     }
     for (e, push, closing) in pushes {
-        if let Ok((_, mut c, _)) = cars.get_mut(e) {
+        if let Ok((_, mut c, ..)) = cars.get_mut(e) {
             c.vel += push;
             c.impact = c.impact.max(closing);
         }
@@ -235,5 +244,16 @@ mod tests {
         assert!(touches(fp(&a), Vec2::new(0.5, 0.5 - a.half.x - 0.02), 0.03), "a can at the bumper");
         assert!(!touches(fp(&a), Vec2::new(0.5 + a.half.y + 0.05, 0.5), 0.03), "a can beside it");
         assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
+    }
+
+    #[test]
+    fn police_rams_count_only_when_hard() {
+        let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
+        let d = defs.vehicle("car_red").damage;
+        assert!(d.police_ram_speed > d.min_crash_speed);
+        let between = (d.min_crash_speed + d.police_ram_speed) / 2.0;
+        assert_eq!(crash_impact(between, false, d.police_ram_speed), between, "another car: a crash");
+        assert_eq!(crash_impact(between, true, d.police_ram_speed), 0.0, "a police ram: nothing");
+        assert_eq!(crash_impact(d.police_ram_speed, true, d.police_ram_speed), d.police_ram_speed, "a hard police ram: a crash");
     }
 }

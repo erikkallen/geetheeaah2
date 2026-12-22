@@ -71,6 +71,8 @@ pub struct Damage {
     pub health: f32,
     /// Crashes slower than this (closing speed, cells per second) don't count.
     pub min_crash_speed: f32,
+    /// A police car ramming it counts as a crash only from this closing speed (they ram a lot).
+    pub police_ram_speed: f32,
     /// Below this health it shows dents and cracked glass.
     pub smash_below: f32,
     /// At or below this health it catches fire...
