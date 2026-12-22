@@ -2,9 +2,10 @@
 //! U-turns only at dead ends), turns it into a path along the right-hand lanes with arcs for
 //! the turns, and follows that path with pure pursuit. It slows for the arcs before reaching
 //! them, keeps its distance to whatever is ahead in the lane, waits at junctions until it may
-//! claim them, and gets back onto a lane when it has been pushed off.
+//! claim them, and gets back onto a lane when it has been pushed off. Now and then a driver
+//! pulls into a free parking bay beside its lane, stands there a while and pulls out again.
 
-use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, forward, right};
+use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, floor_for, forward, right};
 use crate::defs::Handling;
 use crate::editor::MapRes;
 use crate::map::{Dir, Map, Surface};
@@ -44,6 +45,10 @@ const KTURN_PHASE: f32 = 1.4;
 const KTURN_DONE: f32 = 2.7;
 /// Not moving for this long during a turn round: go the other way.
 const KTURN_STILL: f32 = 0.5;
+/// Waiting for a car turning round in a dead end: stop this much further back, out of its way.
+const DEAD_END_ROOM: f32 = 0.5;
+/// Still not turned round after this long: give up (take whichever lane it faces).
+const KTURN_GIVE_UP: f32 = 20.0;
 /// Path points this far apart.
 const SAMPLE: f32 = 0.1;
 /// Route cells planned ahead (about 4 cells of path in front of the car).
@@ -83,6 +88,45 @@ const DODGE_BY: f32 = 0.38;
 const DODGE_TIME: f32 = 8.0;
 const DODGE_SPAN: f32 = 1.2;
 const DODGE_EASE: f32 = 0.6;
+/// Parking: a driver wants a bay this often (chance per second), unless this share of the
+/// traffic is parking already; then takes the first free one beside its lane within this long.
+const PARK_CHANCE: f32 = 1.0 / 120.0;
+const PARK_SHARE: f32 = 0.2;
+const PARK_LOOK: f32 = 30.0;
+/// Seconds in the bay.
+const PARK_STAY: (f32, f32) = (10.0, 40.0);
+/// The bends between the lane and a bay, tried in turn until one is clear of lamp posts and
+/// the like: how long, how far before the bay's centre it ends going in (so the car comes in
+/// straight), and how fast (a tighter bend needs more of the steering lock).
+#[derive(Clone, Copy, Debug)]
+struct Bend {
+    len: f32,
+    straight: f32,
+    speed: f32,
+}
+const BENDS: [Bend; 2] = [Bend { len: 1.15, straight: 0.2, speed: 0.3 }, Bend { len: 1.0, straight: 0.0, speed: 0.2 }];
+/// Aim to stop this far past the bay's centre; it pulls up a little short of that.
+const STOP_PAST: f32 = 0.1;
+/// How hard the parking steering pulls back onto the path.
+const STANLEY_GAIN: f32 = 2.5;
+/// ...and looks this far ahead of the front axle (plus 0.3 s of travel) for the way to go.
+const STANLEY_PREVIEW: f32 = 0.1;
+/// The bend starts this far ahead at the nearest; at most this far it plans ahead.
+const PARK_AHEAD: (f32, f32) = (1.0, 3.5);
+/// A bay this far to the right of the lane's centre counts as beside it.
+const BAY_BESIDE: (f32, f32) = (0.3, 0.8);
+/// Room around a vehicle in a bay, along and across it.
+const BAY_ROOM: Vec2 = Vec2::new(0.15, 0.05);
+/// In the bay, more askew than this (radians): back up this slowly, at most this far, to
+/// straighten up.
+const STRAIGHT_ENOUGH: f32 = 0.015;
+const STRAIGHTEN_SPEED: f32 = 0.15;
+const STRAIGHTEN_ROOM: f32 = 0.25;
+/// Pulling out: wait until no car is in the lane this far behind (or for this long at most).
+const CLEAR_BEHIND: f32 = 3.0;
+const MERGE_PATIENCE: f32 = 10.0;
+/// Pulling in or out this long without getting there: give up, take the lane again.
+const PARK_GIVE_UP: f32 = 12.0;
 
 /// An AI driver: the route it plans and the junctions it holds.
 #[derive(Component)]
@@ -106,6 +150,42 @@ pub struct CarAi {
     /// for how many seconds more.
     blocked: f32,
     dodge: Option<(Entity, f32)>,
+    /// Seconds left looking for a parking bay; and the bay it's pulling into, standing in or
+    /// pulling out of.
+    looking: f32,
+    park: Option<Park>,
+    /// Where it was last frame, and how fast it really moved since: a car pushing against
+    /// another keeps its speed (`Car::vel`) without getting anywhere.
+    was: Vec2,
+    moving: f32,
+}
+
+/// Parking in a bay beside the lane. `lane` is a point on the lane's centre line, `dir` the
+/// way the lane goes, the bay (index into `Map::parking`) to the right of it.
+struct Park {
+    bay: usize,
+    lane: Vec2,
+    dir: Vec2,
+    /// The bends it takes into the bay and out of it.
+    bend_in: Bend,
+    bend_out: Bend,
+    phase: Phase,
+    /// Seconds in this phase.
+    time: f32,
+}
+
+enum Phase {
+    /// Still on the route; the bend into the bay starts at this point of the lane.
+    Approach(Vec2),
+    /// Along `path`, stopping `stop` along it, in the bay.
+    In { path: Path, stop: f32 },
+    /// Stopped in the bay a little askew: backing up from here with the wheels turned, to
+    /// straighten up.
+    Straighten(Vec2),
+    /// Standing in the bay, this many seconds more.
+    Parked(f32),
+    /// Along `path` back to the lane, which it reaches `merged` along it.
+    Out { path: Path, merged: f32 },
 }
 
 /// A turn in a few moves (three-point turn): the road is too narrow for a loop.
@@ -114,9 +194,10 @@ struct KTurn {
     from: f32,
     move_from: f32,
     reverse: bool,
-    /// Seconds into this move, and seconds not moving.
+    /// Seconds into this move, and seconds not moving; seconds in all.
     time: f32,
     still: f32,
+    total: f32,
 }
 
 fn heading_of(d: Dir) -> f32 {
@@ -224,6 +305,60 @@ impl Path {
         for i in 1..=n {
             self.push(centre + from.rotate_angle(sweep * i as f32 / n as f32), limit);
         }
+    }
+
+    /// From the last point, going `dir`, over to `to` (going `dir` again) along two arcs of the
+    /// same radius, bending one way and back.
+    fn s_bend(&mut self, dir: Vec2, to: Vec2, limit: f32) {
+        let from = *self.pts.last().unwrap();
+        let side = dir.perp(); // perp() is to the right here
+        let (along, lat) = ((to - from).dot(dir), (to - from).dot(side));
+        if lat.abs() < 1e-3 {
+            return self.line_to(to, limit);
+        }
+        let turn = 2.0 * (lat.abs() / along).atan();
+        let radius = along / (2.0 * turn.sin());
+        let sign = lat.signum();
+        self.arc(from + side * sign * radius, sign * turn, limit);
+        self.arc(to - side * sign * radius, -sign * turn, limit);
+    }
+
+    /// Into a bay beside the lane going `dir`, along `bend` starting at `start` (in the lane):
+    /// straight in, stopping a little past the bay's centre `bay` (how far along the path
+    /// that is, too), and on a little for steering.
+    fn pull_in(start: Vec2, dir: Vec2, bay: Vec2, bend: Bend) -> (Path, f32) {
+        let mut path = Path::default();
+        path.push(start - dir * 0.3, bend.speed);
+        path.line_to(start, bend.speed);
+        path.s_bend(dir, bay - dir * bend.straight, bend.speed);
+        path.line_to(bay + dir * STOP_PAST, bend.speed);
+        let stop = *path.s.last().unwrap();
+        path.line_to(bay + dir * 1.0, bend.speed);
+        (path, stop)
+    }
+
+    /// From a car in a bay at `at` along `bend` back over to the lane through `lane` going
+    /// `dir`, and on along it; and how far along the path it is back in the lane.
+    fn pull_out(at: Vec2, lane: Vec2, dir: Vec2, bend: Bend, cruise: f32) -> (Path, f32) {
+        let lat = (at - lane).dot(dir.perp());
+        let mut path = Path::default();
+        path.push(at - dir * 0.3, bend.speed);
+        path.line_to(at, bend.speed);
+        path.s_bend(dir, at + dir * bend.len - dir.perp() * lat, bend.speed);
+        let merged = *path.s.last().unwrap();
+        path.line_to(at + dir * (bend.len + 1.5) - dir.perp() * lat, cruise);
+        (path, merged)
+    }
+
+    /// Whether the car fits all along the path up to `until` (no wall, step or object in the way).
+    fn fits(&self, map: &Map, c: &Car, until: f32) -> bool {
+        (0..self.pts.len()).filter(|&i| self.s[i] <= until).all(|i| {
+            let d = self.dir(i);
+            let (f, s) = (d * c.half.x * 1.05, d.perp() * c.half.y * 1.1);
+            let outline = [f + s, f - s, -f + s, -f - s, f, -f, s, -s];
+            let p = self.pts[i];
+            floor_for(map, Vec3::new(p.x, c.pos.y, p.y), &outline, c.handling.height, c.handling.step).is_some()
+        })
     }
 
     /// The path for a route: the lane of each cell, joined by arcs where it turns. Starts a
@@ -339,7 +474,73 @@ impl CarAi {
     /// route on its first frame, from the nearest lane.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), stuck: 0.0, backing_up: 0.0, waiting: 0.0, standoff: 0.0, kturn: None, blocked: 0.0, dodge: None }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), stuck: 0.0, backing_up: 0.0, waiting: 0.0, standoff: 0.0, kturn: None, blocked: 0.0, dodge: None, looking: 0.0, park: None, was: Vec2::NAN, moving: 0.0 }
+    }
+
+    /// Look for a parking bay from now on (it takes the first free one beside its lane).
+    pub fn want_bay(&mut self) {
+        if self.park.is_none() {
+            self.looking = PARK_LOOK;
+        }
+    }
+
+    /// Pulling into a parking bay, standing in it or pulling out (on purpose, not stuck).
+    pub fn parking(&self) -> bool {
+        self.park.as_ref().is_some_and(|p| !matches!(p.phase, Phase::Approach(_)))
+    }
+
+    /// Standing in a parking bay.
+    pub fn parked(&self) -> bool {
+        self.park.as_ref().is_some_and(|p| matches!(p.phase, Phase::Parked(_)))
+    }
+
+    /// A free bay beside the lane a little ahead, on a straight stretch of the route, that
+    /// the car fits into and can drive into and out of. `taken`: bays other cars are parking
+    /// in; `cars`: where all cars are.
+    fn find_bay(&self, map: &Map, c: &Car, taken: &[usize], cars: &[Vec2]) -> Option<Park> {
+        let &(first, _) = self.route.front()?;
+        let dir = forward(heading_of(self.came));
+        let side = dir.perp(); // to the right
+        let lane = centre(first) + side * LANE;
+        let pos = c.pos.xz();
+        if (pos - lane).dot(side).abs() > 0.15 {
+            return None; // not in its lane
+        }
+        let straight: Vec<IVec3> = self.route.iter().take_while(|r| r.1 == self.came).map(|r| r.0).collect();
+        let cell = |p: Vec2| IVec3::new(p.x.floor() as i32, first.y, p.y.floor() as i32);
+        let plain_road = |p: Vec2| map.is_road(cell(p)) && !is_junction(map, cell(p));
+        let room = 2.0 * c.half + BAY_ROOM;
+        let cruise = CRUISE_SPEED.min(c.handling.max_speed);
+        map.parking.iter().enumerate().find_map(|(i, b)| {
+            let at = Vec2::new(b.pos[0], b.pos[2]);
+            let (along, lat) = ((at - lane).dot(dir), (at - lane).dot(side));
+            let ok = room.x <= b.size[1]
+                && room.y <= b.size[0]
+                && forward(b.angle).dot(dir).abs() > 0.99
+                && (BAY_BESIDE.0..BAY_BESIDE.1).contains(&lat)
+                && !taken.contains(&i)
+                && !cars.iter().any(|&p| b.covers(p));
+            if !ok {
+                return None;
+            }
+            // a bend in that starts far enough ahead, on a straight stretch of the route; a bend
+            // out back onto a road that isn't a junction; both clear of things in the way
+            let bend_in = BENDS.into_iter().find(|&bend| {
+                let start = lane + dir * (along - bend.len - bend.straight);
+                (PARK_AHEAD.0..PARK_AHEAD.1).contains(&(start - pos).dot(dir))
+                    && [start, at - side * lat].iter().all(|&p| straight.contains(&cell(p)) && plain_road(p))
+                    && {
+                        let (into, stop) = Path::pull_in(start, dir, at, bend);
+                        into.fits(map, c, stop)
+                    }
+            })?;
+            let bend_out = BENDS.into_iter().find(|&bend| {
+                let (out, merged) = Path::pull_out(at, lane, dir, bend, cruise);
+                plain_road(out.at(merged)) && out.fits(map, c, f32::INFINITY)
+            })?;
+            let start = lane + dir * (along - bend_in.len - bend_in.straight);
+            Some(Park { bay: i, lane, dir, bend_in, bend_out, phase: Phase::Approach(start), time: 0.0 })
+        })
     }
 
     /// Start a new route on the lane nearest to the car (in its cell or next to it) that goes
@@ -434,7 +635,7 @@ fn traffic(
         .map(|(e, c, ai)| {
             let f = forward(c.heading) * (c.half.x - c.half.y).max(0.0);
             let p = c.pos.xz();
-            Obstacle { entity: e, circles: vec![p + f, p, p - f], radius: c.half.y, vel: c.vel, heading: Some(c.heading), traffic: ai.is_some() }
+            Obstacle { entity: e, circles: vec![p + f, p, p - f], radius: c.half.y, vel: c.vel, heading: Some(c.heading), traffic: ai.is_some_and(|a| !a.parked()) }
         })
         .collect();
     let mut people: Vec<(Entity, Vec2)> = pedestrians.iter().map(|(e, p)| (e, p.pos.xz())).collect();
@@ -452,11 +653,30 @@ fn traffic(
         }
     }
 
+    // parking: the cars' positions (a bay with one in it isn't free), the bays taken, and how
+    // many drivers are parking or looking for a bay
+    let positions: Vec<Vec2> = cars.iter().map(|(_, c, _)| c.pos.xz()).collect();
+    let mut taken: Vec<usize> = cars.iter().filter_map(|(_, _, ai)| ai?.park.as_ref().map(|p| p.bay)).collect();
+    let drivers = cars.iter().filter(|(_, _, ai)| ai.is_some()).count();
+    let mut parking = cars.iter().filter(|(_, _, ai)| ai.is_some_and(|a| a.park.is_some() || a.looking > 0.0)).count();
+
     for (e, mut c, ai) in &mut cars {
         let Some(mut ai) = ai else { continue };
+        let moved = c.pos.xz().distance(ai.was);
+        (ai.was, ai.moving) = (c.pos.xz(), if moved.is_nan() { 0.0 } else { moved / dt.max(1e-4) });
+        let ai_moving = ai.moving;
+        if ai.park.is_none() && ai.looking <= 0.0 && rng.next() < PARK_CHANCE * dt && (parking as f32) < PARK_SHARE * drivers as f32 {
+            ai.looking = PARK_LOOK;
+            parking += 1;
+        }
+        if ai.park.as_ref().is_some_and(|p| !matches!(p.phase, Phase::Approach(_))) {
+            park(&mut ai, e, &mut c, map, &obstacles, &mut rng, dt);
+            continue;
+        }
         let h = c.handling;
         let pos = c.pos.xz();
-        let (fwd, speed) = (forward(c.heading), c.speed());
+        // no faster than it really moves (pushing against a car it keeps its speed)
+        let (fwd, speed) = (forward(c.heading), c.speed().clamp(-ai_moving, ai_moving));
         let cruise = CRUISE_SPEED.min(h.max_speed);
 
         // the route, and where the car is on it
@@ -475,6 +695,15 @@ fn traffic(
             continue;
         }
 
+        // now and then: find a free parking bay beside the lane ahead
+        if ai.looking > 0.0 && ai.park.is_none() && ai.kturn.is_none() && ai.dodge.is_none() {
+            ai.looking -= dt;
+            if let Some(p) = ai.find_bay(map, &c, &taken, &positions) {
+                taken.push(p.bay);
+                (ai.park, ai.looking) = (Some(p), 0.0);
+            }
+        }
+
         // dead end: turn round in a few moves, then take the lane back
         if ai.kturn.is_none()
             && let Some(&(cell, d)) = ai.route.front()
@@ -482,17 +711,18 @@ fn traffic(
             && (pos - centre(cell)).dot(forward(heading_of(ai.came))) > -KTURN_START
             && fwd.dot(forward(heading_of(ai.came))) > 0.7
         {
-            ai.kturn = Some(KTurn { from: c.heading, move_from: c.heading, reverse: false, time: 0.0, still: 0.0 });
+            ai.kturn = Some(KTurn { from: c.heading, move_from: c.heading, reverse: false, time: 0.0, still: 0.0, total: 0.0 });
         }
         if let Some(k) = &mut ai.kturn {
             // left is anticlockwise: heading goes down
-            if wrap(k.from - c.heading) > KTURN_DONE {
+            // turned round, or boxed in: take the lane it faces (backing up if need be)
+            if wrap(k.from - c.heading) > KTURN_DONE || k.total > KTURN_GIVE_UP {
                 ai.kturn = None;
                 ai.attach(map, c.pos, c.heading);
                 ai.extend(map, &mut rng);
             } else {
-                k.time += dt;
-                k.still = if speed.abs() < 0.05 { k.still + dt } else { 0.0 };
+                (k.time, k.total) = (k.time + dt, k.total + dt);
+                k.still = if ai_moving < 0.05 { k.still + dt } else { 0.0 };
                 let bumper = pos + fwd * if k.reverse { -c.half.x } else { c.half.x };
                 let edge = k.time > KTURN_STILL && !map.is_road(cell_of(Vec3::new(bumper.x, c.pos.y, bumper.y)));
                 if edge || k.still > KTURN_STILL || wrap(k.move_from - c.heading).abs() > KTURN_PHASE {
@@ -518,27 +748,26 @@ fn traffic(
             }
         }
 
-        // pure pursuit: steer onto the arc from the rear axle through a point ahead on the path
-        let rear = pos - fwd * h.wheelbase / 2.0;
-        let to = path.at(near.s + LOOK_MIN + LOOK_TIME * speed.abs()) - rear;
-        let alpha = wrap(to.x.atan2(-to.y) - c.heading);
-        let wheel = (2.0 * h.wheelbase * alpha.sin() / to.length().max(0.05)).atan();
-        let steer = (wheel * (1.0 + speed.abs() * h.steer_falloff) / h.max_steer).clamp(-1.0, 1.0);
+        let (steer, alpha) = pursue(&path, &near, &c);
 
         // speed: the arcs ahead, then whatever is in the lane
-        let mut target = path.speed_limit(near.s, cruise);
-        let mut nose_to_nose = false;
-        let mut blocker = None;
-        let dodged = ai.dodge.map(|d| d.0);
-        for o in obstacles.iter().filter(|o| o.entity != e && Some(o.entity) != dodged) {
-            for &p in &o.circles {
-                let Some((s, dir)) = path.beside(p, near.s, near.s + FOLLOW_AHEAD, c.half.y + o.radius + LANE_CLEAR) else { continue };
-                let v = follow_speed(s - near.s - c.half.x - o.radius, o.vel.dot(dir));
-                if v < target {
-                    target = v;
-                    blocker = Some((o, v));
-                    nose_to_nose = o.heading.is_some_and(|oh| forward(oh).dot(dir) < -0.5);
-                }
+        let (mut target, blocker, nose_to_nose) = traffic_ahead(&path, &near, &c, e, &obstacles, ai.dodge.map(|d| d.0), near.s + FOLLOW_AHEAD, path.speed_limit(near.s, cruise));
+
+        // on the way to a parking bay: slow down for the bend into it, which starts in the lane
+        if let Some(p) = &mut ai.park
+            && let Phase::Approach(start) = p.phase
+        {
+            p.time += dt;
+            let to_go = (start - pos).dot(p.dir);
+            let gone = map.parking.get(p.bay).is_none_or(|b| positions.iter().any(|&q| q != pos && b.covers(q)));
+            if gone || to_go < -0.3 || (pos - p.lane).dot(p.dir.perp()).abs() > 0.3 || p.time > PARK_GIVE_UP {
+                ai.park = None;
+            } else if to_go < 0.05 {
+                let (path, stop) = Path::pull_in(start, p.dir, Vec2::new(map.parking[p.bay].pos[0], map.parking[p.bay].pos[2]), p.bend_in);
+                (p.phase, p.time) = (Phase::In { path, stop }, 0.0);
+                ai.holds.clear();
+            } else {
+                target = target.min((p.bend_in.speed.powi(2) + 2.0 * DECEL * (to_go - 0.3).max(0.0)).sqrt());
             }
         }
 
@@ -548,12 +777,21 @@ fn traffic(
             && let Some(i) = (0..path.pts.len()).find(|&i| path.s[i] >= near.s && in_cell(path.pts[i], first))
         {
             let dist = path.s[i] - near.s;
-            if dist < speed * speed / (2.0 * DECEL) + CLAIM_AHEAD {
+            // only the first in line claims it: something stopping us before the junction
+            // goes first (or we'd hold the junction it waits for)
+            let stop_before = follow_speed(dist - c.half.x, 0.0);
+            let first_in_line = blocker.is_none_or(|(_, v)| v >= stop_before);
+            if first_in_line && dist < speed * speed / (2.0 * DECEL) + CLAIM_AHEAD {
                 let taken = next.iter().any(|cell| held.get(cell).is_some_and(|&o| o != e));
                 let people_on = next.iter().any(|&cell| is_crossing(map, cell) && people.iter().any(|&(_, p)| in_cell(p, cell)));
-                if (taken || people_on) && ai.waiting < JUNCTION_PATIENCE {
+                // whoever holds a dead end is turning round in it and leaves by itself: never
+                // squeeze in after it, there is no room for two
+                let dead_end = next.iter().any(|&cell| held.get(&cell).is_some_and(|&o| o != e) && map.exits(cell).len() <= 1);
+                if (taken || people_on) && (ai.waiting < JUNCTION_PATIENCE || dead_end) {
                     ai.waiting += dt;
-                    target = target.min(follow_speed(dist - c.half.x, 0.0));
+                    // and keep out of the way of the one turning round there
+                    let room = if dead_end { DEAD_END_ROOM } else { 0.0 };
+                    target = target.min(follow_speed(dist - c.half.x - room, 0.0));
                 } else {
                     ai.waiting = 0.0;
                     for &cell in &next {
@@ -567,7 +805,7 @@ fn traffic(
         }
 
         // stopped for something that won't move off by itself: drive round it before long
-        let stuck_behind = blocker.filter(|&(o, v)| !o.traffic && o.vel.length() < 0.1 && v < 0.05 && speed.abs() < 0.1).map(|(o, _)| o);
+        let stuck_behind = blocker.filter(|&(o, v)| !o.traffic && o.vel.length() < 0.1 && v < 0.05 && ai_moving < 0.1).map(|(o, _)| o);
         ai.blocked = if stuck_behind.is_some() { ai.blocked + dt } else { 0.0 };
         if let Some(o) = stuck_behind
             && ai.blocked > DODGE_AFTER
@@ -575,15 +813,12 @@ fn traffic(
             (ai.blocked, ai.dodge) = (0.0, Some((o.entity, DODGE_TIME)));
         }
 
-        let mut throttle = if target == 0.0 && speed < 0.05 { 0.0 } else { ((target - speed) * 1.5).clamp(-1.0, 1.0) };
-        if speed < 0.1 {
-            throttle = throttle.max(0.0); // braking at a standstill would reverse
-        }
+        let throttle = throttle_for(target, speed);
 
         // wedged against something that isn't traffic, or nose to nose with an oncoming car:
         // back up with the wheels the other way, which swings the nose towards the path
-        ai.stuck = if throttle > 0.3 && speed.abs() < 0.1 { ai.stuck + dt } else { 0.0 };
-        ai.standoff = if nose_to_nose && speed.abs() < 0.1 { ai.standoff + dt } else { 0.0 };
+        ai.stuck = if throttle > 0.3 && ai_moving < 0.1 { ai.stuck + dt } else { 0.0 };
+        ai.standoff = if nose_to_nose && ai_moving < 0.1 { ai.standoff + dt } else { 0.0 };
         if ai.stuck > STUCK_TIME || ai.standoff > STANDOFF_TIME + rng.next() {
             (ai.stuck, ai.standoff, ai.backing_up) = (0.0, 0.0, BACK_UP_TIME);
         }
@@ -594,6 +829,136 @@ fn traffic(
             Pedals { throttle, steer }
         };
     }
+}
+
+/// Pure pursuit: the steering that puts the car on the arc from its rear axle through a point
+/// ahead on the path; and the angle to that point.
+fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
+    let (h, speed) = (c.handling, c.speed());
+    let rear = c.pos.xz() - forward(c.heading) * h.wheelbase / 2.0;
+    let to = path.at(near.s + LOOK_MIN + LOOK_TIME * speed.abs()) - rear;
+    let alpha = wrap(to.x.atan2(-to.y) - c.heading);
+    let wheel = (2.0 * h.wheelbase * alpha.sin() / to.length().max(0.05)).atan();
+    ((wheel * (1.0 + speed.abs() * h.steer_falloff) / h.max_steer).clamp(-1.0, 1.0), alpha)
+}
+
+/// The speed (at most `target`) that lets the car keep its distance to whatever is on the path
+/// between it and `until` along it (but `skip`); what that is and how fast it may go behind it,
+/// and whether it's a car coming the other way.
+#[allow(clippy::too_many_arguments)]
+fn traffic_ahead<'a>(path: &Path, near: &Near, c: &Car, e: Entity, obstacles: &'a [Obstacle], skip: Option<Entity>, until: f32, mut target: f32) -> (f32, Option<(&'a Obstacle, f32)>, bool) {
+    let (mut blocker, mut nose_to_nose) = (None, false);
+    for o in obstacles.iter().filter(|o| o.entity != e && Some(o.entity) != skip) {
+        for &p in &o.circles {
+            let Some((s, dir)) = path.beside(p, near.s, until, c.half.y + o.radius + LANE_CLEAR) else { continue };
+            let v = follow_speed(s - near.s - c.half.x - o.radius, o.vel.dot(dir));
+            if v < target {
+                target = v;
+                blocker = Some((o, v));
+                nose_to_nose = o.heading.is_some_and(|oh| forward(oh).dot(dir) < -0.5);
+            }
+        }
+    }
+    (target, blocker, nose_to_nose)
+}
+
+/// Pedals from the speed wanted: no braking at a standstill (that would reverse).
+fn throttle_for(target: f32, speed: f32) -> f32 {
+    let throttle = if target == 0.0 && speed < 0.05 { 0.0 } else { ((target - speed) * 1.5).clamp(-1.0, 1.0) };
+    if speed < 0.1 { throttle.max(0.0) } else { throttle }
+}
+
+/// The throttle that brings the car to `target` speed this frame, as near as it can (slow
+/// manoeuvres: a fixed gain overshoots into reversing on a long frame).
+fn throttle_to(c: &Car, target: f32, dt: f32) -> f32 {
+    let (h, v) = (c.handling, c.speed());
+    if target == 0.0 && v.abs() < 0.05 {
+        return 0.0;
+    }
+    let dv = target - v;
+    let rate = if dv > 0.0 { h.accel } else if v > 0.1 { h.brake } else { h.accel * 0.6 };
+    (dv / (rate * dt.max(1e-3))).clamp(-1.0, 1.0)
+}
+
+/// Steering for slow manoeuvres (Stanley): turn the front wheels the way the path goes a
+/// little ahead of the front axle, plus back towards the path when off it. Follows tight bends
+/// closely, where pure pursuit cuts the corner.
+fn stanley(path: &Path, c: &Car) -> f32 {
+    let (h, speed) = (c.handling, c.speed());
+    let front = c.pos.xz() + forward(c.heading) * h.wheelbase / 2.0;
+    let near = path.nearest(front, c.heading);
+    let s = near.s + STANLEY_PREVIEW + speed.abs() * 0.3;
+    let d = path.at(s + 0.05) - path.at(s - 0.05);
+    let heading = d.x.atan2(-d.y);
+    let off = (path.at(near.s) - front).dot(right(heading));
+    let wheel = wrap(heading - c.heading) + (STANLEY_GAIN * off).atan2(speed.abs() + 0.3);
+    (wheel * (1.0 + speed.abs() * h.steer_falloff) / h.max_steer).clamp(-1.0, 1.0)
+}
+
+/// Into the bay, standing there, out again: steering and speed like on the route. When done
+/// (or it gives up) it takes the lane again and drives on.
+fn park(ai: &mut CarAi, e: Entity, c: &mut Car, map: &Map, obstacles: &[Obstacle], rng: &mut Rng, dt: f32) {
+    let Some(p) = &mut ai.park else { return };
+    p.time += dt;
+    let (pos, speed) = (c.pos.xz(), c.speed());
+    let cruise = CRUISE_SPEED.min(c.handling.max_speed);
+    let (path, end, into) = match &mut p.phase {
+        Phase::Parked(left) => {
+            *left -= dt;
+            c.input = Pedals { throttle: throttle_to(c, 0.0, dt), steer: 0.0 };
+            if *left > 0.0 {
+                return;
+            }
+            // out when nobody is coming along the lane (or it's been waiting long enough)
+            let merge = p.lane + p.dir * (pos - p.lane).dot(p.dir);
+            let coming = obstacles.iter().filter(|o| o.entity != e && o.heading.is_some()).any(|o| {
+                let r = o.circles[1] - merge;
+                (-CLEAR_BEHIND..1.0).contains(&r.dot(p.dir)) && r.dot(p.dir.perp()).abs() < 0.3
+            });
+            if !coming || -*left > MERGE_PATIENCE {
+                let (path, merged) = Path::pull_out(pos, p.lane, p.dir, p.bend_out, cruise);
+                (p.phase, p.time) = (Phase::Out { path, merged }, 0.0);
+            }
+            return;
+        }
+        Phase::Straighten(from) => {
+            let askew = wrap(c.heading - p.dir.x.atan2(-p.dir.y));
+            if askew.abs() < STRAIGHT_ENOUGH || pos.distance(*from) > STRAIGHTEN_ROOM || p.time > PARK_GIVE_UP {
+                (p.phase, p.time) = (Phase::Parked(rng.range(PARK_STAY.0, PARK_STAY.1)), 0.0);
+                c.input = Pedals { throttle: throttle_to(c, 0.0, dt), steer: 0.0 };
+            } else {
+                // backing up, wheels turned right swing the nose left
+                c.input = Pedals { throttle: throttle_to(c, -STRAIGHTEN_SPEED, dt), steer: (askew * 8.0).clamp(-1.0, 1.0) };
+            }
+            return;
+        }
+        Phase::In { path, stop } => (&*path, *stop, true),
+        Phase::Out { path, merged } => (&*path, *merged, false),
+        Phase::Approach(_) => return,
+    };
+    let near = path.nearest(pos, c.heading);
+    let left = end - near.s;
+    if into && (left < 0.03 || (left < 0.1 && speed.abs() < 0.03)) {
+        (p.phase, p.time) = (Phase::Straighten(pos), 0.0);
+        c.input = Pedals { throttle: throttle_to(c, 0.0, dt), steer: 0.0 };
+        return;
+    }
+    if left <= 0.0 || p.time > PARK_GIVE_UP || near.off > OFF_PATH || ai.stuck > STUCK_TIME {
+        // done, or not getting there: back to the route from wherever it is
+        (ai.park, ai.stuck) = (None, 0.0);
+        ai.attach(map, c.pos, c.heading);
+        return;
+    }
+    let steer = stanley(path, c);
+    let mut target = path.speed_limit(near.s, cruise);
+    if into {
+        target = target.min((2.0 * DECEL * left).sqrt()); // stop in the bay
+    }
+    let until = if into { end + c.half.x } else { near.s + FOLLOW_AHEAD };
+    let target = traffic_ahead(path, &near, c, e, obstacles, None, until, target).0;
+    let throttle = throttle_to(c, target, dt);
+    ai.stuck = if throttle > 0.3 && ai.moving < 0.1 { ai.stuck + dt } else { 0.0 };
+    c.input = Pedals { throttle, steer };
 }
 
 #[cfg(test)]
@@ -681,6 +1046,72 @@ mod tests {
         let x = |s: f32| north.at(s).x;
         assert!((x(2.0) - (0.69 - DODGE_BY)).abs() < 1e-3, "beside it: in the other lane");
         assert!((x(0.0) - 0.69).abs() < 1e-3 && (x(3.9) - 0.69).abs() < 1e-3, "back in lane before and after");
+    }
+
+    /// An east-west road at z = 0 with a sidewalk south of it (z = 1) and a bay on its curb,
+    /// and a car in the eastbound lane, its route planned.
+    fn street_with_bay(car_x: f32) -> (Map, Car, CarAi) {
+        let mut map = road_map(&(0..10).map(|x| (x, 0)).collect::<Vec<_>>());
+        for x in 0..10 {
+            map.blocks.insert([x, 0, 1], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 });
+        }
+        map.parking.push(crate::map::ParkingSpace { pos: [5.5, 1.0, 1.2], angle: FRAC_PI_2, size: crate::parking::BAY_SIZE });
+        let car = car_at(car_x, 0.5 + LANE, FRAC_PI_2);
+        let mut ai = CarAi::new(car.pos, car.heading);
+        ai.attach(&map, car.pos, car.heading);
+        ai.extend(&map, &mut Rng(5));
+        (map, car, ai)
+    }
+
+    #[test]
+    fn bends_join_lane_and_bay() {
+        let h = handling();
+        for bend in BENDS {
+            let mut path = Path::default();
+            path.push(Vec2::ZERO, 1.0);
+            path.s_bend(Vec2::new(1.0, 0.0), Vec2::new(bend.len, 0.51), 1.0);
+            let end = *path.pts.last().unwrap();
+            assert!(end.distance(Vec2::new(bend.len, 0.51)) < 1e-3, "{end}");
+            assert!(path.dir(0).y.abs() < 0.2 && path.dir(path.pts.len() - 1).y.abs() < 0.2, "level at both ends");
+            assert!(path.pts.windows(2).all(|w| w[1].x >= w[0].x - 1e-4), "never goes back");
+            // the car can turn that tight at the bend's speed, with some lock to spare
+            let turn = 2.0 * (0.51 / bend.len).atan();
+            let radius = bend.len / (2.0 * turn.sin());
+            let lock = h.max_steer / (1.0 + bend.speed * h.steer_falloff);
+            assert!(h.wheelbase / lock.tan() < radius * 0.9, "{bend:?}: radius {radius}");
+        }
+    }
+
+    #[test]
+    fn pulls_into_a_bay_beside_the_lane_and_out() {
+        let (map, car, ai) = street_with_bay(1.5);
+        let bay = Vec2::new(5.5, 1.2);
+        let p = ai.find_bay(&map, &car, &[], &[car.pos.xz()]).expect("the bay ahead");
+        let Phase::Approach(start) = p.phase else { panic!() };
+        assert!((start.y - car.pos.z).abs() < 1e-4 && start.x > car.pos.x, "the bend starts ahead in the lane, {start}");
+        let (into, stop) = Path::pull_in(start, p.dir, bay, p.bend_in);
+        assert!(into.at(stop).distance(bay + p.dir * STOP_PAST) < 1e-3, "stops in the bay");
+        assert!(into.pts.iter().all(|q| q.y > 0.5 && q.y < 1.45), "in the lane or the bay, not over the far lane or the wall");
+        let (out, merged) = Path::pull_out(bay, p.lane, p.dir, p.bend_out, CRUISE_SPEED);
+        assert!((out.at(merged).y - (0.5 + LANE)).abs() < 1e-3 && out.at(merged).x > 5.5, "back in the lane, ahead");
+        // taken, or a car in it: no
+        assert!(ai.find_bay(&map, &car, &[0], &[]).is_none() && ai.find_bay(&map, &car, &[], &[Vec2::new(5.4, 1.2)]).is_none());
+        let (_, near, ai) = street_with_bay(4.5);
+        assert!(ai.find_bay(&map, &near, &[], &[]).is_none(), "too late to pull in");
+        // a wall in front of the bay: can't pull out
+        let mut walled = map.clone();
+        walled.blocks.insert([6, 1, 1], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 });
+        assert!(ai_at(&walled, 1.5).is_none());
+        // a lamp post at the curb before the bay: only the tighter bend gets past it
+        let mut post = map.clone();
+        post.objects.push(crate::map::Object { pos: [4.5, 1.0, 0.94], angle: 0.0, sprite: "street_light".into(), size: [0.5, 0.5], lift: 0.6, radius: 0.04, trunk: 0.015 });
+        let tight = ai_at(&post, 1.5).expect("the tighter bend");
+        assert_eq!(tight.bend_in.len, BENDS[1].len);
+    }
+
+    fn ai_at(map: &Map, x: f32) -> Option<Park> {
+        let (_, car, ai) = street_with_bay(x);
+        ai.find_bay(map, &car, &[], &[])
     }
 
     #[test]
