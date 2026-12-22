@@ -69,10 +69,8 @@ pub struct VehicleDef {
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct Damage {
     pub health: f32,
-    /// Crashes slower than this (closing speed, cells per second) do no damage...
+    /// Crashes slower than this (closing speed, cells per second) don't count.
     pub min_crash_speed: f32,
-    /// ...faster ones cost this much health per cell per second above it.
-    pub crash_damage: f32,
     /// Below this health it shows dents and cracked glass.
     pub smash_below: f32,
     /// At or below this health it catches fire...
@@ -176,8 +174,6 @@ pub struct GarageItem {
     pub grip: f32,
     /// Added to the vehicle's health (its maximum).
     pub health: f32,
-    /// Added to `Damage::crash_damage` (negative: crashes hurt less).
-    pub crash_damage: f32,
     /// Respray: wanted levels it takes off.
     pub wanted: u32,
     /// Respray: the colours it cycles through, as tints of the car's texture (rgb 0..1).
