@@ -8,6 +8,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
+
+
+
+## In progress
+
 - `feat/car-anatomy` (`vehicles.rs`, `alarms.rs`, `defs.rs`, `assets/defs/vehicles.json` and the other vehicle defs, `tools/textures/cars.py`): every vehicle def describes where its parts are on its sprite, and the game uses it.
   - Lights: headlights, tail lights and indicators (and roof lights for police cars and ambulances), as positions relative to the car (length and width), read from where `tools/textures/*.py` draws them (ideally the texture generator writes or checks them, so sprite and defs can't drift apart).
   - Wheels: front and rear axle positions and track width, replacing or deriving `wheelbase`, so the car turns around the right point (rear-axle steering pivots on the real rear axle).
@@ -22,12 +28,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Features send sound messages (an additive `Sound` event in events.rs) so audio.rs plays them; no feature plays audio itself.
   - Volume settings (master, effects; mute with a key), kept with the hints' seen file.
   - Off in tests and scenarios (no audio device on the headless screen); tests check that events ask for the right sounds.
-- `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
-
-
-
-## In progress
-
 
 ## Done
 
