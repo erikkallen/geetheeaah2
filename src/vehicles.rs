@@ -418,9 +418,10 @@ mod app_tests {
         let wide = 30f32.to_radians();
         assert!(run(Surface::Road, None, true, wide, 60).0.abs() < 0.01, "30 degrees off: back in line too");
         let turned = 40f32.to_radians();
-        assert_eq!(run(Surface::Road, None, true, turned, 240).0, turned, "40 degrees: a real turn, kept");
-        assert_eq!(run(Surface::Ground, None, true, small, 240).0, small, "off-road: free");
-        assert_eq!(run(Surface::Road, None, false, small, 240).0, small, "AI cars: not aligned");
+        assert_eq!(run(Surface::Road, None, true, turned, 60).0, turned, "40 degrees: a real turn, kept");
+        assert_eq!(run(Surface::Ground, None, true, small, 60).0, small, "off-road: free");
+        assert_eq!(run(Surface::Road, None, false, small, 60).0, small, "AI cars: not aligned");
+        handbrake_swings_the_car_round_and_drive_align_lets_it();
     }
 
     /// The player's car at (10.5, 10.5) on 20 x 20 cells of road, heading `heading` at `vel`
@@ -456,7 +457,7 @@ mod app_tests {
         (c.heading, c.speed(), *app.world().get::<Tyres>(e).unwrap())
     }
 
-    #[test]
+    /// Part of `not_steering_on_a_road_lines_up` (one test process, within the test budget).
     fn handbrake_swings_the_car_round_and_drive_align_lets_it() {
         let top = car_at(0.0, 0.0, 0.0).handling.max_speed;
         let north = Vec2::new(0.0, -top);

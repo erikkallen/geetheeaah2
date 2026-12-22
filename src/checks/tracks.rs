@@ -1,9 +1,9 @@
 //! Tyre marks: under the rear wheels in a handbrake skid, none driving straight or on grass;
-//! they fade away.
+//! they fade away; their number is capped.
 
 use super::*;
 use crate::common::{Car, forward, right};
-use crate::tracks::{Marks, TrackDefs};
+use crate::tracks::{Mark, Marks, TrackDefs};
 use crate::vehicles::{HANDBRAKE_KEY, Tyres};
 
 const EAST: f32 = std::f32::consts::FRAC_PI_2;
@@ -61,4 +61,13 @@ fn skids_leave_marks_on_the_road_that_fade() {
     game.res_mut::<Marks>().marks.iter_mut().for_each(|m| m.born = now - fade + 0.1);
     game.seconds(0.2);
     assert_eq!(count(&game), 0, "faded away");
+
+    // a long drift: the oldest marks go first
+    let max = game.res::<TrackDefs>().max;
+    let mut marks = game.res_mut::<Marks>();
+    for i in 0..max + 100 {
+        marks.push(Mark { a: Vec3::ZERO, b: Vec3::X, born: now + i as f32 * 0.001 }, max);
+    }
+    assert_eq!(marks.marks.len(), max, "capped");
+    assert_eq!(marks.marks[0].born, now + 100.0 * 0.001, "the oldest went first");
 }

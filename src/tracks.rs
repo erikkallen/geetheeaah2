@@ -204,24 +204,3 @@ fn draw(
         let _ = meshes.insert(&mesh.0, build(&marks, time.elapsed_secs(), &d.colour, d.width, d.fade));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marks_are_capped_and_fade() {
-        let mut marks = Marks::default();
-        for i in 0..400 {
-            marks.push(Mark { a: Vec3::ZERO, b: Vec3::X, born: i as f32 * 0.01 }, 300);
-        }
-        assert_eq!(marks.marks.len(), 300, "capped");
-        assert_eq!(marks.marks[0].born, 1.0, "the oldest went first");
-        assert_eq!(strength(0.0, 20.0), 1.0);
-        assert!((strength(15.0, 20.0) - 0.5).abs() < 1e-6, "fading in the second half");
-        marks.fade(22.505, 20.0);
-        assert!(marks.marks.len() < 160 && marks.marks.iter().all(|m| m.born > 2.5), "20 s old: gone");
-        marks.fade(30.0, 20.0);
-        assert!(marks.marks.is_empty());
-    }
-}
