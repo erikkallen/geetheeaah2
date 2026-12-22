@@ -8,6 +8,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/ambulances` (new `ambulance.rs`, an ambulance vehicle in its own defs file and texture group; after `fix/sim-area-cars`, which changes `traffic.rs`): dead bodies get cleaned up.
+  - An ambulance (new vehicle: white with a red cross and roof lights, plus its 8-bit version) is sent for a body in the simulated area: it drives there along the lanes like traffic, stops next to the body, the body is taken away, and the ambulance drives off and leaves the area.
+  - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
+  - The player can steal an ambulance (like any car). Police and mission targets are left alone.
+  - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
 - `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
   - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
   - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
@@ -76,7 +81,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- Dead bodies are never cleaned up. A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
+- A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
 - Instruction counts of tests with many threads (the `sim_area` tests) still vary by thousands of M between runs.
 - Taxis: the taxi sign and the fare HUD have not been seen on screen; AI taxis don't pick up fares; for 2 s between fares the phone can ring.
