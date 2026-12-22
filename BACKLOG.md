@@ -8,6 +8,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/tutorial-hints` (new `hints.rs`, its own defs/text file): short hints that explain the keys and rules the first time something happens, then never again.
+  - A small hint box (bottom of the screen, a few seconds, or until a key is pressed) with the text and the keys, e.g. "Taxi: press C to start taxi duty. Stop next to a waving person to pick them up."
+  - First times to cover (at least): play starts (walk WASD/arrows, run Shift, jump Space, E to get into a car); first car (drive, brake, E to get out); first taxi (C, fares); first ambulance (later: its duty key); first gun picked up (fire, weapon bar 1-9, Z/X, mouse wheel); first wanted star (cops must see you, unseen crimes draw patrols, how stars drop); first BUSTED (you lose your weapon and stars, wake up at the hospital); first WASTED (hospital, the fee); first phone ringing (walk up to answer); first shop or garage sign (Up/Down, Enter, Esc); first time stamina runs out; first car alarm.
+  - Each hint shows once; which ones were seen is kept in a small file in the user's data folder (so not again next time you play), with a way to reset (e.g. an option or deleting the file). Scenarios and tests never show hints unless they ask to.
+  - Hint texts live in a data file, so they are easy to change; key names come from the same constants the code uses, so a hint can't name the wrong key.
+  - Hints never pause play or block input (except they may be closed with a key).
+  - Tests: headless, within the test budget: a first-time event shows its hint once; a second time shows nothing; a seen-list on disk suppresses it; hints are off in tests by default.
 - `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
   - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
   - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
