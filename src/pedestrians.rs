@@ -13,7 +13,7 @@
 use crate::AppState;
 use crate::common::{
     Car, Dead, Driving, Health, InPlay, SpawnSettings, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedestrian, Rng, Sinking, WALK_SPEED,
-    Walk, blocking_cars, forward, person_outline, settle, walk_frames, walker_floor,
+    Walk, blocking_cars, forward, person_outline, settle, slide, walk_frames,
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
@@ -286,15 +286,16 @@ fn notice_danger(
     }
 }
 
-/// Where one step of `dist` along `heading` from `pos` takes a person, if they can go there:
-/// floor under them (no wall, no car) and a surface ahead that `ok` accepts.
+/// Where one step of `dist` along `heading` from `pos` takes a person (sliding round what is in
+/// the way, `common::slide`), if they can go there: a surface ahead that `ok` accepts.
 fn step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dist: f32, dt: f32, ok: impl Fn(Surface) -> bool) -> Option<Vec3> {
     let fwd = forward(heading);
-    let dir = Vec3::new(fwd.x, 0.0, fwd.y);
-    let next = pos + dir * dist;
-    let look = next + dir * 0.2;
-    let floor = walker_floor(map, cars, next, outline)?;
-    map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP).filter(|&s| ok(s))?;
+    let (next, floor) = slide(map, cars, pos, fwd * dist, outline)?;
+    let look = next + Vec3::new(fwd.x, 0.0, fwd.y) * 0.2;
+    // a wall or an object ahead (no surface) is for `slide`: only roads and water turn them
+    if map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP).is_some_and(|s| !ok(s)) {
+        return None;
+    }
     Some(next.with_y(settle(next.y, floor, dt)))
 }
 

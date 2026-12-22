@@ -12,7 +12,7 @@
 use crate::AppState;
 use crate::common::{
     Car, Driver, Driving, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, RUN_SPEED, WALK_SPEED, Walk,
-    blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
+    blocking_cars, forward, movement, person_outline, right, slide, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{BrokeIn, Crime, CrimeKind, Died};
@@ -262,14 +262,11 @@ fn walk(
     let run = stamina.step(&defs.player, dir != Vec2::ZERO && keys.any_pressed(RUN_KEYS), dt);
     if dir != Vec2::ZERO {
         let step = dir * if run { RUN_SPEED } else { WALK_SPEED } * dt;
-        // one axis at a time, so you slide along walls instead of sticking to them
-        for delta in [Vec3::new(step.x, 0.0, 0.0), Vec3::new(0.0, 0.0, step.y)] {
-            let next = p.pos + delta;
-            if let Some(floor) = walker_floor(&map.map, cars, next, &outline) {
-                p.pos = next.with_y(next.y.max(floor)); // step up at once
-                w.walked += delta.length();
-                w.moving = true;
-            }
+        // sliding round whatever is in the way instead of sticking to it
+        if let Some((next, floor)) = slide(&map.map, cars, p.pos, step, &outline) {
+            w.walked += next.xz().distance(p.pos.xz());
+            w.moving = true;
+            p.pos = next.with_y(next.y.max(floor)); // step up at once
         }
     }
     // jumping and falling

@@ -298,3 +298,31 @@ fn officers_on_foot_bust_you() {
     assert!(busted, "not busted in 8 s");
     assert!(last.xz().distance(at.xz()) < 0.5, "busted, but the officer was at {last}");
 }
+
+/// Walking into a bin: a pedestrian heading for it a bit off its middle walks round it and on,
+/// and so does the player walking diagonally (S + D) into one; nobody goes through it.
+#[test]
+fn people_get_round_a_bin() {
+    let mut game = Game::new(maps::ground(12, 12));
+    let ped_bin = Vec3::new(4.5, 1.0, 5.5);
+    let player_bin = Vec3::new(8.5, 1.0, 6.5);
+    let radius = game.res::<crate::defs::Defs>().object("trash_can").expect("a bin").radius;
+    game.object("trash_can", ped_bin);
+    game.object("trash_can", player_bin);
+    // heading north (the way they are spawned), never turning on their own
+    let ped = game.pedestrian(ped_bin + Vec3::new(0.03, 0.0, 0.3));
+    game.get_mut::<Pedestrian>(ped).turn_in = 100.0;
+    game.place(player_bin + Vec3::new(-0.5, 0.0, -0.45));
+    game.press(KeyCode::KeyS);
+    game.press(KeyCode::KeyD);
+    let reach = radius + crate::common::PERSON_RADIUS - 1e-3;
+    let mut closest = (f32::INFINITY, f32::INFINITY);
+    let past = game.until(6.0, |g| {
+        let (p, me) = (g.get::<Pedestrian>(ped).pos, g.player_pos());
+        closest = (closest.0.min(p.xz().distance(ped_bin.xz())), closest.1.min(me.xz().distance(player_bin.xz())));
+        p.z < ped_bin.z - 0.2 && me.x > player_bin.x + 0.3 && me.z > player_bin.z + 0.3
+    });
+    let (p, me) = (game.get::<Pedestrian>(ped).pos, game.player_pos());
+    assert!(past, "stuck: the pedestrian at {p}, the player at {me}");
+    assert!(closest.0 > reach && closest.1 > reach, "went through a bin: {closest:?}");
+}
