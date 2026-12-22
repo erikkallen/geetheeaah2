@@ -86,7 +86,7 @@ fn punches_floor_then_kill_a_pedestrian_not_a_car() {
     assert!(path.ends_with("_beaten.png"), "lying on {path}");
 }
 
-/// was `catch`: running after a pedestrian fleeing 1.5 cells ahead, the player catches up and
+/// was `catch`: running after a pedestrian fleeing a cell ahead, the player catches up and
 /// punches them.
 #[test]
 fn running_catches_a_fleeing_pedestrian() {
@@ -94,7 +94,7 @@ fn running_catches_a_fleeing_pedestrian() {
     game.record::<Punched>();
     let start = Vec3::new(20.5, 1.0, 1.5);
     game.place(start);
-    let ped = game.pedestrian(start + Vec3::X * 1.5);
+    let ped = game.pedestrian(start + Vec3::X * 1.0);
     game.frame();
     game.world().entity_mut(ped).insert(Panic { from: start.xz(), left: 60.0 });
     for k in [KeyCode::KeyD, KeyCode::ShiftLeft, FIRE_KEY] {

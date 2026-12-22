@@ -11,12 +11,13 @@ use crate::sprite::{self, PX};
 use bevy::prelude::*;
 
 /// Player walking speed, cells per second (a cell is ~8 m: a car, 0.5 cells, is ~4.5 m long).
-/// 0.8 is ~3 body widths a second: on the 6-cell-high walking camera (~5 cells on screen
-/// top to bottom) you cross the screen in ~6 s. Pedestrians and officers on foot go by it.
-pub const WALK_SPEED: f32 = 0.8;
+/// 0.53 is ~2 body widths a second: on the 6-cell-high walking camera (~5 cells on screen
+/// top to bottom) you cross the screen in ~9 s. Pedestrians and officers on foot go by it.
+/// Every vehicle is faster than running (vehicles.rs checks the defs).
+pub const WALK_SPEED: f32 = 0.8 * 2.0 / 3.0;
 /// Player running (Shift): nearly twice walking, so running gets you away from officers on
 /// foot, who only walk-pace (police.rs).
-pub const RUN_SPEED: f32 = 1.5;
+pub const RUN_SPEED: f32 = 1.0;
 pub const PERSON_RADIUS: f32 = 0.08;
 pub const PERSON_HEIGHT: f32 = 0.4;
 /// The highest step a person walks up without jumping.

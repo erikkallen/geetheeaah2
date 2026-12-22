@@ -573,6 +573,15 @@ mod tests {
     }
 
     #[test]
+    fn every_vehicle_beats_running() {
+        let d = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
+        assert!(!d.vehicles.is_empty());
+        for (k, v) in &d.vehicles {
+            assert!(v.handling.max_speed > RUN_SPEED * 1.1, "{k} ({}) is no faster than running", v.handling.max_speed);
+        }
+    }
+
+    #[test]
     fn walking_by_direction() {
         // (up/down, right/left) -> direction, and the heading it faces
         for ((ahead, side), dir) in [((1.0, 0.0), Vec2::NEG_Y), ((-1.0, 0.0), Vec2::Y), ((0.0, 1.0), Vec2::X), ((0.0, -1.0), Vec2::NEG_X)] {
