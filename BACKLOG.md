@@ -8,6 +8,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `perf/sim-chunks` (after `feat/map-expansion`; `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`): simulation chunks, so the cost stays flat however big the map gets. Only cars and pedestrians within a few map chunks (`map::CHUNK`) of the player run AI and physics. Further away they are frozen, or despawned and respawned near the player as they move, keeping traffic and crowd density around the player the same as now. Police chasing you and mission targets always stay active. Parked cars and map objects stay as they are. Check: `perf-big` and the island `perf` log how many cars and pedestrians are active, and play time no longer grows with map size; traffic and pedestrian scenarios still pass.
 
 - `feat/hospital-gunshop` (after `feat/missions`): a hospital and a gun shop on the map, each with a menu like the garage's (walk in, choose, buy).
   - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
