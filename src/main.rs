@@ -26,6 +26,7 @@ mod scenario;
 #[cfg(test)]
 mod checks;
 mod schedule;
+mod shops;
 mod sprite;
 mod traffic;
 mod vehicles;
@@ -91,6 +92,7 @@ fn main() -> AppExit {
             missions::MissionsPlugin,
             dialog::DialogPlugin,
             guidance::GuidancePlugin,
+            shops::ShopsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {
