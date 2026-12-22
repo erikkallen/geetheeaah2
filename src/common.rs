@@ -288,6 +288,73 @@ pub fn walker_floor(map: &Map, cars: &[&Car], p: Vec3, outline: &[Vec2]) -> Opti
     Some(floor)
 }
 
+/// Where a person at `p` gets to walking by `d` (x, z), and the floor there (`walker_floor`):
+/// the whole way when it's free, else they slide instead of stopping. The body is a circle
+/// (`PERSON_RADIUS`): it is pushed out to the edge of an object's circle (`radius`) and of a cell
+/// it can't stand in (a wall, a block edge), so the part of the move along it is kept, you inch
+/// round a post and a corner rounds off; along a car, the free part of the move along x or z.
+/// In steps of at most `PERSON_RADIUS`, so nothing is passed through at speed. `None`: nothing
+/// of the move is free (straight into a wall or a post).
+pub fn slide(map: &Map, cars: &[&Car], p: Vec3, d: Vec2, outline: &[Vec2]) -> Option<(Vec3, f32)> {
+    let n = (d.length() / PERSON_RADIUS).ceil().max(1.0) as usize;
+    let s = d / n as f32;
+    let mut at = None;
+    let mut pos = p;
+    for _ in 0..n {
+        let try_move = |a: Vec2| {
+            let mut q = out_of_objects(map, pos.y, pos.xz() + a);
+            for _ in 0..3 {
+                let v = Vec3::new(q.x, pos.y, q.y);
+                if let Some(floor) = walker_floor(map, cars, v, outline) {
+                    return (q.distance(pos.xz()) > 1e-5).then_some((v, floor));
+                }
+                let pushed = out_of_objects(map, pos.y, out_of_cells(map, pos.y, q, outline));
+                if pushed == q {
+                    return None;
+                }
+                q = pushed;
+            }
+            None
+        };
+        let Some((next, floor)) = [s, Vec2::new(s.x, 0.0), Vec2::new(0.0, s.y)].into_iter().filter(|a| *a != Vec2::ZERO).find_map(try_move) else { break };
+        pos = next;
+        at = Some((next, floor));
+    }
+    at
+}
+
+/// `q` (x, z) pushed out to the edge of every blocking object's circle a body there (at height
+/// `y`) overlaps.
+fn out_of_objects(map: &Map, y: f32, mut q: Vec2) -> Vec2 {
+    let r = Vec2::splat(PERSON_RADIUS);
+    for i in map.objects_in(q - r, q + r) {
+        let o = &map.objects[i];
+        let (c, reach) = (Vec2::new(o.pos[0], o.pos[2]), o.radius + PERSON_RADIUS);
+        let off = q - c;
+        if (o.pos[1] - y).abs() < PERSON_HEIGHT && off.length() < reach {
+            q = c + off.normalize_or(Vec2::X) * (reach + 1e-4);
+        }
+    }
+    q
+}
+
+/// `q` (x, z) pushed out to the edge of the cells under the points of `outline` a person can't
+/// stand on (see `floor_for`): out of a wall, round its corner.
+fn out_of_cells(map: &Map, y: f32, mut q: Vec2, outline: &[Vec2]) -> Vec2 {
+    for o in outline {
+        let t = q + *o;
+        if map.ground_at(t.x, y, t.y, PERSON_HEIGHT, PERSON_STEP).is_none() {
+            let lo = t.floor();
+            let off = q - q.clamp(lo, lo + Vec2::ONE);
+            // ponytail: the centre inside the cell (off = 0): no way out known, the caller stops
+            if off != Vec2::ZERO && off.length() <= PERSON_RADIUS {
+                q += off.normalize() * (PERSON_RADIUS + 1e-4) - off;
+            }
+        }
+    }
+    q
+}
+
 /// Cars to walk around: all of them, unless one already overlaps you (it drove into you),
 /// then none, so you can always walk out.
 pub fn blocking_cars<'a>(map: &Map, cars: &'a [&'a Car], p: Vec3, outline: &[Vec2]) -> &'a [&'a Car] {
@@ -340,5 +407,88 @@ pub mod tests {
         assert_eq!(walker_floor(&map, &cars, Vec3::new(0.95, 1.0, 0.5), &[]), Some(1.0), "beside it");
         // a car that drove into you doesn't trap you
         assert!(blocking_cars(&map, &cars, on_car, &[]).is_empty());
+    }
+
+    /// Walking from `from` along `dir` (normalised) at `speed` for `frames` 1/60 s frames with
+    /// `slide`: every position on the way.
+    fn walk(map: &Map, from: Vec3, dir: Vec2, speed: f32, frames: usize) -> Vec<Vec3> {
+        let mut at = vec![from];
+        for _ in 0..frames {
+            let p = *at.last().unwrap();
+            at.push(slide(map, &[], p, dir.normalize() * speed / 60.0, &person_outline()).map_or(p, |(q, _)| q));
+        }
+        at
+    }
+
+    /// 12 x 12 cells of ground on level 0 with a post of `radius` at (6.5, 6.5).
+    fn with_post(radius: f32) -> (Map, Vec2) {
+        let mut map = crate::checks::maps::ground(12, 12);
+        map.objects.push(crate::map::Object { pos: [6.5, 1.0, 6.5], angle: 0.0, sprite: "post".into(), size: [0.1, 0.1], lift: 0.0, radius, trunk: 0.0 });
+        (map, Vec2::new(6.5, 6.5))
+    }
+
+    /// The closest any of `path` comes to `c`.
+    fn closest(path: &[Vec3], c: Vec2) -> f32 {
+        path.iter().map(|p| p.xz().distance(c)).fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn people_slide_round_posts() {
+        let (map, post) = with_post(0.1);
+        let reach = 0.1 + PERSON_RADIUS;
+        // diagonally (south-east), 0.07 off its middle: round it and on, hardly slower
+        let path = walk(&map, Vec3::new(6.0, 1.0, 6.1), Vec2::ONE, WALK_SPEED, 200);
+        let end = path.last().unwrap().xz();
+        assert!(end.x > 7.0 && end.y > 7.0, "stuck on the post at {end}");
+        assert!(closest(&path, post) > reach - 1e-3, "went through the post");
+        // straight at its middle: stops at its edge and stays there, not a hair of jitter
+        let path = walk(&map, Vec3::new(5.5, 1.0, 6.5), Vec2::X, RUN_SPEED, 120);
+        let end = *path.last().unwrap();
+        assert!((end.x - (post.x - reach)).abs() < 1e-3 && end.z == 6.5, "stopped at {end}");
+        assert!(path[90..].iter().all(|p| *p == end), "jitters: {:?}", &path[90..]);
+        // straight at it, 0.04 off its middle: inches round it
+        let path = walk(&map, Vec3::new(5.5, 1.0, 6.54), Vec2::X, WALK_SPEED, 240);
+        assert!(path.last().unwrap().x > 7.0, "caught on the post at {}", path.last().unwrap());
+        assert!(closest(&path, post) > reach - 1e-3, "went through the post");
+    }
+
+    #[test]
+    fn nothing_is_passed_through_at_speed() {
+        // the thinnest post, and a frame of 0.4 s (a hitch) at running speed, both ways
+        let (mut map, post) = with_post(0.02);
+        crate::checks::maps::wall(&mut map, 9..10, 0..12);
+        for dt in [1.0 / 60.0, 0.4] {
+            let mut p = Vec3::new(5.5, 1.0, 6.5);
+            for _ in 0..40 {
+                p = slide(&map, &[], p, Vec2::X * RUN_SPEED * dt, &person_outline()).map_or(p, |(q, _)| q);
+                assert!(p.x < post.x, "through the post at {p} (frame of {dt} s)");
+            }
+            let mut p = Vec3::new(7.5, 1.0, 6.5);
+            for _ in 0..40 {
+                p = slide(&map, &[], p, Vec2::X * RUN_SPEED * dt, &person_outline()).map_or(p, |(q, _)| q);
+                assert!(p.x <= 9.0 - PERSON_RADIUS, "into the wall at {p} (frame of {dt} s)");
+            }
+        }
+    }
+
+    #[test]
+    fn people_slide_along_walls_and_round_corners() {
+        // a wall along z = 3 (cells z 3..4, x 0..12); walking 30 degrees into it from the south
+        let mut map = crate::checks::maps::ground(12, 12);
+        crate::checks::maps::wall(&mut map, 0..12, 3..4);
+        let dir = Vec2::new(30f32.to_radians().cos(), -30f32.to_radians().sin());
+        let path = walk(&map, Vec3::new(1.5, 1.0, 4.3), dir, WALK_SPEED, 120);
+        let (a, b) = (path[100], path[120]);
+        assert!((a.z - (4.0 + PERSON_RADIUS)).abs() < 1e-3, "not against the wall: {a}");
+        let along = (b.x - a.x) * 60.0 / 20.0;
+        assert!((along - WALK_SPEED * dir.x).abs() < 1e-3, "{along} cells/s along the wall, not {}", WALK_SPEED * dir.x);
+        // a block x 5..12, z 0..5 with its corner at (5, 5): walking east 0.04 south of the line
+        // of its south side rounds the corner and goes on along that side
+        let mut map = crate::checks::maps::ground(12, 12);
+        crate::checks::maps::wall(&mut map, 5..12, 0..5);
+        let path = walk(&map, Vec3::new(4.0, 1.0, 5.04), Vec2::X, WALK_SPEED, 300);
+        let end = *path.last().unwrap();
+        assert!(end.x > 6.0, "caught on the corner at {end}");
+        assert!(end.z > 5.0 + PERSON_RADIUS - 1e-3 && end.z < 5.2, "off the wall at {end}");
     }
 }

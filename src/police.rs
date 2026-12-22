@@ -30,7 +30,7 @@
 use crate::AppState;
 use crate::common::{
     Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedals, Pedestrian, Player, RespawnPoint, Rng, Sinking,
-    WALK_SPEED, Walk, Wanted, Weapon, blocking_cars, focus, forward, person_outline, right, settle, walk_frames, walker_floor,
+    WALK_SPEED, Walk, Wanted, Weapon, blocking_cars, focus, forward, person_outline, right, settle, walk_frames,
 };
 use crate::damage::{VehicleDamage, Wreck};
 use crate::defs::Defs;
@@ -802,14 +802,16 @@ pub fn spawn_officer(commands: &mut Commands, pos: Vec3, heading: f32, car: Enti
     e
 }
 
-/// One step of `dist` along `heading` from `pos`, if a person can go there: floor (no wall, no
-/// car) and no water ahead.
+/// One step of `dist` along `heading` from `pos` (sliding round what is in the way,
+/// `common::slide`), if a person can go there: no water ahead.
 fn walk_step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dist: f32, dt: f32) -> Option<Vec3> {
     let fwd = forward(heading);
-    let next = pos + Vec3::new(fwd.x, 0.0, fwd.y) * dist;
+    let (next, floor) = crate::common::slide(map, cars, pos, fwd * dist, outline)?;
     let look = next + Vec3::new(fwd.x, 0.0, fwd.y) * 0.2;
-    let floor = walker_floor(map, cars, next, outline)?;
-    map.surface_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP).filter(|&s| s != Surface::Water)?;
+    // a wall or an object ahead (no surface) is for `slide`
+    if map.water_at(look.x, look.y, look.z, PERSON_HEIGHT, PERSON_STEP) {
+        return None;
+    }
     Some(next.with_y(settle(next.y, floor, dt)))
 }
 
