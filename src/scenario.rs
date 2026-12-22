@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 24] = [
+const SCENARIOS: [&str; 25] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -102,6 +102,8 @@ const SCENARIOS: [&str; 24] = [
     "perf",
     // the same on a 4x map: the island tiled 2x2 (target/perf-big.ron, made at startup)
     "perf-big",
+    // the same on the "town" test map (96x96 cells, nothing random spawned)
+    "perf-town",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -117,6 +119,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("pickups", "plain"),
     ("decorations", "plain"),
     ("carjacking", "plain"),
+    ("perf-town", "town"),
 ];
 
 #[derive(Resource)]
