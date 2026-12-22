@@ -28,7 +28,7 @@ fn wanted_brings_police_cars() {
     let desk = Vec3::new(25.5, 1.0, 14.5);
     map.objects.push(crate::map::Object { pos: desk.into(), angle: 0.0, sprite: crate::police::STATION_SIGN.into(), size: [0.4, 0.4], lift: 0.0, radius: 0.0, trunk: 0.0 });
     let mut game = Game::new(map);
-    game.place(Vec3::new(8.5, 1.0, 15.5));
+    game.place(Vec3::new(18.5, 1.0, 15.5));
     game.res_mut::<Wanted>().level = 2;
     game.until(1.0, |g| !g.all::<Police>().is_empty());
     let first = game.all::<Police>().first().map(|&c| game.get::<Car>(c).pos);
