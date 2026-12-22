@@ -88,9 +88,9 @@ fn only_crimes_the_police_see_count() {
 #[test]
 fn an_unseen_crime_draws_the_nearest_patrol() {
     let mut map = maps::strip(40);
-    maps::wall(&mut map, 24..25, 0..2);
+    maps::wall(&mut map, 22..23, 0..2);
     let mut game = Game::new(map);
-    let at = Vec3::new(25.5, 1.0, 1.5);
+    let at = Vec3::new(25.5, 1.0, 0.5);
     game.place(at);
     let car = police_car(&mut game, Vec3::new(19.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
     game.frame();
