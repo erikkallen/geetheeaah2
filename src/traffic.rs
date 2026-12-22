@@ -45,6 +45,10 @@ const KTURN_PHASE: f32 = 1.4;
 const KTURN_DONE: f32 = 2.7;
 /// Not moving for this long during a turn round: go the other way.
 const KTURN_STILL: f32 = 0.5;
+/// Waiting for a car turning round in a dead end: stop this much further back, out of its way.
+const DEAD_END_ROOM: f32 = 0.5;
+/// Still not turned round after this long: give up (take whichever lane it faces).
+const KTURN_GIVE_UP: f32 = 20.0;
 /// Path points this far apart.
 const SAMPLE: f32 = 0.1;
 /// Route cells planned ahead (about 4 cells of path in front of the car).
@@ -150,6 +154,10 @@ pub struct CarAi {
     /// pulling out of.
     looking: f32,
     park: Option<Park>,
+    /// Where it was last frame, and how fast it really moved since: a car pushing against
+    /// another keeps its speed (`Car::vel`) without getting anywhere.
+    was: Vec2,
+    moving: f32,
 }
 
 /// Parking in a bay beside the lane. `lane` is a point on the lane's centre line, `dir` the
@@ -186,9 +194,10 @@ struct KTurn {
     from: f32,
     move_from: f32,
     reverse: bool,
-    /// Seconds into this move, and seconds not moving.
+    /// Seconds into this move, and seconds not moving; seconds in all.
     time: f32,
     still: f32,
+    total: f32,
 }
 
 fn heading_of(d: Dir) -> f32 {
@@ -465,7 +474,7 @@ impl CarAi {
     /// route on its first frame, from the nearest lane.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), stuck: 0.0, backing_up: 0.0, waiting: 0.0, standoff: 0.0, kturn: None, blocked: 0.0, dodge: None, looking: 0.0, park: None }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), stuck: 0.0, backing_up: 0.0, waiting: 0.0, standoff: 0.0, kturn: None, blocked: 0.0, dodge: None, looking: 0.0, park: None, was: Vec2::NAN, moving: 0.0 }
     }
 
     /// Look for a parking bay from now on (it takes the first free one beside its lane).
@@ -653,6 +662,9 @@ fn traffic(
 
     for (e, mut c, ai) in &mut cars {
         let Some(mut ai) = ai else { continue };
+        let moved = c.pos.xz().distance(ai.was);
+        (ai.was, ai.moving) = (c.pos.xz(), if moved.is_nan() { 0.0 } else { moved / dt.max(1e-4) });
+        let ai_moving = ai.moving;
         if ai.park.is_none() && ai.looking <= 0.0 && rng.next() < PARK_CHANCE * dt && (parking as f32) < PARK_SHARE * drivers as f32 {
             ai.looking = PARK_LOOK;
             parking += 1;
@@ -663,7 +675,8 @@ fn traffic(
         }
         let h = c.handling;
         let pos = c.pos.xz();
-        let (fwd, speed) = (forward(c.heading), c.speed());
+        // no faster than it really moves (pushing against a car it keeps its speed)
+        let (fwd, speed) = (forward(c.heading), c.speed().clamp(-ai_moving, ai_moving));
         let cruise = CRUISE_SPEED.min(h.max_speed);
 
         // the route, and where the car is on it
@@ -698,17 +711,18 @@ fn traffic(
             && (pos - centre(cell)).dot(forward(heading_of(ai.came))) > -KTURN_START
             && fwd.dot(forward(heading_of(ai.came))) > 0.7
         {
-            ai.kturn = Some(KTurn { from: c.heading, move_from: c.heading, reverse: false, time: 0.0, still: 0.0 });
+            ai.kturn = Some(KTurn { from: c.heading, move_from: c.heading, reverse: false, time: 0.0, still: 0.0, total: 0.0 });
         }
         if let Some(k) = &mut ai.kturn {
             // left is anticlockwise: heading goes down
-            if wrap(k.from - c.heading) > KTURN_DONE {
+            // turned round, or boxed in: take the lane it faces (backing up if need be)
+            if wrap(k.from - c.heading) > KTURN_DONE || k.total > KTURN_GIVE_UP {
                 ai.kturn = None;
                 ai.attach(map, c.pos, c.heading);
                 ai.extend(map, &mut rng);
             } else {
-                k.time += dt;
-                k.still = if speed.abs() < 0.05 { k.still + dt } else { 0.0 };
+                (k.time, k.total) = (k.time + dt, k.total + dt);
+                k.still = if ai_moving < 0.05 { k.still + dt } else { 0.0 };
                 let bumper = pos + fwd * if k.reverse { -c.half.x } else { c.half.x };
                 let edge = k.time > KTURN_STILL && !map.is_road(cell_of(Vec3::new(bumper.x, c.pos.y, bumper.y)));
                 if edge || k.still > KTURN_STILL || wrap(k.move_from - c.heading).abs() > KTURN_PHASE {
@@ -763,12 +777,21 @@ fn traffic(
             && let Some(i) = (0..path.pts.len()).find(|&i| path.s[i] >= near.s && in_cell(path.pts[i], first))
         {
             let dist = path.s[i] - near.s;
-            if dist < speed * speed / (2.0 * DECEL) + CLAIM_AHEAD {
+            // only the first in line claims it: something stopping us before the junction
+            // goes first (or we'd hold the junction it waits for)
+            let stop_before = follow_speed(dist - c.half.x, 0.0);
+            let first_in_line = blocker.is_none_or(|(_, v)| v >= stop_before);
+            if first_in_line && dist < speed * speed / (2.0 * DECEL) + CLAIM_AHEAD {
                 let taken = next.iter().any(|cell| held.get(cell).is_some_and(|&o| o != e));
                 let people_on = next.iter().any(|&cell| is_crossing(map, cell) && people.iter().any(|&(_, p)| in_cell(p, cell)));
-                if (taken || people_on) && ai.waiting < JUNCTION_PATIENCE {
+                // whoever holds a dead end is turning round in it and leaves by itself: never
+                // squeeze in after it, there is no room for two
+                let dead_end = next.iter().any(|&cell| held.get(&cell).is_some_and(|&o| o != e) && map.exits(cell).len() <= 1);
+                if (taken || people_on) && (ai.waiting < JUNCTION_PATIENCE || dead_end) {
                     ai.waiting += dt;
-                    target = target.min(follow_speed(dist - c.half.x, 0.0));
+                    // and keep out of the way of the one turning round there
+                    let room = if dead_end { DEAD_END_ROOM } else { 0.0 };
+                    target = target.min(follow_speed(dist - c.half.x - room, 0.0));
                 } else {
                     ai.waiting = 0.0;
                     for &cell in &next {
@@ -782,7 +805,7 @@ fn traffic(
         }
 
         // stopped for something that won't move off by itself: drive round it before long
-        let stuck_behind = blocker.filter(|&(o, v)| !o.traffic && o.vel.length() < 0.1 && v < 0.05 && speed.abs() < 0.1).map(|(o, _)| o);
+        let stuck_behind = blocker.filter(|&(o, v)| !o.traffic && o.vel.length() < 0.1 && v < 0.05 && ai_moving < 0.1).map(|(o, _)| o);
         ai.blocked = if stuck_behind.is_some() { ai.blocked + dt } else { 0.0 };
         if let Some(o) = stuck_behind
             && ai.blocked > DODGE_AFTER
@@ -794,8 +817,8 @@ fn traffic(
 
         // wedged against something that isn't traffic, or nose to nose with an oncoming car:
         // back up with the wheels the other way, which swings the nose towards the path
-        ai.stuck = if throttle > 0.3 && speed.abs() < 0.1 { ai.stuck + dt } else { 0.0 };
-        ai.standoff = if nose_to_nose && speed.abs() < 0.1 { ai.standoff + dt } else { 0.0 };
+        ai.stuck = if throttle > 0.3 && ai_moving < 0.1 { ai.stuck + dt } else { 0.0 };
+        ai.standoff = if nose_to_nose && ai_moving < 0.1 { ai.standoff + dt } else { 0.0 };
         if ai.stuck > STUCK_TIME || ai.standoff > STANDOFF_TIME + rng.next() {
             (ai.stuck, ai.standoff, ai.backing_up) = (0.0, 0.0, BACK_UP_TIME);
         }
@@ -934,7 +957,7 @@ fn park(ai: &mut CarAi, e: Entity, c: &mut Car, map: &Map, obstacles: &[Obstacle
     let until = if into { end + c.half.x } else { near.s + FOLLOW_AHEAD };
     let target = traffic_ahead(path, &near, c, e, obstacles, None, until, target).0;
     let throttle = throttle_to(c, target, dt);
-    ai.stuck = if throttle > 0.3 && speed.abs() < 0.1 { ai.stuck + dt } else { 0.0 };
+    ai.stuck = if throttle > 0.3 && ai.moving < 0.1 { ai.stuck + dt } else { 0.0 };
     c.input = Pedals { throttle, steer };
 }
 
