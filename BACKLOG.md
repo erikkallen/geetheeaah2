@@ -8,16 +8,15 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/ambulances` (new `ambulance.rs`, an ambulance vehicle in its own defs file and texture group; after `fix/sim-area-cars`, which changes `traffic.rs`): dead bodies get cleaned up.
-  - An ambulance (new vehicle: white with a red cross and roof lights, plus its 8-bit version) is sent for a body in the simulated area: it drives there along the lanes like traffic, stops next to the body, the body is taken away, and the ambulance drives off and leaves the area.
-  - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
-  - The player can steal an ambulance (like any car). Police and mission targets are left alone.
-  - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
 - `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
   - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
   - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
   - Levels: each round adds one more patient (pick up several before driving to the hospital); the pay grows per patient and level. A wrecked ambulance, getting out, or time running out ends the shift.
   - Tests: headless, within the test budget: one round completed, and each way to fail.
+
+
+## In progress
+
 - `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
   - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
   - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
@@ -25,22 +24,23 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Rewrite Jake's three missions and the taxi fares as scripts; remove the old `StepKind` machinery once nothing uses it.
   - Errors show the script name and line; a broken script fails the mission, not the game.
   - Tests: a headless test runs every mission script to the end with scripted events (within the test budget in AGENTS.md), plus tests for waiting, failure and errors.
-
-
-## In progress
-
+- `feat/ambulances` (new `ambulance.rs`, an ambulance vehicle in its own defs file and texture group; after `fix/sim-area-cars`, which changes `traffic.rs`): dead bodies get cleaned up.
+  - An ambulance (new vehicle: white with a red cross and roof lights, plus its 8-bit version) is sent for a body in the simulated area: it drives there along the lanes like traffic, stops next to the body, the body is taken away, and the ambulance drives off and leaves the area.
+  - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
+  - The player can steal an ambulance (like any car). Police and mission targets are left alone.
+  - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
 - `feat/car-alarms` (`player.rs`, a new `alarms.rs`, its own defs file): stealing a car doesn't always make you wanted. Today every time you get into a car sends `CrimeKind::CarTheft` (player.rs, near line 346), even for a car you stole before.
   - Parked cars: when you break in, there's a chance (in the defs, e.g. 30%) the car alarm goes off: the car flashes its lights (and a sound once there is audio) for a while. Only an alarm is a crime, and like other crimes it only raises the wanted level when a cop sees it (police.rs `witnessed`). No alarm, or no cop seeing it: no wanted level.
   - Only the first steal counts: a car you have stolen before (a `Stolen` marker) never sends a crime when you get back in, alarm or not.
   - Every crime (car alarm, carjacking, assault, murder, shooting) only counts when a cop sees it, also when you are already wanted. Today, once wanted, every crime counts even unseen and is reported where it happened (police.rs); drop that.
   - Unseen crimes do draw the police: the nearest patrol car (and officers on foot nearby) heads for the crime scene and looks around there for a while, so lingering near it is risky. This doesn't raise the wanted level or tell them where you are; only seeing you does.
   - Tests: headless, within the test budget: no alarm = no crime; alarm with no cop near = not wanted; alarm seen by a cop = wanted 1; getting back into your stolen car = nothing; carjacking seen by a cop = crime, unseen = nothing (also while wanted).
-- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
-- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
-- `test/speed` (after the branches now in progress): bring every test under 1,000 M instructions (`tools/test-times.sh`). Heaviest outside the running branches: `traffic::tests::traffic_keeps_its_lane...` (3,895 M), `map::tests::chunks_add_up_to_the_whole_mesh` (2,848 M), `map::tests::object_index_matches_a_scan` (1,575 M), `map::tests::sample_map_loads` (1,207 M). Share the loaded map.ron between tests.
 
 ## Done
 
+- `fix/mission-gaps`: `HurtBy` in damage.rs names who hurt a victim (the player for their car and cars they blew up); kill steps count only the player's kills; the delivered car is taken away.
+- `fix/sim-area-cars`: cars turn round (K-turn) when every way on leaves the simulated area within a cell.
+- `test/speed`: traffic path lookup by binary search (cheaper in the game too), lane test 40 -> 16 s, map tests share one load; the test run 27,925 -> 25,488 M instructions.
 - `feat/island-group`: the square mainland ring is replaced by four islands with natural coasts around the city island (farms north, suburbs west and south, industry east), an isthmus and a causeway, four bridges, 8 islets; 156x156 cells. Crossings on the mainland were laid without their turn (the broken road): one `lay_road` now lays every road and crossing. Fences and railings block (invisible barrier posts). Map-data tests for continuous roads, complete junctions, crossings turned to match, reachability, island parts and blocking railings. `python3 tools/gen_map.py <png>` writes a preview.
 - `feat/crowds`: 60 pedestrians kept in the simulated area around the player (far ones reused, new ones out of sight; `assets/defs/crowd.json`); `Died` has a position and the player's death scares people; panicking people stay in the area; sim_area tests 24 G -> 1.3 G instructions.
 - `fix/player-name-shops`: the player's name in the HUD; keys typed on the character screen no longer reach the game; colour picker in the clothes shop; BUSTED wakes you at the hospital (no police building on the map), free.
@@ -88,6 +88,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs; traffic, police and pedestrians not yet watched on the islands.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
