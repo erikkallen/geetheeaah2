@@ -461,18 +461,19 @@ fn nearest(from: Vec3, points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
 /// Starts the step on, gathers what happened, moves the mission on and pays.
 #[allow(clippy::too_many_arguments)]
 fn run_missions(
+    mut commands: Commands,
     time: Res<Time>,
     (defs, map, assets, materials, look, phones): (Res<Defs>, Res<MapRes>, Res<AssetServer>, Res<Assets<StandardMaterial>>, Res<PlayerLook>, Res<Phones>),
     (mut missions, mut dialog, mut guidance, mut money, mut rng): (ResMut<Missions>, ResMut<Dialog>, ResMut<Guidance>, ResMut<Money>, ResMut<Rng>),
-    (wanted, driving): (Res<Wanted>, Res<Driving>),
-    player: Single<(Entity, &Player)>,
+    (wanted, mut driving): (Res<Wanted>, ResMut<Driving>),
+    player: Single<(Entity, &mut Player, Option<&mut Visibility>)>,
     cars: Query<(Entity, &Car, &MeshMaterial3d<StandardMaterial>, Option<&CarUpgrades>, Has<Police>), Without<Wreck>>,
     people: Query<(&Pedestrian, Has<Officer>), Without<Dead>>,
     victims: Query<Has<Officer>, With<Pedestrian>>,
     (mut died, mut busted): (MessageReader<Died>, MessageReader<Busted>),
 ) {
-    let (pe, player) = *player;
-    let deaths: Vec<Entity> = died.read().map(|d| d.entity).collect();
+    let (pe, mut player, vis) = player.into_inner();
+    let deaths: Vec<(Entity, Option<Entity>)> = died.read().map(|d| (d.entity, d.source)).collect();
     let was_busted = busted.read().count() > 0;
     let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.1.pos);
     let Some(mut run) = missions.run.clone() else {
@@ -517,12 +518,13 @@ fn run_missions(
         _ => false,
     };
     let kills = match &step.kind {
-        StepKind::Kill { target, .. } => deaths.iter().filter(|&&e| victims.get(e).is_ok_and(|officer| target.matches(officer))).count() as u32,
+        // only the player's kills count
+        StepKind::Kill { target, .. } => deaths.iter().filter(|&&(e, by)| by == Some(pe) && victims.get(e).is_ok_and(|officer| target.matches(officer))).count() as u32,
         _ => 0,
     };
     let seen = Seen {
         dt: time.delta_secs(),
-        player_lost: if deaths.contains(&pe) {
+        player_lost: if deaths.iter().any(|d| d.0 == pe) {
             Some("WASTED")
         } else if was_busted {
             Some("BUSTED")
@@ -538,6 +540,18 @@ fn run_missions(
         in_car: driving.0.is_some() && driving.0 == run.car.map(|c| c.0),
     };
     let progress = advance(&m, &mut run, &seen);
+    // delivered: the garage takes the car, the player steps out where it stood
+    if matches!(step.kind, StepKind::Deliver { .. }) && matches!(progress, Progress::Paid(_) | Progress::Passed(_)) {
+        if let Some((e, c, ..)) = mission_car {
+            player.pos = c.pos;
+            player.vy = 0.0;
+            if let Some(mut vis) = vis {
+                *vis = Visibility::Inherited;
+            }
+            driving.0 = None;
+            commands.entity(e).despawn();
+        }
+    }
     // the arrow and the objective line, for the step on now
     let objective = m.steps.get(run.step).map(|s| s.objective.clone()).unwrap_or_default();
     guidance.objective = match run.time_left {
@@ -926,6 +940,11 @@ mod app_tests {
         assert_eq!(game.step(), None);
         assert_eq!(game.missions().done[0], 2);
         assert_eq!(game.money() - before, 1500);
+        // the garage takes the car; the player stands where it was
+        assert!(game.world().get_entity(sports).is_err(), "the delivered car is gone");
+        assert_eq!(game.world().resource::<Driving>().0, None);
+        let player = game.player;
+        assert!(game.world().get::<Player>(player).unwrap().pos.distance(garage) < 0.01);
         assert_eq!(game.banner(), Some((true, "$ 1,500".into())));
     }
 
@@ -950,10 +969,15 @@ mod app_tests {
         let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
         game.frames(1);
         assert!(game.guidance().target.is_some_and(|t| t.distance(cop_at) < 0.01), "the arrow at the officer");
-        game.world().write_message(Died { entity: ped, source: None });
+        let player = game.player;
+        game.world().write_message(Died { entity: ped, source: Some(player) });
         game.frames(2);
         assert_eq!(game.step(), Some(1), "a pedestrian isn't a cop");
-        game.world().write_message(Died { entity: cop, source: None });
+        game.world().write_message(Died { entity: cop, source: Some(car) });
+        game.frames(2);
+        assert_eq!(game.step(), Some(1), "someone else killed the cop");
+        let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
+        game.world().write_message(Died { entity: cop, source: Some(player) });
         game.world().resource_mut::<Wanted>().level = 2;
         game.frames(2);
         assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(2), "Lose the police"));

@@ -369,14 +369,14 @@ fn die(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut died: MessageWriter<Died>,
     mut punches: MessageReader<Punched>,
-    pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
+    pedestrians: Query<(Entity, &Pedestrian, &Health, Option<&crate::damage::HurtBy>), Without<Dead>>,
 ) {
     let punched: Vec<Entity> = punches.read().map(|p| p.target).collect();
-    for (e, p, h) in &pedestrians {
+    for (e, p, h, by) in &pedestrians {
         if h.hp <= 0.0 {
             let sprite = if punched.contains(&e) { "beaten" } else { "dead" };
             kill(&mut commands, &assets, &mut meshes, &mut materials, e, p, sprite);
-            died.write(Died { entity: e, source: None });
+            died.write(Died { entity: e, source: by.map(|b| b.0) });
         }
     }
 }

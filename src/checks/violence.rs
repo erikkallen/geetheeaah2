@@ -102,3 +102,27 @@ fn shooting_kills_a_pedestrian_and_wrecks_a_car() {
     let wrecked = game.until(30.0, |g| g.has::<Wreck>(car));
     assert!(wrecked, "the car isn't a wreck after 30 s of fire: {:?}", game.get::<Health>(car));
 }
+
+/// `Died::source` says who did it: the player for a run-over with their car and for the blast
+/// of a car they shot; someone else's car is to blame itself.
+#[test]
+fn a_death_names_the_killer() {
+    use crate::events::Died;
+    let mut game = Game::new(maps::ground(20, 20));
+    game.record::<Died>();
+    let p = game.player;
+    let mine = game.car("car_red", Vec3::new(3.5, 1.0, 3.5), 0.0, true);
+    let theirs = game.car("car_red", Vec3::new(3.5, 1.0, 8.5), 0.0, true);
+    let target = game.car("car_red", Vec3::new(15.5, 1.0, 15.5), 0.0, true);
+    let [run_over, by_ai, blown_up] = [(10.5, 3.5), (10.5, 8.5), (15.5, 14.7)].map(|(x, z)| game.pedestrian(Vec3::new(x, 1.0, z)));
+    game.drive(Some(mine));
+    game.frame();
+    game.world().write_message(Damage { target: run_over, amount: 1000.0, source: Some(mine) });
+    game.world().write_message(Damage { target: by_ai, amount: 1000.0, source: Some(theirs) });
+    game.world().write_message(Damage { target, amount: 10_000.0, source: Some(p) });
+    assert!(game.until(1.0, |g| g.has::<Dead>(blown_up)), "the blast doesn't kill");
+    let by = |e: Entity| game.seen::<Died>().iter().find(|d| d.entity == e).map(|d| d.source);
+    assert_eq!(by(run_over), Some(Some(p)));
+    assert_eq!(by(by_ai), Some(Some(theirs)));
+    assert_eq!(by(blown_up), Some(Some(p)));
+}
