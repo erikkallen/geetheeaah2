@@ -8,6 +8,9 @@ Each image is averaged down in BLOCK x BLOCK pixel blocks, mapped to one fixed 3
 palette (picked from all textures) with light ordered (Bayer) dithering on the map tiles, alpha cut to on/off, and scaled back up
 nearest-neighbour: same size as the original, so the game swaps them in place (src/graphics.rs)
 and the atlas keeps its slot layout and gutters (tools/gen_map.py, map::tile_uv).
+
+--new: only the textures and atlas slots that have no 8-bit version yet, in the colours the
+existing 8-bit set already uses, so every existing 8-bit image stays exactly as it is.
 """
 import sys
 from pathlib import Path
@@ -25,6 +28,8 @@ BLOCK, ICON_BLOCK = 4, 2
 LINE = 36  # how far (luminance, 0..255) a pixel must stand out of its block to keep its colour
 DITHER = 10  # ordered dithering strength, in 0..255 colour steps; only on the map tiles
 COLOURS, SURFACE_COLOURS = 32, 8
+NEW = "--new" in sys.argv
+MAGENTA = (255, 0, 255)
 
 
 def kmeans(px, n):
@@ -54,7 +59,15 @@ def game_palette():
     return np.concatenate([kmeans(tiles, SURFACE_COLOURS), kmeans(unique, COLOURS - SURFACE_COLOURS)])
 
 
-PALETTE = game_palette()
+def used_palette():
+    """The colours the existing 8-bit textures and atlas are drawn in (for --new)."""
+    images = [Image.open(f) for f in sorted(DST.glob("*.png"))] + [Image.open(ROOT / "assets/tiles_8bit.png")]
+    px = np.concatenate([np.asarray(im.convert("RGBA")).reshape(-1, 4) for im in images])
+    px = px[px[:, 3] == 255, :3]
+    return np.unique(px[~(px == MAGENTA).all(-1)], axis=0).astype(float)
+
+
+PALETTE = used_palette() if NEW else game_palette()
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16 - 0.5
 
 
@@ -90,10 +103,14 @@ def pixelate(img, block, dither=0):
 
 def atlas():
     src = np.asarray(Image.open(ROOT / "assets/tiles.png").convert("RGBA")).copy()
+    old = np.asarray(Image.open(ROOT / "assets/tiles_8bit.png").convert("RGBA")) if NEW else None
     for i in range(ATLAS_TILES * ATLAS_TILES):
         x, y = i % ATLAS_TILES * SLOT, i // ATLAS_TILES * SLOT
         tile = src[y + GUTTER : y + GUTTER + TILE, x + GUTTER : x + GUTTER + TILE]
-        if (tile[..., :3] == (255, 0, 255)).all():  # empty slot
+        if (tile[..., :3] == MAGENTA).all():  # empty slot
+            continue
+        if NEW and not (old[y + GUTTER : y + GUTTER + TILE, x + GUTTER : x + GUTTER + TILE, :3] == MAGENTA).all():
+            src[y : y + SLOT, x : x + SLOT] = old[y : y + SLOT, x : x + SLOT]  # keeps its 8-bit version
             continue
         px = np.asarray(pixelate(Image.fromarray(tile), BLOCK, DITHER))
         # gutters: copies of the tile's own edge pixels, as gen_map.py makes them
@@ -104,6 +121,8 @@ def atlas():
 def main():
     DST.mkdir(exist_ok=True)
     for f in sorted(SRC.glob("*.png")):
+        if NEW and (DST / f.name).exists():
+            continue
         img = Image.open(f)
         pixelate(img, ICON_BLOCK if f.name.startswith("icon_") else BLOCK).save(DST / f.name)
     atlas()

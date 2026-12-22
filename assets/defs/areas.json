@@ -1,0 +1,22 @@
+{
+  "objects": {
+    "fence": {
+      "sprite": "fence",
+      "size": 1.0
+    },
+    "railing": {
+      "sprite": "railing",
+      "size": 1.0
+    },
+    "crane": {
+      "sprite": "crane",
+      "size": 2.0,
+      "lift": 3.3
+    },
+    "hay_bale": {
+      "sprite": "hay_bale",
+      "size": 0.35,
+      "radius": 0.15
+    }
+  }
+}
