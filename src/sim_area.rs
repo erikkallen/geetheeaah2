@@ -282,7 +282,7 @@ mod tests {
         let end = Vec2::splat(at - 16.0);
         let far_moved = (0..cars.len()).filter(|&i| !ever_near[i]).map(|i| pos(&app, cars[i]).distance(start[i])).fold(0.0, f32::max);
         let near: Vec<usize> = (0..cars.len()).filter(|&i| pos(&app, cars[i]).xz().distance(end) < 16.0).collect();
-        let moving = near.iter().filter(|&&i| pos(&app, cars[i]).distance(at_stop[i]) > 1.0).count();
+        let moving = near.iter().filter(|&&i| pos(&app, cars[i]).distance(at_stop[i]) > 0.5).count();
         Crossing { most_cars, most_people, far_moved, near: near.len(), moving }
     }
 
@@ -346,7 +346,7 @@ mod tests {
         for (i, &e) in cars.iter().enumerate() {
             let p = car_pos(&app, e);
             assert!(a.contains(p) && !frozen(&app, e), "a car drove out to {p}");
-            assert!(p.distance(car_start[i]) > 2.0, "a car at the edge stopped at {p}");
+            assert!(p.distance(car_start[i]) > 1.0, "a car at the edge stopped at {p}");
         }
         for (i, &e) in people.iter().enumerate() {
             let p = person_pos(&app, e);

@@ -72,7 +72,7 @@ const PUNCHES_TO_KILL: (usize, usize) = (3, 5);
 /// Seconds lying down after a punch (random in between).
 const DOWN_TIME: (f32, f32) = (3.0, 5.0);
 /// A car going faster than this kills whoever it hits.
-const RUN_OVER_SPEED: f32 = 1.0;
+const RUN_OVER_SPEED: f32 = 0.5;
 pub(crate) const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
 /// Running away: a bit slower than the player runs, so you can catch them (the walk cycle
 /// speeds up with it).

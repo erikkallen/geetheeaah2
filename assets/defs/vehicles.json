@@ -7,8 +7,8 @@
       "wreck": "wreck_car",
       "damage": {
         "health": 100,
-        "min_crash_speed": 1.0,
-        "police_ram_speed": 2.5,
+        "min_crash_speed": 0.5,
+        "police_ram_speed": 1.25,
         "smash_below": 60,
         "burn_below": 25,
         "burn_rate": 8,
@@ -19,9 +19,9 @@
         "boom_after": 3.0
       },
       "handling": {
-        "max_speed": 3.5,
-        "reverse_speed": 1.2,
-        "accel": 2.5,
+        "max_speed": 1.75,
+        "reverse_speed": 0.6,
+        "accel": 1.25,
         "brake": 5.0,
         "drag": 0.5,
         "wheelbase": 0.34,
@@ -40,8 +40,8 @@
       "extends": "car",
       "sprites": ["car_sport", "car_sport_yellow"],
       "handling": {
-        "max_speed": 5.5,
-        "accel": 4.0,
+        "max_speed": 2.75,
+        "accel": 2.0,
         "brake": 6.5,
         "grip": 11.0,
         "steer_speed": 10.0
@@ -51,8 +51,8 @@
       "extends": "car",
       "sprites": ["car_old", "car_old_cream"],
       "handling": {
-        "max_speed": 2.6,
-        "accel": 1.6,
+        "max_speed": 1.3,
+        "accel": 0.8,
         "brake": 3.5,
         "grip": 7.0,
         "steer_speed": 5.0,
@@ -67,8 +67,8 @@
       "wreck": "wreck_truck",
       "damage": { "health": 180, "burn_rate": 5, "explode_radius": 1.6, "explode_damage": 90 },
       "handling": {
-        "max_speed": 2.3,
-        "accel": 1.3,
+        "max_speed": 1.15,
+        "accel": 0.65,
         "brake": 3.5,
         "wheelbase": 0.55,
         "max_steer": 0.5,
@@ -86,9 +86,9 @@
       "damage": { "health": 50, "burn_below": 15, "burn_rate": 10, "explode_radius": 0.8, "explode_damage": 40 },
       "rider": true,
       "handling": {
-        "max_speed": 4.5,
-        "reverse_speed": 0.6,
-        "accel": 3.8,
+        "max_speed": 2.25,
+        "reverse_speed": 0.3,
+        "accel": 1.9,
         "brake": 5.0,
         "wheelbase": 0.22,
         "max_steer": 0.7,

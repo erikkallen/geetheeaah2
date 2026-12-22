@@ -314,7 +314,7 @@ mod app_tests {
     use std::time::Duration;
 
     /// 6 x 20 cells of `surface`, maybe an object at (1.5, 13), and a car at (1.5, 15) heading
-    /// `heading` at 3 cells/s with nobody pressing anything; its heading, position and crash
+    /// `heading` at top speed with nobody pressing anything; its heading, position and crash
     /// (`impact`) after `frames` frames.
     fn run(surface: Surface, object: Option<&str>, driven: bool, heading: f32, frames: u32) -> (f32, Vec3, f32) {
         let mut map = Map::default();
@@ -353,21 +353,21 @@ mod app_tests {
     #[test]
     fn not_steering_on_a_road_lines_up() {
         let small = 10f32.to_radians();
-        assert!(run(Surface::Road, None, true, small, 120).0.abs() < 0.01, "10 degrees off: back in line");
+        assert!(run(Surface::Road, None, true, small, 240).0.abs() < 0.01, "10 degrees off: back in line");
         let turned = 40f32.to_radians();
-        assert_eq!(run(Surface::Road, None, true, turned, 120).0, turned, "40 degrees: a real turn, kept");
-        assert_eq!(run(Surface::Ground, None, true, small, 120).0, small, "off-road: free");
-        assert_eq!(run(Surface::Road, None, false, small, 120).0, small, "AI cars: not aligned");
+        assert_eq!(run(Surface::Road, None, true, turned, 240).0, turned, "40 degrees: a real turn, kept");
+        assert_eq!(run(Surface::Ground, None, true, small, 240).0, small, "off-road: free");
+        assert_eq!(run(Surface::Road, None, false, small, 240).0, small, "AI cars: not aligned");
     }
 
     #[test]
     fn cars_drive_past_lamp_posts() {
         for lamp in ["street_light", "street_light_double"] {
-            let (_, pos, impact) = run(Surface::Road, Some(lamp), false, 0.0, 90);
+            let (_, pos, impact) = run(Surface::Road, Some(lamp), false, 0.0, 180);
             assert!(pos.z < 12.5 && impact == 0.0, "{lamp}: driven past, no crash ({}, {impact})", pos.z);
         }
         // a pole as thin still stops a car
-        let (_, pos, impact) = run(Surface::Road, Some("phone_pole"), false, 0.0, 90);
+        let (_, pos, impact) = run(Surface::Road, Some("phone_pole"), false, 0.0, 180);
         assert!(pos.z > 13.0 && impact > 0.0, "phone pole: hit ({}, {impact})", pos.z);
     }
 

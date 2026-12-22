@@ -5,8 +5,8 @@
       "sprites": ["police_car"],
       "damage": { "health": 140 },
       "handling": {
-        "max_speed": 4.25,
-        "accel": 3.1,
+        "max_speed": 2.125,
+        "accel": 1.55,
         "brake": 6.0,
         "grip": 10.0,
         "steer_speed": 10.0

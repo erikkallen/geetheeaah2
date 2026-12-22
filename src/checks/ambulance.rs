@@ -56,7 +56,7 @@ fn an_ambulance_takes_the_bodies_close_together_in_one_trip() {
     assert!(!gone(&game, off_road), "gone too soon");
     assert!(game.until(0.2 + defs.fade_time, |g| gone(g, off_road)), "still there after {} s", defs.fade_after + defs.fade_time);
 
-    let loaded = game.until(4.0, |g| matches!(g.get::<Ambulance>(amb).job, Job::Load(_)));
+    let loaded = game.until(8.0, |g| matches!(g.get::<Ambulance>(amb).job, Job::Load(_)));
     assert!(loaded, "never stopped to load; at {}", game.get::<Car>(amb).pos);
     let c = game.get::<Car>(amb);
     assert!(c.vel.length() < 0.1 && c.pos.xz().distance(Vec2::new(10.5, 3.6)) < defs.reach, "stopped at {}", c.pos);
@@ -92,7 +92,7 @@ fn a_new_ambulance_comes_in_from_the_edge_and_leaves_by_it() {
     let c = game.get::<Car>(amb);
     assert!(c.pos.xz().distance(Vec2::new(31.5, 2.31)) < 0.01 && (c.heading - 3.0 * EAST).abs() < 1e-3, "came in at {} facing {}", c.pos, c.heading);
     // westbound: the body is on its right, on the north sidewalk
-    assert!(game.until(3.0, |g| gone(g, b)), "the body is still there");
+    assert!(game.until(6.0, |g| gone(g, b)), "the body is still there");
     // the way it faces the road ends (at x = 0): round there and out east
     assert!(game.until(0.5, |g| g.get::<Ambulance>(amb).job == Job::Leave), "doesn't drive off");
     assert_eq!(game.get::<CarAi>(amb).dest.as_ref().map(|d| d.cell), Some(IVec3::new(32, 0, 2)));
