@@ -4,6 +4,11 @@
 //! down for a few seconds (`<look>_down.png`), then get up and run; a few punches kill them and
 //! they lie on `<look>_beaten.png` instead. Pulled out of their car (player.rs carjacking:
 //! `throw_out`), drivers tumble onto the ground beside it, lie down a moment, then run.
+//!
+//! The crowd lives around the player: `keep_crowd` keeps `crowd.target` (assets/defs/crowd.json)
+//! living pedestrians in the simulated area (sim_area.rs), adding them on sidewalk in the outer
+//! chunks of the area, out of view, and moving frozen ones left behind over there rather than
+//! making new ones. The first time it fills the whole area.
 
 use crate::AppState;
 use crate::common::{
@@ -12,27 +17,55 @@ use crate::common::{
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
-use crate::map::{FULL, Map, Surface};
+use crate::map::{FULL, Map, Surface, chunk_of};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
 use crate::sprite::{self, PX};
 use bevy::prelude::*;
+use serde::Deserialize;
+use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub struct PedestriansPlugin;
 
 impl Plugin for PedestriansPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Play), spawn_pedestrians)
-            .add_systems(Update, (notice_danger, get_up).in_set(Stage::Ai))
+        let defs = CrowdDefs::load(crate::defs::DEFS_DIR).unwrap_or_else(|e| panic!("{e}"));
+        app.insert_resource(defs)
+            .add_systems(OnEnter(AppState::Play), spawn_pedestrians)
+            .add_systems(Update, (keep_crowd, notice_danger, get_up).in_set(Stage::Ai))
             .add_systems(Update, (wander, tumble).in_set(Stage::Movement))
             .add_systems(Update, run_over.in_set(Stage::Combat))
             .add_systems(Update, (die, knock_down).in_set(Stage::Deaths));
     }
 }
 
-/// Random pedestrians, unless `SpawnSettings` says otherwise.
-const PEDESTRIANS: usize = 40;
+/// The "crowd" section of assets/defs/crowd.json (its own section: defs.rs skips it).
+#[derive(Resource, Deserialize, Clone, Copy, Debug)]
+pub(crate) struct CrowdDefs {
+    /// Living pedestrians kept in the simulated area, unless `SpawnSettings` says otherwise.
+    pub target: usize,
+    /// New and moved ones appear at least this far (cells) from the player: out of view, even
+    /// zoomed out in a fast car.
+    pub unseen: f32,
+}
+
+impl CrowdDefs {
+    fn load(dir: &str) -> Result<CrowdDefs, String> {
+        let file = format!("{dir}/crowd.json");
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+        serde_json::from_value(doc["crowd"].clone()).map_err(|e| format!("{file}: crowd: {e}"))
+    }
+}
+
+/// Open ground of the start level (sidewalks, parks; no roofs), per chunk; made on entering play.
+#[derive(Resource)]
+struct Sidewalks {
+    cells: HashMap<(i32, i32), Vec<[i32; 3]>>,
+    /// The area has been filled once; from then on only its edge gets new people.
+    filled: bool,
+}
 /// Health is this many punches (random per pedestrian, inclusive); a car, a blast or a bullet
 /// takes it all in one go.
 const PUNCHES_TO_KILL: (usize, usize) = (3, 5);
@@ -60,16 +93,12 @@ const DEATH_SEEN: f32 = 4.0;
 const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
 const PEDESTRIAN_SPRITES: [&str; 5] = ["person_1", "person_2", "person_3", "person_4", "person_5"];
 
-/// Put people on the open ground of the start level (sidewalks, parks), not on roofs; as many
-/// as `SpawnSettings` says.
-#[allow(clippy::too_many_arguments)]
+/// The sprites, and where on the start level people may walk; `keep_crowd` puts them there.
 fn spawn_pedestrians(
     mut commands: Commands,
     assets: Res<AssetServer>,
     map: Res<MapRes>,
     ed: Res<Editor>,
-    settings: Res<SpawnSettings>,
-    mut rng: ResMut<Rng>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -80,27 +109,76 @@ fn spawn_pedestrians(
     let down = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
     commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)) });
     let map = &map.map;
-    let open: Vec<[i32; 3]> = map
-        .blocks
-        .iter()
-        .filter(|&(&[x, y, z], b)| {
-            y == ed.level
-                && b.surface == Surface::Ground
-                && b.corners == [FULL; 4]
-                && (y + 1..y + 16).all(|l| !map.blocks.contains_key(&[x, l, z]))
-        })
-        .map(|(k, _)| *k)
-        .collect();
-    if open.is_empty() {
+    let mut cells: HashMap<(i32, i32), Vec<[i32; 3]>> = HashMap::new();
+    for (&[x, y, z], b) in &map.blocks {
+        if y == ed.level && b.surface == Surface::Ground && b.corners == [FULL; 4] && (y + 1..y + 16).all(|l| !map.blocks.contains_key(&[x, l, z])) {
+            cells.entry(chunk_of(x, z)).or_default().push([x, y, z]);
+        }
+    }
+    for c in cells.values_mut() {
+        c.sort_unstable(); // the map's order differs per run; the same seed gives the same crowd
+    }
+    commands.insert_resource(Sidewalks { cells, filled: false });
+}
+
+/// Keeps `CrowdDefs::target` living pedestrians (not officers) in the simulated area, or as many
+/// as `SpawnSettings` says: when there are too few, frozen ones out of view move to sidewalk in
+/// the outer chunks of the area, out of view; only when none are left are new ones made. The
+/// first time anywhere in the area. Dead and knocked-down people stay where they are.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn keep_crowd(
+    mut commands: Commands,
+    settings: Res<SpawnSettings>,
+    defs: Res<CrowdDefs>,
+    area: Option<Res<SimArea>>,
+    walks: Option<ResMut<Sidewalks>>,
+    map: Res<MapRes>,
+    mut rng: ResMut<Rng>,
+    player: Single<&crate::common::Player>,
+    driving: Res<Driving>,
+    cars: Query<&Car>,
+    mut people: Query<(Entity, &mut Pedestrian, &mut Transform, Has<Frozen>, Has<Down>, Has<Tumble>), (Without<Dead>, Without<crate::police::Officer>)>,
+) {
+    let target = settings.pedestrians.unwrap_or(defs.target);
+    let (Some(area), Some(mut walks)) = (area, walks) else { return };
+    let here = people.iter().filter(|p| !p.3).count();
+    if target == 0 || here >= target {
         return;
     }
-    for _ in 0..settings.pedestrians.unwrap_or(PEDESTRIANS) {
-        let [x, y, z] = open[rng.pick(open.len())];
-        let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
-        if map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
-            continue; // a tree trunk
+    let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.pos).xz();
+    let first = !walks.filled;
+    walks.filled = true;
+    let mut spares: Vec<Entity> = people.iter().filter(|p| p.3 && !p.4 && !p.5 && p.1.pos.xz().distance(at) > defs.unseen).map(|p| p.0).collect();
+    let (n, side) = (target - here, 2 * area.chunks + 1);
+    let mut placed = 0;
+    // ponytail: random tries, a few per person; a ring with little sidewalk fills over a few frames
+    for _ in 0..n * 8 {
+        if placed == n {
+            break;
         }
-        spawn_pedestrian(&mut commands, pos, rng.range(0.0, TAU));
+        let (dx, dz) = (rng.pick(side as usize) as i32 - area.chunks, rng.pick(side as usize) as i32 - area.chunks);
+        if !first && dx == 0 && dz == 0 {
+            continue; // the edge only
+        }
+        let Some(cells) = walks.cells.get(&(area.centre.x + dx, area.centre.y + dz)) else { continue };
+        let [x, y, z] = cells[rng.pick(cells.len())];
+        let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
+        if (!first && pos.xz().distance(at) < defs.unseen) || map.map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
+            continue; // in view, or a tree trunk
+        }
+        let heading = rng.range(0.0, TAU);
+        match spares.pop() {
+            Some(e) => {
+                let (_, mut p, mut t, ..) = people.get_mut(e).unwrap();
+                (p.pos, p.heading) = (pos, heading);
+                *t = sprite::transform(pos, heading, 0.03);
+                commands.entity(e).remove::<Panic>(); // sim_area.rs wakes them next frame
+            }
+            None => {
+                spawn_pedestrian(&mut commands, pos, heading);
+            }
+        }
+        placed += 1;
     }
 }
 
@@ -189,16 +267,14 @@ fn notice_danger(
     mut shots: MessageReader<ShotFired>,
     mut blasts: MessageReader<Exploded>,
     mut deaths: MessageReader<Died>,
-    bodies: Query<&Pedestrian>,
     living: Query<(Entity, &Pedestrian), Without<Dead>>,
 ) {
     let dangers: Vec<Danger> = shots
         .read()
         .map(|s| Danger::Shot { from: s.from.xz(), heading: s.heading })
         .chain(blasts.read().map(|b| Danger::Blast { at: b.at.xz(), radius: b.radius }))
-        // ponytail: only pedestrians' deaths; the player is already back at the respawn point
-        // when `Died` arrives, so where they died is gone
-        .chain(deaths.read().filter_map(|d| bodies.get(d.entity).ok()).map(|p| Danger::Death { at: p.pos.xz() }))
+        // anyone's death, the player's too (`at` is where they fell, not the respawn point)
+        .chain(deaths.read().map(|d| Danger::Death { at: d.at.xz() }))
         .collect();
     if dangers.is_empty() {
         return;
@@ -222,8 +298,8 @@ fn step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dis
     Some(next.with_y(settle(next.y, floor, dt)))
 }
 
-/// Walking about, or running away; out of the simulation area only when running away
-/// (sim_area.rs: nobody walks in from out there to take their place).
+/// Walking about, or running away; never out of the simulation area (sim_area.rs: out there
+/// they'd freeze, mid-run).
 pub(crate) fn wander(
     mut commands: Commands,
     time: Res<Time>,
@@ -253,7 +329,9 @@ pub(crate) fn wander(
             let away = if away.length_squared() > 1e-6 { heading_of(away) } else { p.heading };
             let run = FLEE_TURNS.iter().find_map(|turn| {
                 let h = away + turn;
-                step(map, cars, &outline, p.pos, h, PANIC_SPEED * dt, dt, |s| s != Surface::Water).map(|next| (h, next))
+                step(map, cars, &outline, p.pos, h, PANIC_SPEED * dt, dt, |s| s != Surface::Water)
+                    .filter(|next| area.as_ref().is_none_or(|a| a.contains(next.xz())))
+                    .map(|next| (h, next))
             });
             run.map(|(h, next)| {
                 p.heading = h;
