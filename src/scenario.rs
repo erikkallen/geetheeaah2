@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 22] = [
+const SCENARIOS: [&str; 24] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -96,6 +96,12 @@ const SCENARIOS: [&str; 22] = [
     // doorway or parking bay or overlaps another object; they bob up and down over a glow
     // (screenshot: the player beside one)
     "pickups-map",
+    // frame times on the island: 2 s idle in the editor, 2 s of editor edits (a block added and
+    // removed every 10 frames), then 10 s of play. Prints mean and worst; fails only on a gross
+    // regression. PERF_AI=0: nothing random spawned, to see what the AI costs
+    "perf",
+    // the same on a 4x map: the island tiled 2x2 (target/perf-big.ron, made at startup)
+    "perf-big",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -156,6 +162,17 @@ impl Plugin for ScenarioPlugin {
             }
             app.insert_resource(MapFile(file)).insert_resource(SpawnSettings::none());
         }
+        if name.starts_with("perf") {
+            if std::env::var("PERF_AI").is_ok_and(|v| v == "0") {
+                app.insert_resource(SpawnSettings::none());
+            }
+            if name == "perf-big" {
+                let file = "target/perf-big.ron";
+                big_map().save(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+                app.insert_resource(MapFile(file.into()));
+            }
+            app.add_systems(Update, perf.after(Stage::Presentation).before(wrap_up));
+        }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
@@ -194,7 +211,9 @@ impl Plugin for ScenarioPlugin {
 
 /// Into play mode once the editor has loaded the map.
 fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<NextState<AppState>>) {
-    if time.elapsed_secs() > 1.0 && scenario.started.is_none() {
+    // perf scenarios measure the editor first
+    let wait = if scenario.name.starts_with("perf") { PERF_EDITOR_END } else { 1.0 };
+    if time.elapsed_secs() > wait && scenario.started.is_none() {
         scenario.started = Some(time.elapsed_secs());
         next.set(AppState::Play);
     }
@@ -1089,8 +1108,10 @@ fn decoration_problems(map: &crate::map::Map, sprites: &std::collections::BTreeS
                 count
             };
             local.objects = map.objects.iter().filter(|p| Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < 3.0).cloned().collect();
+            local.objects_changed();
             let with = pieces(&local);
             local.objects.retain(|p| !deco(p));
+            local.objects_changed();
             let without = pieces(&local);
             if with > without {
                 problems.push(format!("{} at {at} cuts the sidewalk into {with} pieces (was {without})", o.sprite));
@@ -1169,6 +1190,7 @@ mod tests {
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.is_empty(), "a small bin leaves room: {problems:?}");
         map.objects[0] = bin(0.95);
+        map.objects_changed();
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
     }
@@ -1702,5 +1724,73 @@ fn carjacking(
             }
         }
         _ => {}
+    }
+}
+
+/// perf: game seconds of editor idle (from 2 s), editor edits (to `PERF_EDITOR_END`), then play.
+const PERF_EDITOR_EDITS: f32 = 4.0;
+const PERF_EDITOR_END: f32 = 6.0;
+
+/// The island tiled 2x2: four times the area, blocks, objects, cars and bays.
+fn big_map() -> crate::map::Map {
+    crate::map::Map::load(crate::editor::MAP_FILE).expect("assets/map.ron").tiled(2)
+}
+
+/// Wall-clock frame times per phase (fast mode runs uncapped, so these are real costs).
+#[derive(Default)]
+struct PerfTimes {
+    last: Option<std::time::Instant>,
+    idle: Vec<f32>,
+    edits: Vec<f32>,
+    play: Vec<f32>,
+    frame: u32,
+}
+
+fn perf(
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut scenario: ResMut<Scenario>,
+    mut map: ResMut<MapRes>,
+    ed: Option<Res<crate::editor::Editor>>,
+    entities: Query<()>,
+    mut t: Local<PerfTimes>,
+) {
+    let now = std::time::Instant::now();
+    let dt = t.last.map_or(0.0, |l| (now - l).as_secs_f32() * 1000.0);
+    t.last = Some(now);
+    t.frame += 1;
+    let clock = time.elapsed_secs();
+    if *state.get() == AppState::Editor {
+        if clock > PERF_EDITOR_EDITS && clock <= PERF_EDITOR_END {
+            t.edits.push(dt);
+            // a block on and off the top of the middle of the map, every 10 frames
+            if t.frame % 10 == 0 && let Some(ed) = &ed {
+                let k = [ed.focus.x.floor() as i32, 8, ed.focus.z.floor() as i32];
+                if map.map.blocks.remove(&k).is_none() {
+                    let b = map.map.blocks.values().next().copied().expect("a block");
+                    map.map.blocks.insert(k, b);
+                }
+                map.generation += 1;
+            }
+        } else if clock > 2.0 {
+            t.idle.push(dt);
+        }
+        return;
+    }
+    let play = scenario.clock(&time);
+    if play > 1.0 && play <= 11.0 {
+        t.play.push(dt);
+    }
+    if play > 11.0 && scenario.result.is_none() {
+        let stats = |v: &[f32]| (v.iter().sum::<f32>() / v.len().max(1) as f32, v.iter().copied().fold(0.0, f32::max));
+        let ((im, iw), (em, ew), (pm, pw)) = (stats(&t.idle), stats(&t.edits), stats(&t.play));
+        let m = &map.map;
+        scenario.log(&format!("{} blocks, {} objects, {} cars, {} entities", m.blocks.len(), m.objects.len(), m.cars.len(), entities.iter().count()));
+        scenario.log(&format!("editor idle: mean {im:.2} ms, worst {iw:.1} ms ({} frames)", t.idle.len()));
+        scenario.log(&format!("editor edits: mean {em:.2} ms, worst {ew:.1} ms ({} frames)", t.edits.len()));
+        scenario.log(&format!("play: mean {pm:.2} ms ({:.0} fps), worst {pw:.1} ms ({} frames)", 1000.0 / pm, t.play.len()));
+        // ponytail: only a gross regression fails; the numbers are for reading
+        let ok = pm < 100.0 && ew < 2000.0;
+        scenario.finish(&time, ok, format!("play mean {pm:.2} ms, worst {pw:.1} ms; editor edit worst {ew:.1} ms"));
     }
 }
