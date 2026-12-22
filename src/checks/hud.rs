@@ -3,7 +3,7 @@
 use super::*;
 use crate::common::{Health, SpawnSettings, Wanted, Weapon};
 use crate::events::Damage;
-use crate::hud::{HudHealth, HudMessage, HudSlot, HudSlotAmmo, HudStars, SLOT_SELECTED};
+use crate::hud::{HudHealth, HudName, HudMessage, HudSlot, HudSlotAmmo, HudStars, SLOT_SELECTED};
 
 fn with_hud() -> Game {
     Game::build(maps::plain(), SpawnSettings::none(), |app| {
@@ -35,4 +35,16 @@ fn health_stars_ammo_and_wasted() {
     let message = game.all::<HudMessage>()[0];
     assert_eq!(game.get::<Text>(message).0, "WASTED");
     assert_ne!(*game.get::<Visibility>(message), Visibility::Hidden);
+}
+
+/// The name over the health bar follows `PlayerLook.name`.
+#[test]
+fn the_players_name_shows() {
+    let mut game = with_hud();
+    game.frame();
+    let name = game.all::<HudName>()[0];
+    assert_eq!(game.get::<Text>(name).0, "Sam");
+    game.res_mut::<crate::character::PlayerLook>().name = "Alex".into();
+    game.frame();
+    assert_eq!(game.get::<Text>(name).0, "Alex");
 }
