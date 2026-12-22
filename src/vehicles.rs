@@ -13,8 +13,11 @@ use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
 
-/// Held while driving: the handbrake (less grip, the back slides).
+/// Held while driving: the handbrake. The back wheels lock: less grip, the tail swings out
+/// round the front axle, the car slows and keeps sliding the way it was going.
 pub const HANDBRAKE_KEY: KeyCode = KeyCode::Space;
+/// Sliding sideways faster than this (cells/s), drive-align leaves the heading alone.
+const ALIGN_SLIDE: f32 = 0.1;
 
 /// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
 const BOUNCE: f32 = 0.3;
@@ -37,6 +40,31 @@ fn spawn_cars(mut commands: Commands, map: Res<MapRes>, settings: Res<SpawnSetti
         if if c.parked { settings.parked_cars } else { settings.traffic } {
             spawn_car(&mut commands, c.clone());
         }
+    }
+}
+
+/// What a car's tyres are doing this frame, for tyre marks (tracks.rs) and a screech
+/// (`tracks::marking` says when the marks, and so a screech, are on).
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct Tyres {
+    /// Sideways speed over the ground (cells/s): a handbrake skid, a car knocked sideways.
+    pub slide: f32,
+    /// Sideways pull of the turn (speed x turn rate, cells/s²): high in a sharp corner.
+    pub corner: f32,
+    /// The foot brake on while rolling forward (the handbrake shows as `slide`).
+    pub braking: bool,
+    /// Where the wheels are, from the car's middle in cells (x to the right, y forward):
+    /// rear left, rear right, front left, front right. A motorbike has both pairs in the middle.
+    pub wheels: [Vec2; 4],
+}
+
+impl Tyres {
+    pub fn new(def: &crate::defs::VehicleDef) -> Tyres {
+        let p = &def.parts;
+        let mid = def.size[0] * 64.0;
+        let wheel = |axle: f32, side: f32| crate::defs::Parts::offset([mid + side * p.track / 2.0, axle], def.size);
+        let [front, rear] = p.axles;
+        Tyres { wheels: [wheel(rear, -1.0), wheel(rear, 1.0), wheel(front, -1.0), wheel(front, 1.0)], ..default() }
     }
 }
 
@@ -69,6 +97,7 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
             },
             Health::new(def.damage.health),
             crate::damage::VehicleDamage::new(&def),
+            Tyres::new(&def),
         ));
         if !c.parked {
             car.insert(crate::traffic::CarAi::new(pos, c.angle));
@@ -137,7 +166,10 @@ fn drive(
     defs: Res<Defs>,
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
-    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>), Without<Sinking>>,
+    mut cars: Query<
+        (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>),
+        Without<Sinking>,
+    >,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
 ) {
@@ -145,14 +177,14 @@ fn drive(
     // where everyone was at the start of the frame, for car-to-car bumps
     let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
-        cars.iter().map(|(e, c, _, d, police, _)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
+        cars.iter().map(|(e, c, _, d, police, ..)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
     let grid = crate::grid::Grid::new(others.iter().map(|o| o.1));
     // two cars touch only with their middles less than their half lengths apart
     let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
-    for (e, mut c, mut t, d, police, lamps) in &mut cars {
+    for (e, mut c, mut t, d, police, lamps, tyres) in &mut cars {
         // far off: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
@@ -185,8 +217,11 @@ fn drive(
             }
         }
         speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
-        let grip = if key(HANDBRAKE_KEY) > 0.0 { h.handbrake_grip } else { h.grip };
-        slide *= (-grip * dt).exp();
+        let handbrake = key(HANDBRAKE_KEY) > 0.0;
+        if handbrake {
+            speed -= speed.signum() * (h.handbrake_brake * dt).min(speed.abs());
+        }
+        slide *= (-if handbrake { h.handbrake_grip } else { h.grip } * dt).exp();
         if throttle == 0.0 && speed.abs() < 0.05 {
             speed = 0.0;
         }
@@ -194,13 +229,21 @@ fn drive(
         c.steer += (steer - c.steer) * (h.steer_speed * dt).min(1.0);
         let wheel = c.steer * h.max_steer / (1.0 + speed.abs() * h.steer_falloff);
         // bicycle model: the rear axle follows, the car turns around it (reversing turns the other way)
-        let mut heading = c.heading + speed / h.wheelbase * wheel.tan() * dt;
-        // not steering on a road: ease back into the tile direction (a tap changes lane)
-        if driven && steer == 0.0 && map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step).is_some_and(|s| s.drivable()) {
+        // handbrake: the locked back wheels swing out, so it turns faster, round the front axle
+        let turn = if handbrake { h.handbrake_turn } else { 1.0 };
+        let mut heading = c.heading + speed / h.wheelbase * wheel.tan() * turn * dt;
+        // not steering on a road: ease back into the tile direction (a tap changes lane);
+        // never against a skid
+        if driven && steer == 0.0 && !handbrake && slide.abs() < ALIGN_SLIDE
+            && map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step).is_some_and(|s| s.drivable())
+        {
             heading = align(heading, h.align_angle, 1.0 - (-h.align * speed.abs() * dt).exp());
         }
-        let centre = pivot(c.pos.xz(), c.heading, heading, h.rear_axle);
-        let vel = forward(heading) * speed + right(heading) * slide;
+        let centre = pivot(c.pos.xz(), c.heading, heading, if handbrake { h.rear_axle - h.wheelbase } else { h.rear_axle });
+        // gripping wheels take the speed round with the car; locked ones keep sliding the way
+        // the car was going (the grip above slowly pulls it round)
+        let vel = if handbrake { fwd * speed + side * slide } else { forward(heading) * speed + right(heading) * slide };
+        let yaw = (heading - c.heading) / dt;
         let next = centre + vel * dt;
 
         if next != c.pos.xz() || heading != c.heading {
@@ -265,6 +308,9 @@ fn drive(
             c.pos.y = settle(c.pos.y, floor, dt);
         }
         *t = sprite::transform(c.pos, c.heading, 0.04);
+        if let Some(mut tyres) = tyres {
+            (tyres.slide, tyres.corner, tyres.braking) = (c.vel.dot(right(c.heading)).abs(), (speed * yaw).abs(), speed > 0.1 && throttle < 0.0);
+        }
         if map.map.water_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step) {
             commands.entity(e).insert(Sinking(0.0));
         }
@@ -368,11 +414,66 @@ mod app_tests {
     #[test]
     fn not_steering_on_a_road_lines_up() {
         let small = 10f32.to_radians();
-        assert!(run(Surface::Road, None, true, small, 240).0.abs() < 0.01, "10 degrees off: back in line");
+        assert!(run(Surface::Road, None, true, small, 60).0.abs() < 0.005, "10 degrees off: back in line within a second");
+        let wide = 30f32.to_radians();
+        assert!(run(Surface::Road, None, true, wide, 60).0.abs() < 0.01, "30 degrees off: back in line too");
         let turned = 40f32.to_radians();
-        assert_eq!(run(Surface::Road, None, true, turned, 240).0, turned, "40 degrees: a real turn, kept");
-        assert_eq!(run(Surface::Ground, None, true, small, 240).0, small, "off-road: free");
-        assert_eq!(run(Surface::Road, None, false, small, 240).0, small, "AI cars: not aligned");
+        assert_eq!(run(Surface::Road, None, true, turned, 60).0, turned, "40 degrees: a real turn, kept");
+        assert_eq!(run(Surface::Ground, None, true, small, 60).0, small, "off-road: free");
+        assert_eq!(run(Surface::Road, None, false, small, 60).0, small, "AI cars: not aligned");
+        handbrake_swings_the_car_round_and_drive_align_lets_it();
+    }
+
+    /// The player's car at (10.5, 10.5) on 20 x 20 cells of road, heading `heading` at `vel`
+    /// (world), `keys` held for `frames` frames; the car and its tyres after.
+    fn skid(keys: &[KeyCode], heading: f32, vel: Vec2, frames: u32) -> (f32, f32, Tyres) {
+        let mut map = Map::default();
+        for x in 0..20 {
+            for z in 0..20 {
+                map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Road, flow: 0 });
+            }
+        }
+        let defs = Defs::load(crate::defs::DEFS_DIR).unwrap();
+        let tyres = Tyres::new(defs.vehicle("car_red"));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(defs)
+            .insert_resource(MapRes { map, generation: 0 })
+            .init_resource::<Driving>()
+            .add_message::<Knocked>()
+            .add_systems(Update, drive);
+        let mut car = car_at(10.5, 10.5, heading);
+        car.vel = vel;
+        let e = app.world_mut().spawn((car, tyres, Transform::default())).id();
+        app.world_mut().resource_mut::<Driving>().0 = Some(e);
+        app.update(); // the first frame has no time step
+        keys.iter().for_each(|&k| app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(k));
+        for _ in 0..frames {
+            app.update();
+        }
+        let c = app.world().get::<Car>(e).unwrap();
+        (c.heading, c.speed(), *app.world().get::<Tyres>(e).unwrap())
+    }
+
+    /// Part of `not_steering_on_a_road_lines_up` (one test process, within the test budget).
+    fn handbrake_swings_the_car_round_and_drive_align_lets_it() {
+        let top = car_at(0.0, 0.0, 0.0).handling.max_speed;
+        let north = Vec2::new(0.0, -top);
+        let (normal, normal_speed, grip) = skid(&[KeyCode::ArrowRight], 0.0, north, 30);
+        let (turned, speed, sliding) = skid(&[KeyCode::ArrowRight, HANDBRAKE_KEY], 0.0, north, 30);
+        assert!(turned > normal * 1.3, "half a second: handbrake {turned:.2} rad, normal {normal:.2}");
+        assert!(speed < normal_speed, "the handbrake slows it ({speed:.2} vs {normal_speed:.2})");
+        assert!(sliding.slide > 0.5 && grip.slide < 0.05, "sliding {:.2}, gripping {:.2}", sliding.slide, grip.slide);
+        // no steering, 10 degrees off the road's direction: drive-align leaves a skid alone
+        let off = 10f32.to_radians();
+        let (held, ..) = skid(&[HANDBRAKE_KEY], off, forward(off) * top, 30);
+        assert!((held - off).abs() < 1e-4, "handbrake held: {held:.3}");
+        let (slid, ..) = skid(&[], off, forward(off) * top + right(off) * 1.0, 1);
+        assert!((slid - off).abs() < 1e-4, "sliding sideways: {slid:.3}");
+        let (free, ..) = skid(&[], off, forward(off) * top, 1);
+        assert!(free < off, "gripping: aligns");
     }
 
     #[test]

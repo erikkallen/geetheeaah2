@@ -10,9 +10,9 @@ use bevy::prelude::*;
 /// height cells show top to bottom: ~5 on foot.
 const WALK_HEIGHT: f32 = 6.0;
 /// Over a car standing still, and how much higher per cell/s of speed: a car at its top speed
-/// (3.5) sees ~4 cells ahead, a sports car (5.5) ~5, about a second of driving.
+/// (1.75) sees ~4 cells ahead, a sports car (2.75) ~5, about two seconds of driving.
 const DRIVE_HEIGHT: f32 = 7.0;
-const ZOOM_PER_SPEED: f32 = 1.0;
+const ZOOM_PER_SPEED: f32 = 2.0;
 
 pub struct CameraPlugin;
 

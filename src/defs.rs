@@ -48,6 +48,10 @@ pub struct Handling {
     /// How fast sideways sliding dies out; `handbrake_grip` while the handbrake is on.
     pub grip: f32,
     pub handbrake_grip: f32,
+    /// With the handbrake on, the back wheels lock: the car turns this many times as fast as
+    /// it would steering normally (the tail swings out) and slows by `handbrake_brake` cells/s².
+    pub handbrake_turn: f32,
+    pub handbrake_brake: f32,
     /// Collision height and the highest step it drives up.
     pub height: f32,
     pub step: f32,
@@ -92,7 +96,6 @@ pub struct Parts {
     /// y of the front and the rear axle (the middle of a group of axles).
     pub axles: [f32; 2],
     /// Between the left and right wheels' middles (0 for a motorbike).
-    #[allow(dead_code)] // ponytail: nothing reads it yet; for skid marks or wheel sprites
     pub track: f32,
 }
 

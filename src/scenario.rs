@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 10] = [
+const SCENARIOS: [&str; 11] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -54,6 +54,8 @@ const SCENARIOS: [&str; 10] = [
     // a parked taxi beside the player with its alarm going: only its headlights and indicators
     // glow orange (screenshot), the car itself keeps its colours
     "alarm",
+    // a handbrake turn on the road: fresh tyre marks behind the car (screenshot)
+    "skid",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -65,6 +67,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("perf-town", "town"),
     ("character", "plain"),
     ("alarm", "plain"),
+    ("skid", "plain"),
 ];
 
 #[derive(Resource)]
@@ -139,6 +142,7 @@ impl Plugin for ScenarioPlugin {
                     decorations_map.run_if(is("decorations-map")),
                     eight_bit.run_if(is("8bit")),
                     alarm.run_if(is("alarm")),
+                    skid.run_if(is("skid")),
                     wrap_up,
                 )
                     .chain()
@@ -286,6 +290,47 @@ fn alarm(
     if (loaded && lit > 0 && close) || scenario.clock(&time) > SETTLE {
         let t = scenario.clock(&time);
         scenario.finish(&time, lit > 0, format!("{lit} lamps lit after {t:.1} s"));
+    }
+}
+
+/// A sports car flat out east along the road, 0.8 s of handbrake and full right, then the
+/// brakes; done once it has nearly stopped and the textures are loaded.
+fn skid(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut driving: ResMut<crate::common::Driving>,
+    mut cars: Query<&mut Car>,
+    marks: Res<crate::tracks::Marks>,
+    assets: Res<AssetServer>,
+    mut car: Local<Option<(Entity, f32)>>,
+) {
+    let Some((e, at)) = *car else {
+        let spawn = crate::map::CarSpawn { pos: [5.5, 1.0, 16.5], angle: std::f32::consts::FRAC_PI_2, sprite: "car_sport".into(), parked: true, driver: false };
+        *car = Some((crate::vehicles::spawn_car(&mut commands, spawn), scenario.clock(&time)));
+        return;
+    };
+    let t = scenario.clock(&time) - at;
+    let Ok(mut c) = cars.get_mut(e) else { return };
+    if driving.0.is_none() {
+        driving.0 = Some(e);
+        c.vel = crate::common::forward(c.heading) * c.handling.max_speed;
+        keys.press(KeyCode::ArrowUp);
+    } else if t > 0.5 && t < 1.3 {
+        keys.release(KeyCode::ArrowUp);
+        keys.press(KeyCode::ArrowRight);
+        keys.press(crate::vehicles::HANDBRAKE_KEY);
+    } else if t >= 1.3 {
+        keys.release_all();
+        if c.speed() > 0.3 {
+            keys.press(KeyCode::ArrowDown);
+        }
+        let loaded = ["textures/car_sport.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p)));
+        if (loaded && c.speed().abs() < 0.3) || t > SETTLE {
+            let n = marks.marks.len();
+            scenario.finish(&time, n > 0, format!("{n} tyre marks after the handbrake turn"));
+        }
     }
 }
 
