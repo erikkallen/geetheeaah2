@@ -1686,7 +1686,7 @@ fn crash_damage(
     let def = defs.vehicle("car_red");
     // facing east, its bumper just short of the building's west wall (x = 24)
     let start = |back: f32| Vec3::new(24.0 - def.hitbox[1] / 2.0 - back, 1.0, 14.5);
-    let hard = (def.damage.min_crash_speed * 1.5).min(def.handling.max_speed);
+    let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
     if test.step == 0 {
         // the player well away from the blast, looking on
         player.pos = Vec3::new(21.5, 1.0, 15.5);
@@ -1720,7 +1720,7 @@ fn crash_damage(
             if rams == 5 {
                 commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-small.png"));
             }
-            push(&mut c, hard, 1.0);
+            push(&mut c, hard, 0.3);
             (test.step, test.since) = (n + 1, t);
         }
         8 if since > 0.5 => {
