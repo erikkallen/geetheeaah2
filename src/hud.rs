@@ -34,10 +34,10 @@ const MAX_STARS: u32 = 5;
 const STAR_SIZE: f32 = 34.0;
 const STAR_ON: Color = Color::srgb(1.0, 0.85, 0.1);
 const STAR_OFF: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
-/// Map units per second to the km/h on the speedometer. Not physics: a car is half a cell long
-/// (~4.5 m), which would make an ordinary car's 7 units/s over 200 km/h; 15 makes it ~105 km/h
-/// and a sports car ~165, which feels right for a city.
-const KMH_PER_UNIT: f32 = 15.0;
+/// Map units per second to the km/h on the speedometer. A car is half a cell long (~4.5 m), so a
+/// cell is ~8 m and 1 unit/s ~30 km/h: an ordinary car's 3.5 units/s reads 105 km/h, a sports
+/// car's 5.5 about 165.
+const KMH_PER_UNIT: f32 = 30.0;
 /// How long "WASTED" stays on screen, seconds.
 const MESSAGE_SECS: f32 = 3.0;
 const MESSAGE_SIZE: f32 = 96.0;
@@ -340,8 +340,8 @@ mod tests {
 
     #[test]
     fn speedometer() {
-        assert_eq!(kmh(7.0), 105);
-        assert_eq!(kmh(-2.0), 30, "reversing reads positive");
+        assert_eq!(kmh(3.5), 105);
+        assert_eq!(kmh(-1.0), 30, "reversing reads positive");
         assert_eq!(weapon_text(&Weapon { kind: "pistol".into(), ammo: 12 }), "PISTOL 12");
         assert_eq!(money_text(0), "$ 0");
         assert_eq!(money_text(950), "$ 950");

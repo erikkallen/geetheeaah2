@@ -84,8 +84,8 @@ const EXIT_SPEED: f32 = 1.0;
 const STALL_PROGRESS: f32 = 0.5;
 const STALLED_SECS: f32 = 3.0;
 const STALLED_RANGE: f32 = 10.0;
-/// Officers on foot: a bit slower than you running, faster than walking.
-const OFFICER_SPEED: f32 = WALK_SPEED * 1.4;
+/// Officers on foot: as fast as you walk, so only running gets you away.
+const OFFICER_SPEED: f32 = WALK_SPEED;
 /// Punches to knock one out for good (bullets and cars kill at once).
 const OFFICER_HEALTH: f32 = 5.0 * crate::melee::PUNCH_DAMAGE;
 /// An officer this close to you on foot (feet to feet, same level) for `BUST_ON_FOOT_SECS` busts you.

@@ -40,8 +40,9 @@ const DOWN_TIME: (f32, f32) = (3.0, 5.0);
 /// A car going faster than this kills whoever it hits.
 const RUN_OVER_SPEED: f32 = 1.0;
 const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
-/// Running away: much faster than strolling (the walk cycle speeds up with it).
-const PANIC_SPEED: f32 = PEDESTRIAN_SPEED * 2.5;
+/// Running away: a bit slower than the player runs, so you can catch them (the walk cycle
+/// speeds up with it).
+const PANIC_SPEED: f32 = crate::common::RUN_SPEED * 0.9;
 /// How long a panic lasts, seconds (random in between).
 const PANIC_TIME: (f32, f32) = (4.0, 8.0);
 /// A shot is heard this far from the shooter (cells).

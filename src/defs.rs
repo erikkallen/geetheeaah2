@@ -18,11 +18,17 @@ use std::collections::BTreeMap;
 
 pub const DEFS_DIR: &str = "assets/defs";
 
-/// Arcade driving model; see `drive` in play.rs for how each number is used.
+/// Arcade driving model; see `drive` in vehicles.rs for how each number is used. Speeds are
+/// cells per second (a car is 0.5 cells, so ~8 m a cell; the player walks 0.8, runs 1.5),
+/// accelerations cells per second squared.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct Handling {
+    /// Top speed. Keep police (police.json) between an ordinary car and the sports car, so a
+    /// fast car can outrun them. The HUD shows it times 30 as km/h.
     pub max_speed: f32,
     pub reverse_speed: f32,
+    /// Throttle. Drag slows the car by `drag` x speed, so `accel / drag` must stay well above
+    /// `max_speed` or it never gets there (0 to top: ~2.4 s for a car, ~4.4 s for a truck).
     pub accel: f32,
     pub brake: f32,
     pub drag: f32,
@@ -289,10 +295,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn police_cars_between_ordinary_and_fastest() {
+        let d = Defs::load(DEFS_DIR).unwrap();
+        let top = |k: &str| d.vehicles[k].handling.max_speed;
+        assert!(top("car") < top("police") && top("police") < top("sports"), "a sports car outruns the police, a car doesn't");
+        assert!(top("old") < top("car") && top("truck") < top("car") && top("car") < top("motorbike"));
+        for (k, v) in &d.vehicles {
+            assert!(v.handling.accel / v.handling.drag > v.handling.max_speed * 1.1, "{k} never reaches its top speed");
+        }
+    }
+
+    #[test]
     fn shipped_defs_load_and_inherit() {
         let d = Defs::load(DEFS_DIR).unwrap();
         let (car, sports) = (&d.vehicles["car"], &d.vehicles["sports"]);
-        assert_eq!(sports.handling.max_speed, 11.0); // overridden
+        assert_ne!(sports.handling.max_speed, car.handling.max_speed); // overridden
         assert_eq!(sports.handling.wheelbase, car.handling.wheelbase); // inherited inside `handling`
         assert_eq!(d.vehicle("truck_blue").size, [0.3125, 0.75]);
         assert_eq!(d.vehicle("no_such_sprite").sprites, car.sprites);
