@@ -1,7 +1,7 @@
 //! Cars: crashing, knocking things over, carjacking.
 
 use super::*;
-use crate::common::{Car, Driver, Driving, Pedestrian, Wanted, right};
+use crate::common::{Car, Driver, Driving, Pedestrian, Wanted, forward, right};
 use crate::damage::{KnockedOver, VehicleDamage, Wreck};
 use crate::defs::Defs;
 use crate::pedestrians::{Down, Panic};
@@ -142,4 +142,25 @@ fn carjacking_and_not_a_police_car() {
     assert!(out, "the crew didn't get out");
     assert_eq!(game.res::<Driving>().0, None, "the player got into a police car");
     assert!(game.res::<Wanted>().level >= 1, "not wanted for trying");
+}
+
+/// A car on a long road with no junction before the edge of the simulated area turns round
+/// there instead of driving out and freezing (the area: x -16..32 around the player at x 5).
+#[test]
+fn traffic_turns_round_at_the_edge_of_the_simulated_area() {
+    let mut game = Game::build(maps::strip(60), SpawnSettings::none(), |app| {
+        app.add_plugins(crate::sim_area::SimAreaPlugin);
+    });
+    game.place(Vec3::new(5.5, 1.0, 0.5));
+    let car = game.car("car_red", Vec3::new(27.5, 1.0, 2.7), EAST, false);
+    let mut furthest = 0.0f32;
+    // done once it faces west-ish, near the edge
+    let turned = game.until(12.0, |g| {
+        let c = g.get::<Car>(car);
+        furthest = furthest.max(c.pos.x);
+        assert!(!g.has::<crate::sim_area::Frozen>(car), "frozen at x {}", c.pos.x);
+        furthest > 29.0 && forward(c.heading).x < -0.5
+    });
+    assert!(turned, "didn't turn round: furthest x {furthest}, heading {}", game.get::<Car>(car).heading);
+    assert!(furthest < 32.0, "drove out of the area to x {furthest}");
 }

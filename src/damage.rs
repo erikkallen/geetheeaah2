@@ -326,12 +326,35 @@ fn absorb(armor: &mut Armor, amount: f32) -> f32 {
 /// Every `Damage` event comes off its target's armor first (if it wears any), then its health.
 /// What 0 health means is up to the target's owner (pedestrians die, the player respawns, cars
 /// burn and explode).
-fn apply_damage(mut events: MessageReader<Damage>, mut health: Query<(&mut Health, Option<&mut Armor>)>) {
+fn apply_damage(
+    mut commands: Commands,
+    driving: Res<Driving>,
+    mut events: MessageReader<Damage>,
+    mut health: Query<(&mut Health, Option<&mut Armor>)>,
+    player: Query<Entity, With<Player>>,
+    hurt: Query<&HurtBy, With<Wreck>>,
+) {
     for d in events.read() {
         if let Ok((mut h, armor)) = health.get_mut(d.target) {
             let amount = armor.map_or(d.amount, |mut a| absorb(&mut a, d.amount));
             h.hp = (h.hp - amount).max(0.0);
+            if let Some(by) = d.source.map(|s| culprit(s, driving.0, player.single().ok(), |car| hurt.get(car).ok().map(|h| h.0))) {
+                commands.entity(d.target).insert(HurtBy(by));
+            }
         }
+    }
+}
+
+/// Who last hurt this (see `culprit`); pedestrians.rs sends it as `Died::source`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct HurtBy(pub Entity);
+
+/// Who is to blame for damage from `source`: the player for the car they drive, and for a car
+/// that blows up after they hurt it (`car_hurt_by`, for wrecks); otherwise the source itself.
+fn culprit(source: Entity, driven: Option<Entity>, player: Option<Entity>, car_hurt_by: impl Fn(Entity) -> Option<Entity>) -> Entity {
+    match player {
+        Some(p) if driven == Some(source) => p,
+        _ => car_hurt_by(source).unwrap_or(source),
     }
 }
 
@@ -470,6 +493,16 @@ fn stand_up(mut list: ResMut<KnockedOver>, mut map: ResMut<MapRes>, mut sprites:
 mod tests {
     use super::*;
     use crate::defs::{DEFS_DIR, Defs};
+
+    #[test]
+    fn the_player_is_to_blame_for_their_car_and_the_cars_they_blew_up() {
+        let mut w = World::new();
+        let [player, car, other, cop] = [(); 4].map(|_| w.spawn_empty().id());
+        assert_eq!(culprit(car, Some(car), Some(player), |_| None), player, "run over");
+        assert_eq!(culprit(other, Some(car), Some(player), |_| None), other, "someone else's car");
+        assert_eq!(culprit(other, None, Some(player), |c| (c == other).then_some(player)), player, "a car the player blew up");
+        assert_eq!(culprit(cop, None, Some(player), |_| None), cop, "shot by a cop");
+    }
 
     #[test]
     fn armor_takes_damage_first() {

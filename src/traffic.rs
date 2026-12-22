@@ -163,31 +163,37 @@ fn corner_speed(h: &Handling, radius: f32) -> f32 {
 /// Which way to leave road `cell` when coming in going `came`: one of its exits at random
 /// (straight on, left or right), back the way it came only at a dead end. Not out of the
 /// simulation `area` while there is another way (sim_area.rs: no traffic comes in from out
-/// there).
+/// there); with no other way, it turns round just before the edge (`EDGE_TURN`) rather than
+/// drive out and freeze there.
 // ponytail: roads on one level only; ramps between road levels need neighbours at +-1
 fn choose(map: &Map, cell: IVec3, came: Dir, area: Option<&SimArea>, rng: &mut Rng) -> Option<Dir> {
     let back = came.rotated(2);
     let exits = map.exits(cell);
     let options: Vec<Dir> = exits.iter().copied().filter(|&d| d != back).collect();
-    let staying: Vec<Dir> = options.iter().copied().filter(|&d| area.is_none_or(|a| !leads_out(map, a, cell, d))).collect();
-    let options = if staying.is_empty() { options } else { staying };
+    let out = |d: Dir| area.and_then(|a| leads_out(map, a, cell, d));
+    let staying: Vec<Dir> = options.iter().copied().filter(|&d| out(d).is_none()).collect();
+    let at_edge = options.iter().all(|&d| out(d).is_some_and(|n| n <= EDGE_TURN));
+    let options = if !staying.is_empty() { staying } else if at_edge { Vec::new() } else { options };
     if options.is_empty() { exits.contains(&back).then_some(back) } else { Some(options[rng.pick(options.len())]) }
 }
 
-/// Whether the road from `cell` going `d` leaves `area` before it comes to a junction.
-// ponytail: a road that leaves with no junction before the edge still takes cars out (they
-// freeze there); turn them round at the edge if the area thins out
-fn leads_out(map: &Map, area: &SimArea, mut cell: IVec3, mut d: Dir) -> bool {
-    for _ in 0..crate::map::CHUNK {
+/// Every way on leaves the simulation area this many cells (or fewer) past a cell: turn round
+/// there.
+const EDGE_TURN: usize = 1;
+
+/// How many road cells past `cell` going `d` the road leaves `area` (0: the next cell is out),
+/// if it does before it comes to a junction.
+fn leads_out(map: &Map, area: &SimArea, mut cell: IVec3, mut d: Dir) -> Option<usize> {
+    for n in 0..crate::map::CHUNK as usize {
         cell += d.step();
         if !area.contains_cell(cell.x, cell.z) {
-            return true;
+            return Some(n);
         }
         let ahead: Vec<Dir> = map.exits(cell).into_iter().filter(|&e| e != d.rotated(2)).collect();
-        let [only] = ahead[..] else { return false };
+        let [only] = ahead[..] else { return None };
         d = only;
     }
-    false
+    None
 }
 
 /// Points along the lanes, every `SAMPLE`, each with the top speed there and the distance
@@ -237,7 +243,9 @@ impl Path {
     /// `-LANE` when passing), joined by arcs where it turns. Starts a cell before the route's
     /// first cell, since a turn's arc may begin there.
     fn new(came: Dir, route: &VecDeque<(IVec3, Dir)>, h: &Handling, lane: f32) -> Path {
-        let mut path = Path::default();
+        // ponytail: room for a straight route without growing; arcs may still grow it
+        let n = (route.len() + 2) * (1.0 / SAMPLE) as usize;
+        let mut path = Path { pts: Vec::with_capacity(n), limit: Vec::with_capacity(n), s: Vec::with_capacity(n) };
         let Some(&(first, _)) = route.front() else { return path };
         let cruise = CRUISE_SPEED.min(h.max_speed);
         path.push(centre(first) - forward(heading_of(came)) * 1.5 + right(heading_of(came)) * lane, cruise);
@@ -312,8 +320,9 @@ impl Path {
     /// The point between `from` and `to` along the path closest to `p`, if within `width`:
     /// its distance along the path and the direction there.
     fn beside(&self, p: Vec2, from: f32, to: f32, width: f32) -> Option<(f32, Vec2)> {
-        (0..self.pts.len())
-            .filter(|&i| self.s[i] >= from && self.s[i] <= to)
+        // `s` only grows along the path: the points from `from` to `to` are one run
+        let (lo, hi) = (self.s.partition_point(|&x| x < from), self.s.partition_point(|&x| x <= to));
+        (lo..hi)
             .map(|i| (i, self.pts[i].distance(p)))
             .filter(|&(_, d)| d < width)
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -751,12 +760,15 @@ mod tests {
         let area = SimArea { centre: IVec2::ZERO, chunks: 1, active: (0, 0) };
         let mut rng = Rng(1);
         let at = IVec3::new(20, 0, 4);
-        assert!(leads_out(&map, &area, at, Dir::East) && !leads_out(&map, &area, at, Dir::South));
+        assert_eq!((leads_out(&map, &area, at, Dir::East), leads_out(&map, &area, at, Dir::South)), (Some(11), None));
         for _ in 0..30 {
             assert_eq!(choose(&map, at, Dir::East, Some(&area), &mut rng), Some(Dir::South));
         }
-        // no other way: out it goes
+        // no other way: on it goes, and turns round just before the edge
         assert_eq!(choose(&map, IVec3::new(10, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
+        assert_eq!(choose(&map, IVec3::new(29, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
+        assert_eq!(choose(&map, IVec3::new(30, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
+        assert_eq!(choose(&map, IVec3::new(31, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
     }
 
     #[test]
@@ -854,11 +866,15 @@ mod tests {
         (police.handling, police.half) = (def.handling, Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0);
         cars.push(app.world_mut().spawn((CarAi::new(police.pos, 0.0), police, crate::police::Police::default(), Transform::default())).id());
         let map = app.world().resource::<MapRes>().map.clone();
+        // worked out once: the loop below asks for every car, every frame
+        let junctions: std::collections::HashSet<IVec3> = map.blocks.keys().map(|&k| IVec3::from(k)).filter(|&c| is_junction(&map, c)).collect();
+        let is_junction = |_: &Map, c: IVec3| junctions.contains(&c);
         // per car: the junction it is in, coming from; where it last moved off from, and when
         let mut entered: Vec<Option<(IVec3, Dir)>> = vec![None; cars.len()];
         let mut since: Vec<(Vec2, f32)> = vec![(Vec2::NAN, 0.0); cars.len()];
         let (mut exits, mut in_lane, mut on_straights, mut wrong_side, mut longest_stop) = ([0; 4], 0, 0, 0, 0.0f32);
-        let frames = 40 * FPS as usize;
+        // twice the longest stop allowed, plenty for every kind of exit (was 40 s: 2,500 M instructions)
+        let frames = 16 * FPS as usize;
         for frame in 0..frames {
             app.update();
             let t = frame as f32 / FPS;
