@@ -14,6 +14,7 @@ mod ambulance;
 mod ambulance_job;
 mod character;
 mod crowds;
+mod daynight;
 mod garage;
 mod hints;
 mod hud;
