@@ -28,8 +28,8 @@ pub const CALLS: &[&str] = &[
     // waits
     "dialog", "wait_frame", "wait_goto", "wait_steal", "wait_deliver", "wait_kill", "wait_wanted", "wait_stop", "wait_pick_up",
     // the rest return at once
-    "objective", "target", "timer", "time_left", "reward", "unlock", "fail", "passed", "stay_in_car", "let_out",
-    "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "spawn_car", "spawn_person", "defs",
+    "objective", "target", "timer", "time_left", "reward", "unlock", "fail", "passed", "stay_in_car", "let_out", "drop_off", "crash_costs",
+    "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
 ];
 
 const PRELUDE: &str = r#"

@@ -121,8 +121,8 @@ pub enum Wait {
     Wanted(u32),
     /// Stop the mission's car within `radius` of `at`.
     Stop { at: Vec3, radius: f32 },
-    /// Stop the mission's car within `radius` of `person`; they get in.
-    PickUp { person: Entity, radius: f32 },
+    /// Stop the mission's car within `radius` of one of `people`; they get in.
+    PickUp { people: Vec<Entity>, radius: f32 },
 }
 
 /// What a car is worth to a steal wait, `None`: it doesn't count. `kind`: its vehicle kind,
@@ -163,6 +163,10 @@ pub struct Run {
     pub passengers: u32,
     /// Kills counted for the kill wait on.
     pub kills: u32,
+    /// `crash_costs`: seconds off the timer per crash of the mission's car...
+    pub crash_cost: f32,
+    /// ...counted from its crashes so far.
+    pub crashes: u32,
     /// Money paid since the last MISSION PASSED.
     pub earned: u32,
     /// Ends it at the next frame, without a banner (taxi duty off).
@@ -188,8 +192,12 @@ pub struct Seen {
     pub car_lost: bool,
     /// At the place (goto, stop, pick up), or in the mission's car in the garage (deliver).
     pub arrived: bool,
-    /// The person to pick up is dead or gone.
+    /// One of the people to pick up is dead or gone.
     pub person_lost: bool,
+    /// The one of them the mission's car stopped by (pick up).
+    pub picked: Option<usize>,
+    /// The mission's car's crashes so far (damage.rs).
+    pub crashes: u32,
     pub kills: u32,
     pub wanted: u32,
     /// Driving the mission's car.
@@ -204,8 +212,8 @@ pub enum Reply {
     Car(Entity, u32),
     /// What the delivered car was worth.
     Value(u32),
-    /// Picked up (`false`: the person died first).
-    Aboard(bool),
+    /// Which one was picked up (`None`: one of them died first).
+    Aboard(Option<usize>),
     /// The frame's seconds.
     Seconds(f32),
 }
@@ -225,8 +233,9 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
     if run.car.is_some() && seen.car_lost {
         return Progress::Failed("The car was destroyed".into());
     }
+    let crashes = seen.crashes.saturating_sub(std::mem::replace(&mut run.crashes, seen.crashes));
     if let Some(t) = &mut run.time_left {
-        *t -= seen.dt;
+        *t -= seen.dt + run.crash_cost * crashes as f32;
         if *t <= 0.0 {
             return Progress::Failed("Out of time".into());
         }
@@ -248,10 +257,10 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
         Wait::Deliver { .. } => seen.arrived.then(|| run.car.take()).flatten().map(|(_, value)| Reply::Value(value)),
         Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Nothing),
         Wait::Wanted(level) => (seen.wanted <= *level).then_some(Reply::Nothing),
-        Wait::PickUp { .. } if seen.person_lost => Some(Reply::Aboard(false)),
-        Wait::PickUp { .. } => seen.arrived.then(|| {
+        Wait::PickUp { .. } if seen.person_lost => Some(Reply::Aboard(None)),
+        Wait::PickUp { .. } => seen.picked.map(|i| {
             run.passengers += 1;
-            Reply::Aboard(true)
+            Reply::Aboard(Some(i))
         }),
     };
     match reply {
@@ -328,6 +337,10 @@ pub struct Waiting {
     wave: Entity,
 }
 
+/// A person a script spawned lying hurt (`spawn_patient`): down until no mission is on.
+#[derive(Component)]
+pub struct Patient;
+
 /// A car or person, as scripts see them.
 #[derive(Clone, Copy, Debug)]
 pub struct Ent(pub Entity);
@@ -365,7 +378,7 @@ impl Plugin for MissionsPlugin {
                 (m.run, m.answered) = (None, None);
                 *g = Guidance::default();
             })
-            .add_systems(Update, hold_waiting.in_set(Stage::Combat))
+            .add_systems(Update, (hold_waiting, release_patients).in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
             .add_systems(Update, ring.in_set(Stage::Presentation));
     }
@@ -440,6 +453,24 @@ fn hold_waiting(
     }
 }
 
+/// Patients nobody picked up get up once no mission is on.
+fn release_patients(mut commands: Commands, missions: Res<Missions>, mut people: Query<(Entity, &mut crate::pedestrians::Down), With<Patient>>) {
+    if missions.run.is_some() {
+        return;
+    }
+    for (e, mut down) in &mut people {
+        down.left = 0.0;
+        commands.entity(e).remove::<Patient>();
+    }
+}
+
+/// The road cell centre nearest `at` within `cells`, on its level: where a car stops for it.
+fn road_near(map: &crate::map::Map, at: Vec3, cells: i32) -> Option<Vec3> {
+    let (x, y, z) = (at.x.floor() as i32, (at.y - 0.5).floor() as i32, at.z.floor() as i32);
+    let near = (-cells..=cells).flat_map(|dx| (-cells..=cells).map(move |dz| IVec3::new(x + dx, y, z + dz)));
+    near.filter(|&c| map.is_road(c)).map(|c| c.as_vec3() + Vec3::new(0.5, 1.0, 0.5)).min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
+}
+
 /// The vehicle kind of a car, from its texture.
 fn kind_of<'a>(defs: &'a Defs, assets: &AssetServer, materials: &Assets<StandardMaterial>, m: &MeshMaterial3d<StandardMaterial>) -> Option<&'a str> {
     let texture = materials.get(&m.0)?.base_color_texture.as_ref()?;
@@ -492,6 +523,8 @@ struct Ctx<'w, 's> {
     player: Single<'w, 's, (Entity, &'static mut Player, Option<&'static mut Visibility>)>,
     cars: Query<'w, 's, (Entity, &'static Car, &'static MeshMaterial3d<StandardMaterial>, Option<&'static CarUpgrades>, Has<Police>), Without<Wreck>>,
     people: Query<'w, 's, (&'static Pedestrian, Has<Officer>, Has<Dead>, Option<&'static Waiting>)>,
+    damage: Query<'w, 's, &'static crate::damage::VehicleDamage>,
+    shops: Option<Res<'w, crate::shops::ShopDefs>>,
     died: MessageReader<'w, 's, Died>,
     busted: MessageReader<'w, 's, Busted>,
 }
@@ -587,10 +620,7 @@ impl Ctx<'_, '_> {
         let (arrived, person_lost) = match *wait {
             Wait::Goto { at: p, radius } => (p.distance(at) < radius, false),
             Wait::Stop { at, radius } => (self.stopped_near(run, at, radius), false),
-            Wait::PickUp { person, radius } => match self.people.get(person) {
-                Ok((p, _, false, _)) => (self.stopped_near(run, p.pos, radius), false),
-                _ => (false, true),
-            },
+            Wait::PickUp { ref people, .. } => (false, people.iter().any(|&p| !matches!(self.people.get(p), Ok((_, _, false, _))))),
             Wait::Deliver { at: place } => (
                 run.car.and_then(|(e, _)| self.cars.get(e).ok()).is_some_and(|(e, c, ..)| {
                     let on_garage = self.map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, c.handling.height, c.handling.step) == Some(Surface::Garage);
@@ -599,6 +629,10 @@ impl Ctx<'_, '_> {
                 false,
             ),
             _ => (false, false),
+        };
+        let picked = match wait {
+            Wait::PickUp { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.stopped_near(run, p.pos, *radius))),
+            _ => None,
         };
         let kills = match wait {
             // only the player's kills count
@@ -619,6 +653,8 @@ impl Ctx<'_, '_> {
             car_lost: run.car.is_some() && self.mission_car(run).is_none(),
             arrived,
             person_lost,
+            picked,
+            crashes: self.crashes(run),
             kills,
             wanted: self.wanted.level,
             in_car: self.driving.0.is_some() && self.driving.0 == run.car.map(|c| c.0),
@@ -643,14 +679,15 @@ impl Ctx<'_, '_> {
                 }
                 value.into_lua_multi(lua)
             }
-            (&Wait::PickUp { person, .. }, Reply::Aboard(aboard)) => {
-                if aboard {
+            (Wait::PickUp { people, .. }, Reply::Aboard(picked)) => {
+                if let Some(person) = picked.map(|i| people[i]) {
                     if let Ok((.., Some(w))) = self.people.get(person) {
                         self.commands.entity(w.wave).try_despawn();
                     }
                     self.commands.entity(person).try_despawn();
                 }
-                aboard.into_lua_multi(lua)
+                // 1-based, for the script's list
+                picked.map(|i| i + 1).into_lua_multi(lua)
             }
             (_, Reply::Seconds(dt)) => dt.into_lua_multi(lua),
             _ => Ok(MultiValue::new()),
@@ -746,7 +783,15 @@ impl Ctx<'_, '_> {
                 if name == "wait_stop" {
                     wait(Wait::Stop { at: v3(lua.unpack(what)?), radius })
                 } else {
-                    wait(Wait::PickUp { person: Ent::from_lua(what, lua)?.0, radius })
+                    // one person, or a list of them (any of them, the index picked is returned)
+                    let people: Vec<Entity> = match what {
+                        Value::Table(t) => t.sequence_values::<Ent>().map(|e| e.map(|e| e.0)).collect::<mlua::Result<_>>()?,
+                        v => vec![Ent::from_lua(v, lua)?.0],
+                    };
+                    if people.is_empty() {
+                        return Err(mlua::Error::runtime("pick up whom? an empty list"));
+                    }
+                    wait(Wait::PickUp { people, radius })
                 }
             }
             "objective" => {
@@ -794,6 +839,27 @@ impl Ctx<'_, '_> {
             "let_out" => {
                 self.let_out(run);
                 none()
+            }
+            "drop_off" => ret(std::mem::take(&mut run.passengers).into_lua(lua)?),
+            "crash_costs" => {
+                if run.car.is_none() {
+                    return Err(mlua::Error::runtime("no mission car to crash"));
+                }
+                run.crash_cost = lua.unpack_multi::<Option<f32>>(args)?.unwrap_or(0.0);
+                run.crashes = self.crashes(run);
+                none()
+            }
+            "hospital" => {
+                let map = &self.map.map;
+                let at = self.shops.as_ref().and_then(|s| s.hospital(map)).map(|(at, _)| road_near(map, at, 4).unwrap_or(at));
+                ret(at.map(vector).into_lua(lua)?)
+            }
+            "spawn_patient" => {
+                let (at, heading): (mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
+                let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, v3(at), heading.unwrap_or(0.0));
+                crate::pedestrians::lie_down(&mut self.commands, e);
+                self.commands.entity(e).insert(Patient);
+                ret(Ent(e).into_lua(lua)?)
             }
             "player_name" => ret(self.look.name.as_str().into_lua(lua)?),
             "player_pos" => ret(Value::Vector(vector(self.at()))),
@@ -847,6 +913,11 @@ impl Ctx<'_, '_> {
         self.map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect()
     }
 
+    /// The mission's car's crashes so far.
+    fn crashes(&self, run: &Run) -> u32 {
+        run.car.and_then(|(e, _)| self.damage.get(e).ok()).map_or(0, |d| d.hits())
+    }
+
     /// The MISSION PASSED line: the money earned since the last one.
     fn earned(&self, run: &mut Run) -> String {
         let earned = std::mem::take(&mut run.earned);
@@ -889,7 +960,7 @@ impl Ctx<'_, '_> {
             Some(Wait::Deliver { .. }) if self.driving.0 != run.car.map(|c| c.0) => run.car.and_then(|(e, _)| follow(e)),
             Some(Wait::Deliver { at }) => *at,
             Some(Wait::Goto { at, .. } | Wait::Stop { at, .. }) => Some(*at),
-            Some(Wait::PickUp { person, .. }) => follow(*person),
+            Some(Wait::PickUp { people, .. }) => nearest(at, people.iter().filter_map(|&p| follow(p))),
             _ => match run.target {
                 Some(Target::At(p)) => Some(p),
                 Some(Target::Follow(e)) => follow(e),
@@ -989,15 +1060,27 @@ mod tests {
         let taxi = entity();
         let mut run = Run { car: Some((taxi, 0)), stay_in_car: Some("You left the taxi".into()), ..default() };
         let driving = || Seen { in_car: true, ..default() };
-        let pick = Wait::PickUp { person: entity(), radius: 1.0 };
-        assert_eq!(play(&pick, &mut run, &driving(), 600), Progress::Going);
-        assert_eq!(play(&pick, &mut run, &Seen { arrived: true, ..driving() }, 1), Progress::Done(Reply::Aboard(true)));
+        let pick = Wait::PickUp { people: vec![entity(), entity()], radius: 1.0 };
+        assert_eq!(play(&pick, &mut run, &Seen { arrived: true, ..driving() }, 600), Progress::Going);
+        assert_eq!(play(&pick, &mut run, &Seen { picked: Some(1), ..driving() }, 1), Progress::Done(Reply::Aboard(Some(1))));
         assert_eq!(run.passengers, 1);
-        assert_eq!(play(&pick, &mut run, &Seen { person_lost: true, ..driving() }, 1), Progress::Done(Reply::Aboard(false)));
+        assert_eq!(play(&pick, &mut run, &Seen { person_lost: true, ..driving() }, 1), Progress::Done(Reply::Aboard(None)));
         let stop = Wait::Stop { at: Vec3::ZERO, radius: 1.0 };
         assert_eq!(play(&stop, &mut run, &Seen { arrived: true, ..driving() }, 1), Progress::Done(Reply::Nothing));
         assert_eq!(play(&stop, &mut run, &Seen { car_lost: true, ..driving() }, 1), Progress::Failed("The car was destroyed".into()));
         assert_eq!(play(&stop, &mut run, &Seen::default(), 1), Progress::Failed("You left the taxi".into()));
+    }
+
+    fn crashes_cost_time() {
+        let mut run = Run { time_left: Some(10.0), crash_cost: 3.0, crashes: 2, ..default() };
+        let stop = Wait::Stop { at: Vec3::ZERO, radius: 1.0 };
+        assert_eq!(play(&stop, &mut run, &Seen { crashes: 2, ..default() }, 5), Progress::Going);
+        assert_eq!(run.time_left, Some(10.0), "no new crash");
+        play(&stop, &mut run, &Seen { crashes: 3, ..default() }, 5);
+        assert_eq!(run.time_left, Some(7.0), "one crash, counted once");
+        // repaired (the count starts again), then two more
+        play(&stop, &mut run, &Seen { crashes: 0, ..default() }, 1);
+        assert_eq!(play(&stop, &mut run, &Seen { crashes: 3, ..default() }, 1), Progress::Failed("Out of time".into()));
     }
 
     fn a_chain_rings_for_the_next_mission() {
@@ -1023,6 +1106,7 @@ mod tests {
         kill_a_cop_then_lose_the_police();
         time_runs_out();
         stops_and_pick_ups();
+        crashes_cost_time();
         a_chain_rings_for_the_next_mission();
     }
 }
