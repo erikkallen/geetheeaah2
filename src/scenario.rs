@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 12] = [
+const SCENARIOS: [&str; 13] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -59,6 +59,9 @@ const SCENARIOS: [&str; 12] = [
     // a street on the island at noon (target/scenario-daynight-noon.png), then at 22:00: windows,
     // street lights and car lights on (screenshot)
     "daynight",
+    // the player on a motorbike beside a ridden one (someone sits on it) and an empty parked one
+    // (screenshot)
+    "riders",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -71,6 +74,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("character", "plain"),
     ("alarm", "plain"),
     ("skid", "plain"),
+    ("riders", "plain"),
 ];
 
 #[derive(Resource)]
@@ -147,6 +151,7 @@ impl Plugin for ScenarioPlugin {
                     alarm.run_if(is("alarm")),
                     skid.run_if(is("skid")),
                     daynight.run_if(is("daynight")),
+                    riders.run_if(is("riders")),
                     wrap_up,
                 )
                     .chain()
@@ -294,6 +299,38 @@ fn alarm(
     if (loaded && lit > 0 && close) || scenario.clock(&time) > SETTLE {
         let t = scenario.clock(&time);
         scenario.finish(&time, lit > 0, format!("{lit} lamps lit after {t:.1} s"));
+    }
+}
+
+/// Three motorbikes by the player: one the player rides, one with a rider, one parked empty;
+/// done once each ridden one shows someone and the textures are loaded.
+fn riders(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    player: Single<(&Player, &Visibility)>,
+    mut driving: ResMut<crate::common::Driving>,
+    riders: Query<(), With<crate::vehicles::Rider>>,
+    assets: Res<AssetServer>,
+    cam: Single<&Transform, With<Camera3d>>,
+    mut bikes: Local<Vec<Entity>>,
+) {
+    let (p, vis) = *player;
+    if bikes.is_empty() {
+        for (i, driver) in [false, true, false].into_iter().enumerate() {
+            let pos = p.pos + Vec3::new(i as f32 * 0.4 - 0.4, 0.0, 0.0);
+            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: 0.0, sprite: "motorbike".into(), parked: true, driver };
+            bikes.push(crate::vehicles::spawn_car(&mut commands, spawn));
+        }
+        driving.0 = Some(bikes[0]);
+        return;
+    }
+    let seated = riders.iter().count();
+    let loaded = ["textures/motorbike.png", "textures/player_walk.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p)));
+    let close = cam.translation.y - p.pos.y < 6.5;
+    let ok = seated == 1 && *vis != Visibility::Hidden;
+    if (loaded && ok && close) || scenario.clock(&time) > SETTLE {
+        scenario.finish(&time, ok, format!("{seated} AI rider(s), the player {vis:?}"));
     }
 }
 

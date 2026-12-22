@@ -164,3 +164,29 @@ fn traffic_turns_round_at_the_edge_of_the_simulated_area() {
     assert!(turned, "didn't turn round: furthest x {furthest}, heading {}", game.get::<Car>(car).heading);
     assert!(furthest < 32.0, "drove out of the area to x {furthest}");
 }
+
+/// Someone sits on every ridden motorbike (a `Rider` child), not on a parked one; jacking the
+/// bike takes the AI rider off and the player rides it themselves (visible, on it); getting
+/// off leaves it empty.
+#[test]
+fn ridden_motorbikes_have_a_rider() {
+    use crate::vehicles::Rider;
+    let mut game = Game::new(maps::plain());
+    let ridden = game.car("motorbike", Vec3::new(10.5, 1.0, 16.5), EAST, false);
+    let parked = game.car("motorbike_red", Vec3::new(10.5, 1.0, 12.5), EAST, true);
+    game.frames(2);
+    let rider = game.get::<Rider>(ridden).0;
+    assert_eq!(game.get::<ChildOf>(rider).parent(), ridden, "the rider sits on the bike");
+    assert!(!game.has::<Rider>(parked), "a rider on a parked bike");
+    at_door(&mut game, ridden);
+    game.tap(KeyCode::KeyE);
+    assert!(game.until(1.5, |g| g.res::<Driving>().0 == Some(ridden)), "not on the bike");
+    game.frame();
+    assert!(!game.has::<Rider>(ridden) && game.world().get_entity(rider).is_err(), "the AI rider is still on");
+    let player = game.all::<crate::common::Player>()[0];
+    assert_eq!(*game.get::<Visibility>(player), Visibility::Inherited, "the player doesn't show on the bike");
+    game.tap(KeyCode::KeyE);
+    game.frames(30);
+    assert_eq!(game.res::<Driving>().0, None, "still on the bike");
+    assert!(!game.has::<Rider>(ridden), "a rider on the bike after getting off");
+}
