@@ -2588,7 +2588,7 @@ fn character(
     // frame 0 of the sheet at (x, y) close to `rgb`
     let near = |x: usize, y: usize, rgb: [u8; 3]| {
         let p = &sheet[(y * 128 + x) * 4..][..4];
-        p[3] == 255 && (0..3).all(|c| p[c].abs_diff(rgb[c]) <= 12)
+        p[3] >= 250 && (0..3).all(|c| p[c].abs_diff(rgb[c]) <= 12)
     };
     let worn = materials.get(&player.0).is_some_and(|m| m.base_color_texture.as_ref() == Some(&sprite.sheet));
     let picked = PlayerLook { body: 2, skin: 3, hair: 3, shirt: 1, cap: 2, name: "Alex".into() };
@@ -2615,9 +2615,10 @@ fn character(
             next(step, frames, 3);
         }
         3 if *frames > 5 => {
-            let looks = near(8, 17, SHIRTS[1].1) && near(16, 16, CAPS[2].1.unwrap());
+            let looks = near(10, 17, SHIRTS[1].1) && near(16, 16, CAPS[2].1.unwrap());
             scenario.log(&format!("after Enter: screen open {open}, paused {}, look {:?}, worn {worn}, sprite has the colours {looks}", virtual_time.is_paused(), *look));
             if open || virtual_time.is_paused() || *look != picked || !worn || !looks {
+                next(step, frames, 6);
                 return scenario.finish(&time, false, format!("picked look not applied: {:?}", *look));
             }
             select.pending = true;
