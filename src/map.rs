@@ -796,6 +796,21 @@ mod tests {
     }
 
     #[test]
+    fn sample_map_roofs_have_borders() {
+        // plain roofs in tools/gen_map.py's ATLAS order: roof, roof_tiles, roof_metal, roof_tar,
+        // roof_gravel, roof_slate; their _edge/_corner versions go wherever a roof meets the sky
+        const PLAIN_ROOFS: [u16; 6] = [4, 28, 29, 50, 51, 52];
+        let map = Map::load("assets/map.ron").unwrap();
+        let has = |x: i32, y: i32, z: i32| map.blocks.contains_key(&[x, y, z]);
+        let bare: Vec<_> = (map.blocks.iter())
+            .filter(|([x, y, z], b)| *y > 0 && !has(*x, y + 1, *z) && b.faces[TOP].is_some_and(|t| PLAIN_ROOFS.contains(&t.index)))
+            .filter(|([x, y, z], _)| [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().any(|(dx, dz)| !has(x + dx, *y, z + dz)))
+            .map(|(k, _)| *k)
+            .collect();
+        assert!(bare.is_empty(), "roof edges without a border at {:?}", &bare[..bare.len().min(5)]);
+    }
+
+    #[test]
     fn hidden_faces_are_skipped() {
         let mut map = Map::default();
         map.blocks.insert([0, 0, 0], block(full()));

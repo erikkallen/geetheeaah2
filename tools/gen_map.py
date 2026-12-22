@@ -176,10 +176,12 @@ for x in range(-SEA, N + SEA):
 lrng = random.Random(97)
 CITY_WALLS = ("wall_brick", "wall_concrete", "wall_plaster", "wall_plaster_blue", "wall_glass", "wall_brick_dark", "wall_stone")
 SHOPS = ("wall_shop_red", "wall_shop_green", "wall_shop_blue")
+wall_deck = list(CITY_WALLS) * 3  # dealt, not drawn: with only ~17 buildings every style shows up
+lrng.shuffle(wall_deck)
 doors = {}
 for bx, bz in sorted(built):
     random.random()  # was: brick or concrete
-    wall = lrng.choice(CITY_WALLS)
+    wall = wall_deck.pop()
     ground_floor = lrng.choice(SHOPS) if lrng.random() < 0.6 else wall
     roof = lrng.choice(("roof", "roof_tar", "roof_gravel"))
     centre_d = math.hypot(bx * STEP + 3 - C, bz * STEP + 3 - C)
@@ -987,6 +989,12 @@ for (x, lvl, z), (faces, collides) in list(blocks.items()):
         blocks[(x, lvl, z)] = ([border_tile(roof_tops[faces[0]], open_sides)] + list(faces[1:]), collides)
         bordered += 1
 print(f"{bordered} roof cells with a border")
+# every wall and roof look is in use, and no roof cell open to the sky on a side is left plain
+used = {f for faces, _ in blocks.values() for f in faces}
+looks = CITY_WALLS + SHOPS + ("wall_house", "wall_house_blue", "wall_house_yellow", "wall_house_yellow_door") + tuple(ROOFS)
+assert all(tile(IDX[n]) in used for n in looks), f"looks never used: {[n for n in looks if tile(IDX[n]) not in used]}"
+assert not [k for k, (faces, _) in blocks.items() if k[1] and faces[0] in roof_tops and (k[0], k[1] + 1, k[2]) not in blocks
+            and any((k[0] + dx, k[1], k[2] + dz) not in blocks for dx, dz in SIDES.values())], "a roof edge without a border"
 
 # checks: every new road can be reached from the middle of the city, every area has its parts
 seen, todo = {(24, 24)}, [(24, 24)]
