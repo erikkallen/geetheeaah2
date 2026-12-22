@@ -128,6 +128,7 @@ fn drive(
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
     mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>), Without<Sinking>>,
+    frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
 ) {
     let dt = time.delta_secs();
@@ -142,6 +143,10 @@ fn drive(
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
     for (e, mut c, mut t, d, police) in &mut cars {
+        // far off: stands where it is (still in the way of others)
+        if frozen.contains(e) {
+            continue;
+        }
         let h = c.handling;
         let driven = driving.0 == Some(e);
         let key = |k| (driven && keys.pressed(k)) as i32 as f32;
