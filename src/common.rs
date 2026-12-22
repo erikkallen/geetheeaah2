@@ -161,6 +161,8 @@ pub struct Sinking(pub f32);
 #[derive(Resource, Default)]
 pub struct Wanted {
     pub level: u32,
+    /// Unseen long enough that a star is about to go: the HUD blinks the stars (police.rs).
+    pub blinking: bool,
 }
 
 /// What gets spawned when play starts. The game spawns everything; a scenario on a test map

@@ -1,5 +1,5 @@
 //! The heads-up display in play mode: health bar, armor bar (while wearing any), wanted stars
-//! (while wanted) and money (top left), the weapon and its ammo (top right), speed while driving
+//! (while wanted; blinking while the police are losing track) and money (top left), the weapon and its ammo (top right), speed while driving
 //! (bottom right) and a big "WASTED" when the player dies.
 //!
 //! Plain bevy_ui, not egui (that's the editor's), spawned with `InPlay` so world.rs removes it
@@ -34,6 +34,8 @@ const MAX_STARS: u32 = 5;
 const STAR_SIZE: f32 = 34.0;
 const STAR_ON: Color = Color::srgb(1.0, 0.85, 0.1);
 const STAR_OFF: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
+/// Blinking stars: lit and unlit this many times a second.
+const BLINK_RATE: f32 = 2.0;
 /// Map units per second to the km/h on the speedometer. A car is half a cell long (~4.5 m), so a
 /// cell is ~8 m and 1 unit/s ~30 km/h: an ordinary car's 3.5 units/s reads 105 km/h, a sports
 /// car's 5.5 about 165.
@@ -265,9 +267,21 @@ fn money(money: Res<Money>, mut text: Query<&mut Text, With<HudMoney>>) {
     }
 }
 
-/// Wanted stars, lit and unlit; the row is gone while the police don't want the player.
-fn stars(wanted: Res<Wanted>, mut q: Query<(&mut Text, &mut Node, &Children), With<HudStars>>, mut spans: Query<&mut TextSpan>) {
-    let Ok((mut text, mut node, children)) = q.single_mut() else { return };
+/// Whether blinking stars are lit `secs` into play: the first half of every blink.
+pub fn stars_lit(blinking: bool, secs: f32) -> bool {
+    !blinking || (secs * BLINK_RATE).fract() < 0.5
+}
+
+/// Wanted stars, lit and unlit (the lit ones blinking while `Wanted::blinking`); the row is gone
+/// while the police don't want the player.
+fn stars(
+    time: Res<Time>,
+    wanted: Res<Wanted>,
+    mut q: Query<(&mut Text, &mut TextColor, &mut Node, &Children), With<HudStars>>,
+    mut spans: Query<&mut TextSpan>,
+) {
+    let Ok((mut text, mut color, mut node, children)) = q.single_mut() else { return };
+    color.0 = if stars_lit(wanted.blinking, time.elapsed_secs()) { STAR_ON } else { STAR_OFF };
     node.display = if wanted.level > 0 { Display::Flex } else { Display::None };
     let (on, off) = star_text(wanted.level);
     text.0 = on;
@@ -336,6 +350,8 @@ mod tests {
         assert_eq!(star_text(0), (String::new(), "*****".into()));
         assert_eq!(star_text(3), ("***".into(), "**".into()));
         assert_eq!(star_text(9), ("*****".into(), String::new()));
+        assert!(stars_lit(false, 0.3));
+        assert!(stars_lit(true, 0.1) && !stars_lit(true, 0.3) && stars_lit(true, 0.6), "on, off, on again");
     }
 
     #[test]
