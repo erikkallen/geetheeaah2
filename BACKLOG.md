@@ -9,10 +9,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## To do
 
 
-- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 
 ## In progress
 
+- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 - `test/fast-checks` (started early; skips the traffic and player-walking scenarios, which their own branches change; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
 
 ## Done
