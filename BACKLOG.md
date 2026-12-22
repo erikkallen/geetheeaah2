@@ -9,16 +9,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## To do
 
 
-- `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
-  - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
-  - Phones: phone booths and phone poles on the map ring when a mission is waiting: a ringing indicator above them, and a marker on the HUD arrow. Walking up to a ringing phone opens the dialog.
-  - Dialog: a bevy_ui dialog box with the speaker's name and lines, advanced with Enter or E, which pauses play while open.
-  - Guidance: an arrow at the edge of the screen pointing to the current target (car, garage, person), plus an objective line in the HUD.
-  - Example chain, from Jake, a loan shark. The player is called Sam for now.
-    1. Intro call: Sam owes Jake a favour because of the $500,000 Sam owes him. To pay part of it back, Sam has to steal expensive cars.
-    2. Steal a car: the mission picks an expensive car (sports or an upgraded one) and a garage. The arrow guides Sam to the car, then to the garage. Delivering it pays $1,000–2,000, depending on the car.
-    3. Kill a cop and get away with it: the wanted level has to drop back to 0 without dying. Dying fails the mission.
-  - Check: scenarios that play each example mission through by script, plus a failure case.
 - `feat/hospital-gunshop` (after `feat/missions`): a hospital and a gun shop on the map, each with a menu like the garage's (walk in, choose, buy).
   - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
   - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
@@ -30,8 +20,16 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
-- `feat/character` (no dependencies; `player.rs`, the player textures): a character select and design screen when play starts: body, skin, hair, clothes colours, and the player's name (default Sam). It can be skipped (a "Skip" button, and always skipped in scenarios). The look is stored as a `PlayerLook` and the player's sprites are generated or tinted from it.
+- `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
+  - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
+  - Phones: phone booths and phone poles on the map ring when a mission is waiting: a ringing indicator above them, and a marker on the HUD arrow. Walking up to a ringing phone opens the dialog.
+  - Dialog: a bevy_ui dialog box with the speaker's name and lines, advanced with Enter or E, which pauses play while open.
+  - Guidance: an arrow at the edge of the screen pointing to the current target (car, garage, person), plus an objective line in the HUD.
+  - Example chain, from Jake, a loan shark. The player is called Sam for now.
+    1. Intro call: Sam owes Jake a favour because of the $500,000 Sam owes him. To pay part of it back, Sam has to steal expensive cars.
+    2. Steal a car: the mission picks an expensive car (sports or an upgraded one) and a garage. The arrow guides Sam to the car, then to the garage. Delivering it pays $1,000–2,000, depending on the car.
+    3. Kill a cop and get away with it: the wanted level has to drop back to 0 without dying. Dying fails the mission.
+  - Check: scenarios that play each example mission through by script, plus a failure case.
 - `feat/map-expansion` (after `perf/big-map`): a much bigger island in `tools/gen_map.py`.
   - Areas: the city as now; suburbs (houses with gardens, fences, quiet streets); an industrial area with platforms at different heights, metal walkways and ramps between them, warehouses, containers and cranes; farms (fields, barns, dirt roads, fences).
   - A bridge to a second part of the map. Roads connect every area.
@@ -39,6 +37,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/weapon-bar`: fists plus every gun you pick up; 1-9, Z/X or the mouse wheel; HUD bar top right with the ammo of the gun in hand; a fist icon.
+- `feat/character`: character screen on the first play of a session (body, skin, hair, shirt, cap, name; Skip = default Sam); the player sprite is tinted from `PlayerLook`.
 - `feat/stamina`: stamina bar (12.5 s of running, 10 s to refill), pill pickup (+60), officers on foot as fast as you walk, fleeing pedestrians catchable; `pixelate.py <names>` makes 8-bit files with the existing palette. Pills not yet on the island map.
 - `fix/known-issues`: knock check via the object index (`Map::objects_in`), unused `crash_damage` removed, police rams count only from 2.5, weapon dropped on death, bullets stop at trunks and posts.
 - `feat/police-escape`: police find you only by line of sight, search your last known spot, stars blink after 20 s unseen and drop 10 s later (never at 5); a fast car can get away; 3 escape scenarios (`76273d5`).
@@ -70,6 +70,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- The player's name (`PlayerLook.name`) is not shown anywhere yet. Keys typed into the name on the character screen also reach the game (a Space jumps once after it closes).
+- `busted` failed once under load (not busted in 40 s); passed on rerun.
 - Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so `pickups-map` does not check it.
 - `traffic-long` can exceed `tools/scenario.sh`'s 300 s limit when the machine is busy.
 - Player deaths don't scare pedestrians: `Died` carries no position.

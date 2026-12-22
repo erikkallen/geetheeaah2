@@ -2,6 +2,7 @@
 //! AGENTS.md. A feature is a plugin in its own file, added with one line below.
 
 mod camera;
+mod character;
 mod common;
 mod damage;
 mod defs;
@@ -78,6 +79,7 @@ fn main() -> AppExit {
             parking::ParkingPlugin,
             pickups::PickupsPlugin,
             garage::GaragePlugin,
+            character::CharacterPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {
