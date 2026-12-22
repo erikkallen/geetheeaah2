@@ -9,6 +9,7 @@
 //! Start each test from the state you want to check (set `Wanted`, `Health`, positions) instead
 //! of waiting for it to build up. One file per area.
 
+mod ambulance;
 mod character;
 mod crowds;
 mod garage;
