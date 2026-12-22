@@ -73,6 +73,7 @@ fn pedestrians_flee_from_where_the_player_died() {
     assert!(!game.has::<Panic>(far));
     game.seconds(1.0);
     for &e in &near {
-        assert!(game.get::<Pedestrian>(e).pos.xz().distance(at.xz()) > 3.0, "didn't get away");
+        // most of a second at full panic speed
+        assert!(game.get::<Pedestrian>(e).pos.xz().distance(at.xz()) > 2.0 + 0.8 * crate::pedestrians::PANIC_SPEED, "didn't get away");
     }
 }
