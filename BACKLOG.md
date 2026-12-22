@@ -12,14 +12,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 
 ## In progress
-- `fix/car-feel` (`vehicles.rs`, `assets/defs/vehicles.json` handling and damage, a rider texture): three things from play-testing.
-  - Motorbikes drive around with no one on them: draw a rider on every motorbike with a driver (AI, police, the player), in the person's look (the player's `PlayerLook` sheet when it's you); 8-bit too.
-  - Crashing breaks cars too easily: since the speed halving `min_crash_speed` is 0.5, so light bumps count as crash hits (6 hits = boom). Raise what counts as a crash (relative to the new speeds) and/or the hits needed, so ordinary city driving and parking bumps leave a car fine, a few real crashes dent and smoke it, and only a lot of hard crashes blow it up.
-  - Turning is better but can be spicier: the player's cars steer quicker and a bit tighter (steer rate and max steer per vehicle), still controllable and still with drive-align and skids working.
 
 
 ## Done
 
+- `fix/car-feel`: AI motorbikes show their rider (a pedestrian look; police an officer); crashes count from 1.0 cells/s (was 0.5), small flame at 4-5 hits, big flame and boom at 8 (was 6), police rams from 1.5; quicker and tighter steering (car steer_speed 8 -> 12, max_steer 0.466 -> 0.52; 0.5 s at top speed turns 55 degrees instead of 47).
 - `feat/more-missions`: Lola of the Pink Flamingo, a second chain that takes turns with Jake's on the phone: (1) steal her ex's one white sports car, (2) drive her singer Candy to the club, (3) deliver four packages to marked people, (4) steal Big Sal's ice-cream truck and sell from it; new Lua functions `wait_enter`, `wait_hand_over`, `mark`/`unmark`; a "marked job" hint.
 - `fix/slide-around`: the body is a circle that slides round objects (pushed to the edge of their circle), along walls and round corners, in sub-steps so nothing is passed at speed; one shared `common::slide` for the player, pedestrians and officers; the headless harness seeds `Rng`, which fixes a 1% flaky police test.
 - `feat/traffic-density`: `keep_traffic` keeps moving AI traffic around the player everywhere (target 24, at most one per 6 road cells; far cars reused, new ones out of view facing in; a weighted mix with more taxis; `assets/defs/traffic.json`); AI cars may steer past the player's full lock and follow the lane tighter: on a test grid, cars stuck over 3 s went from 14 to 7 of 56.
@@ -88,6 +85,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Bike riders use the standing walk frame, not a seated sprite with legs on the footpegs.
 - Lola: nothing reads the `garage:lola` unlock yet; delivery recipients wave like taxi fares; Candy has no look of her own; the club and delivery spots are random kerbs (no club building on the map).
 - The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
 - Day and night: no key to go back in time; see-through buildings get no window glow; the window-tile list and lamp-head positions are copied tables (update them if the atlas or lamp sprites change); street-light pools don't light cars or people.
