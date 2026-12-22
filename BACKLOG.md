@@ -13,6 +13,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
   - The player can steal an ambulance (like any car). Police and mission targets are left alone.
   - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
+- `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
+  - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
+  - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
+  - Levels: each round adds one more patient (pick up several before driving to the hospital); the pay grows per patient and level. A wrecked ambulance, getting out, or time running out ends the shift.
+  - Tests: headless, within the test budget: one round completed, and each way to fail.
 - `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
   - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
   - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
