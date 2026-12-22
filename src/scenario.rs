@@ -2392,6 +2392,7 @@ fn stamina(
     match test.step {
         0 => {
             p.pos = Vec3::new(8.5, 1.0, 8.5);
+            (test.last, test.path, test.window) = (Some(p.pos), 0.0, 0.0);
             keys.press(KeyCode::KeyW);
             keys.press(KeyCode::ShiftLeft);
             keys.press(KeyCode::KeyA);
@@ -2489,6 +2490,7 @@ fn pill(
             scenario.log(&format!("stamina {before:.0} -> {:.0} (pill {}), pill sprite hidden {hidden}", s.left, defs.pill.amount));
             p.pos -= Vec3::X; // back beside the other pill for the screenshot
             let ok = got >= defs.pill.amount && got <= defs.pill.amount + regen && hidden && !s.spent;
+            test.0 = 3;
             scenario.finish(&time, ok, format!("the pill gave {got:.0} stamina (amount {}), sprite gone {hidden}", defs.pill.amount));
         }
         _ => {}
