@@ -37,6 +37,8 @@ Update this list when you start or finish something; one owner per file.
 
 ## Branches and checks
 
+**For now, don't run `tools/scenario.sh` at all** (not even `smoke` or `all`) until `test/fast-checks` has removed or sped up the scenarios. The check before merging is `cargo build` without warnings plus `cargo test`. New checks go in `cargo test` (unit or headless `App` tests). Don't add new scenarios; describe the screenshots you would want in your report instead.
+
 **Tests must take seconds, not minutes.** Don't run a simulation to check something you can compute:
 1. Pure logic (timers, stamina, lanes, ammo, damage counts, mission steps): a unit test next to the code (`#[cfg(test)]`).
 2. Systems working together (chases, busted, traffic moving, crashes): a headless test in `cargo test`, using a Bevy `App` with `MinimalPlugins`, only the plugins needed, a tiny map built in code, a fixed timestep and `app.update()` in a loop. No window, GPU or asset loading. Each test well under a second.
