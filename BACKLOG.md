@@ -12,6 +12,15 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 
 ## In progress
+- `fix/car-feel` (`vehicles.rs`, `assets/defs/vehicles.json` handling and damage, a rider texture): three things from play-testing.
+  - Motorbikes drive around with no one on them: draw a rider on every motorbike with a driver (AI, police, the player), in the person's look (the player's `PlayerLook` sheet when it's you); 8-bit too.
+  - Crashing breaks cars too easily: since the speed halving `min_crash_speed` is 0.5, so light bumps count as crash hits (6 hits = boom). Raise what counts as a crash (relative to the new speeds) and/or the hits needed, so ordinary city driving and parking bumps leave a car fine, a few real crashes dent and smoke it, and only a lot of hard crashes blow it up.
+  - Turning is better but can be spicier: the player's cars steer quicker and a bit tighter (steer rate and max steer per vehicle), still controllable and still with drive-align and skids working.
+- `feat/more-missions` (`missions.rs`, `script.rs`, `assets/missions/`, `docs/missions.md`): a second mission chain with new kinds of jobs, as Lua scripts, plus the game functions they need.
+  - Get one specific car (not a type): the script spawns or picks a particular car (a named colour/kind, maybe with a plate or marker), the arrow shows it; only that car counts.
+  - Pick someone up and drop them elsewhere (a chauffeur job with a named person, not a taxi fare).
+  - Deliver things to people standing still: several people waiting at places; drive or walk to each and hand over a package; maybe on a timer.
+  - New functions as needed (e.g. `wait_enter(car)`, `give(person)`, a marker over a person or car), documented in docs/missions.md and tested headless.
 
 
 ## Done
