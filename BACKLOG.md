@@ -8,6 +8,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
+- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
+
+
+## In progress
+
 - `feat/island-group` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, map-data tests in `src/checks/map_data.rs`): replace the square mainland ring with a natural island group, loosely inspired by a small real archipelago (not a copy of one).
   - The city island stays recognisable. Around it a few islands of different sizes with organic, irregular coastlines (noise, bays, headlands, small islets), not square on the inside. Some islands join by land (an isthmus or a narrow strip), others by bridges.
   - The suburbs, industry and farms are spread over the islands; roads follow the land.
@@ -15,12 +21,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Also: at least one garage, a shop or two on the outer islands; pills placed as pickups (`sprite: "pill"`); fences and bridge railings block cars and people (no driving off a bridge); phone booths on the side of the block that `gen_map.py`'s comment says.
 - `feat/crowds` (`pedestrians.rs`, `sim_area.rs`, `events.rs`): pedestrians around the player instead of a fixed 40 spread over the whole map, using the simulated area (`sim_area.rs`): keep a target number near the player and spawn or recycle them at the edge of the area. The player's death scares pedestrians (`Died` gets a position, an additive change). Panicking pedestrians don't run out of the area and freeze.
 - `fix/player-name-shops` (`hud.rs`, `character.rs`, `shops.rs`): show the player's name (`PlayerLook.name`) in the HUD; keys typed on the character screen don't reach the game (no jump after Space); the clothes shop gets a colour picker instead of stepping to the next colour; BUSTED sends you to the nearest police station or hospital instead of the start spot (pick one and say why).
-- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
-- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
-
-
-## In progress
-
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 
 ## Done
