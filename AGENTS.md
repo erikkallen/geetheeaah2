@@ -29,8 +29,7 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `refactor/simple-traffic`: `traffic.rs`, `parking.rs`, the patrol part of `police.rs`, the traffic scenarios.
-- `feat/drive-align` + `fix/lamp-posts`: `vehicles.rs`.
+- `perf/sim-chunks`: `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`, `grid.rs`.
 - `test/fast-checks`: `src/scenario.rs`, `tools/scenario.sh`, `tools/gen_test_maps.py`, new test files under `src/checks/`.
 - `fix/player-directions`, `fix/dumpster-height`: `player.rs`, `assets/defs/decorations.json`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
