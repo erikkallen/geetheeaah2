@@ -12,6 +12,7 @@ use crate::editor::MapRes;
 use crate::grid::Grid;
 use crate::map::{Dir, Map};
 use crate::schedule::Stage;
+use crate::sim_area::{Frozen, SimArea};
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -160,13 +161,33 @@ fn corner_speed(h: &Handling, radius: f32) -> f32 {
 }
 
 /// Which way to leave road `cell` when coming in going `came`: one of its exits at random
-/// (straight on, left or right), back the way it came only at a dead end.
+/// (straight on, left or right), back the way it came only at a dead end. Not out of the
+/// simulation `area` while there is another way (sim_area.rs: no traffic comes in from out
+/// there).
 // ponytail: roads on one level only; ramps between road levels need neighbours at +-1
-fn choose(map: &Map, cell: IVec3, came: Dir, rng: &mut Rng) -> Option<Dir> {
+fn choose(map: &Map, cell: IVec3, came: Dir, area: Option<&SimArea>, rng: &mut Rng) -> Option<Dir> {
     let back = came.rotated(2);
     let exits = map.exits(cell);
     let options: Vec<Dir> = exits.iter().copied().filter(|&d| d != back).collect();
+    let staying: Vec<Dir> = options.iter().copied().filter(|&d| area.is_none_or(|a| !leads_out(map, a, cell, d))).collect();
+    let options = if staying.is_empty() { options } else { staying };
     if options.is_empty() { exits.contains(&back).then_some(back) } else { Some(options[rng.pick(options.len())]) }
+}
+
+/// Whether the road from `cell` going `d` leaves `area` before it comes to a junction.
+// ponytail: a road that leaves with no junction before the edge still takes cars out (they
+// freeze there); turn them round at the edge if the area thins out
+fn leads_out(map: &Map, area: &SimArea, mut cell: IVec3, mut d: Dir) -> bool {
+    for _ in 0..crate::map::CHUNK {
+        cell += d.step();
+        if !area.contains_cell(cell.x, cell.z) {
+            return true;
+        }
+        let ahead: Vec<Dir> = map.exits(cell).into_iter().filter(|&e| e != d.rotated(2)).collect();
+        let [only] = ahead[..] else { return false };
+        d = only;
+    }
+    false
 }
 
 /// Points along the lanes, every `SAMPLE`, each with the top speed there and the distance
@@ -364,11 +385,11 @@ impl CarAi {
     }
 
     /// Plan up to `ROUTE_LEN` cells ahead.
-    fn extend(&mut self, map: &Map, rng: &mut Rng) {
+    fn extend(&mut self, map: &Map, area: Option<&SimArea>, rng: &mut Rng) {
         while self.route.len() < ROUTE_LEN {
             let Some(&(cell, d)) = self.route.back() else { return };
             let next = cell + d.step();
-            let Some(out) = choose(map, next, d, rng) else { return };
+            let Some(out) = choose(map, next, d, area, rng) else { return };
             self.route.push_back((next, out));
         }
     }
@@ -415,7 +436,10 @@ fn traffic(
     player: Single<(Entity, &Player)>,
     pedestrians: Query<(Entity, &Pedestrian), Without<Dead>>,
     mut cars: Query<(Entity, &mut Car, Option<&mut CarAi>), Without<Sinking>>,
+    frozen: Query<(), With<Frozen>>,
+    area: Option<Res<SimArea>>,
 ) {
+    let area = area.as_deref();
     let map = &map.map;
     let dt = time.delta_secs();
     let mut list: Vec<Obstacle> = cars
@@ -444,7 +468,7 @@ fn traffic(
     }
 
     for (e, mut c, ai) in &mut cars {
-        let Some(mut ai) = ai else { continue };
+        let Some(mut ai) = ai.filter(|_| !frozen.contains(e)) else { continue };
         let moved = c.pos.xz().distance(ai.was);
         (ai.was, ai.moving) = (c.pos.xz(), if moved.is_nan() { 0.0 } else { moved / dt.max(1e-4) });
         let moving = ai.moving;
@@ -455,13 +479,13 @@ fn traffic(
 
         // the route, and where the car is on it
         ai.advance(cell_of(c.pos));
-        ai.extend(map, &mut rng);
+        ai.extend(map, area, &mut rng);
         let lane = if ai.passing.is_some() { -LANE } else { LANE };
         let mut path = Path::new(ai.came, &ai.route, &h, lane);
         let mut near = path.nearest(pos, c.heading);
         if near.off > OFF_PATH {
             ai.attach(map, c.pos, c.heading);
-            ai.extend(map, &mut rng);
+            ai.extend(map, area, &mut rng);
             path = Path::new(ai.came, &ai.route, &h, LANE);
             near = path.nearest(pos, c.heading);
         }
@@ -483,7 +507,7 @@ fn traffic(
             if wrap(k.from - c.heading) > KTURN_DONE || k.total > KTURN_GIVE_UP {
                 ai.kturn = None;
                 ai.attach(map, c.pos, c.heading);
-                ai.extend(map, &mut rng);
+                ai.extend(map, area, &mut rng);
             } else {
                 (k.time, k.total) = (k.time + dt, k.total + dt);
                 k.still = if moving < 0.05 { k.still + dt } else { 0.0 };
@@ -695,7 +719,7 @@ mod tests {
         ai.attach(&map, Vec3::new(0.69, 1.0, 2.5), 0.0); // at (0, 2), heading north
         assert_eq!(ai.route[0], (IVec3::new(0, 0, 2), Dir::North));
         for _ in 0..10 {
-            ai.extend(&map, &mut rng);
+            ai.extend(&map, None, &mut rng);
             assert!(ai.route.iter().all(|r| map.is_road(r.0)));
             let next = ai.route[1].0;
             ai.advance(next);
@@ -708,13 +732,31 @@ mod tests {
         // a + crossing at (1, 1): from the south, straight, left and right all come up
         let map = road_map(&[(1, 2), (1, 1), (0, 1), (2, 1), (1, 0)]);
         let mut rng = Rng(99);
-        let seen: Vec<Dir> = (0..60).map(|_| choose(&map, IVec3::new(1, 0, 1), Dir::North, &mut rng).unwrap()).collect();
+        let seen: Vec<Dir> = (0..60).map(|_| choose(&map, IVec3::new(1, 0, 1), Dir::North, None, &mut rng).unwrap()).collect();
         assert!(!seen.contains(&Dir::South), "no U-turn at a crossing");
         for d in [Dir::North, Dir::East, Dir::West] {
             assert!(seen.contains(&d), "{d:?} never taken");
         }
         // dead end: turn around
-        assert_eq!(choose(&map, IVec3::new(0, 0, 1), Dir::West, &mut rng), Some(Dir::East));
+        assert_eq!(choose(&map, IVec3::new(0, 0, 1), Dir::West, None, &mut rng), Some(Dir::East));
+    }
+
+    #[test]
+    fn drivers_turn_back_before_the_simulation_area_ends() {
+        // a T junction at (20, 4) on a straight road west-east, a dead end south from it; the area
+        // (chunk 0 and its neighbours) ends at x = 32: east from the crossing leads out
+        let mut cells: Vec<(i32, i32)> = (0..40).map(|x| (x, 4)).collect();
+        cells.extend((5..10).map(|z| (20, z)));
+        let map = road_map(&cells);
+        let area = SimArea { centre: IVec2::ZERO, chunks: 1, active: (0, 0) };
+        let mut rng = Rng(1);
+        let at = IVec3::new(20, 0, 4);
+        assert!(leads_out(&map, &area, at, Dir::East) && !leads_out(&map, &area, at, Dir::South));
+        for _ in 0..30 {
+            assert_eq!(choose(&map, at, Dir::East, Some(&area), &mut rng), Some(Dir::South));
+        }
+        // no other way: out it goes
+        assert_eq!(choose(&map, IVec3::new(10, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
     }
 
     #[test]
@@ -724,7 +766,7 @@ mod tests {
         map.blocks.get_mut(&[1, 0, 1]).unwrap().flow = Dir::East.bit();
         let mut rng = Rng(7);
         for _ in 0..20 {
-            assert_eq!(choose(&map, IVec3::new(1, 0, 1), Dir::North, &mut rng), Some(Dir::East));
+            assert_eq!(choose(&map, IVec3::new(1, 0, 1), Dir::North, None, &mut rng), Some(Dir::East));
         }
     }
 

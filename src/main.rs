@@ -25,6 +25,7 @@ mod police;
 mod scenario;
 mod schedule;
 mod shops;
+mod sim_area;
 mod sprite;
 mod traffic;
 mod vehicles;
@@ -91,6 +92,7 @@ fn main() -> AppExit {
             dialog::DialogPlugin,
             guidance::GuidancePlugin,
             shops::ShopsPlugin,
+            sim_area::SimAreaPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {

@@ -472,7 +472,7 @@ fn dispatch(
     mut materials: ResMut<Assets<StandardMaterial>>,
     player: Single<&Player>,
     cars: Query<&Car>,
-    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Has<CarAi>, Has<Driver>)>,
+    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Has<CarAi>, Has<Driver>, Has<crate::sim_area::Frozen>)>,
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
@@ -481,7 +481,7 @@ fn dispatch(
     let patrols = if settings.police_patrols { PATROL_CARS } else { 0 };
     let needed = if wanted.level == 0 { patrols } else { wanted_cars(wanted.level) };
     let mut active = 0;
-    for (e, c, mut p, wreck, sinking, patrolling, manned) in &mut police {
+    for (e, c, mut p, wreck, sinking, patrolling, manned, frozen) in &mut police {
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
         p.out = officers.iter().any(|(o, _)| o.car == e);
         let crew_on_foot = officers.iter().any(|(o, dead)| o.car == e && !dead);
@@ -499,7 +499,8 @@ fn dispatch(
                 commands.entity(e).insert(Driver);
             }
         }
-        if dist.min(c.pos.xz().distance(known)) > DESPAWN_FAR && !crew_on_foot {
+        // a patrol left out of the simulation area (sim_area.rs) is gone too: new ones come near
+        if (dist.min(c.pos.xz().distance(known)) > DESPAWN_FAR || frozen) && !crew_on_foot {
             commands.entity(e).despawn();
         } else if wreck || sinking {
         } else if active >= needed && !p.out && dist > SPAWN_NEAR {
@@ -1055,5 +1056,48 @@ mod tests {
         assert!(gets_out(0.0, 6.0, STALLED_SECS + 0.1), "stuck: walk the rest");
         assert!(!gets_out(0.0, STALLED_RANGE + 1.0, STALLED_SECS + 0.1));
         assert_eq!((crew(1), crew(2), crew(5)), (1, 2, 2));
+    }
+
+    #[test]
+    fn a_chase_from_far_away_keeps_moving() {
+        // a straight road along z = 2, 100 cells long; the player at its east end, a police
+        // car (chasing) and another car at the west end, more than a chunk out of the
+        // simulation area
+        use crate::common::{Driving, Rng};
+        use crate::map::{FULL, Tile};
+        use crate::schedule::Stage;
+        let mut map = Map::default();
+        for x in 0..100 {
+            for z in 0..5 {
+                let surface = if z == 2 { Surface::Road } else { Surface::Ground };
+                map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface, flow: 0 });
+            }
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, crate::sim_area::SimAreaPlugin, crate::vehicles::VehiclesPlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 60.0)))
+            .configure_sets(Update, (Stage::Input, Stage::Ai, Stage::Movement).chain())
+            .add_systems(Update, chase.in_set(Stage::Ai))
+            .insert_resource(MapRes { map, generation: 0 })
+            .insert_resource(Defs::load(crate::defs::DEFS_DIR).unwrap())
+            .insert_resource(Rng(3))
+            .insert_resource(Wanted { level: 2, blinking: false })
+            .insert_resource(Heat { seen: true, known: Some((Vec3::new(95.5, 1.0, 2.5), Vec2::ZERO)), ..default() })
+            .init_resource::<Driving>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<crate::events::Knocked>();
+        app.world_mut().spawn(Player { pos: Vec3::new(95.5, 1.0, 1.5), heading: 0.0, vy: 0.0 });
+        let east = std::f32::consts::FRAC_PI_2;
+        let police = app.world_mut().spawn((car_at(4.5, 2.5, east), Police::default(), Transform::default())).id();
+        let mut other = car_at(4.5, 0.5, east);
+        other.input.throttle = 1.0;
+        let other = app.world_mut().spawn((other, Transform::default())).id();
+        for _ in 0..120 {
+            app.update();
+        }
+        let x = |e| app.world().get::<Car>(e).unwrap().pos.x;
+        assert!(x(police) > 8.0, "the chasing car drove on, to x {}", x(police));
+        // any other car out there is frozen, foot on the gas or not
+        assert!((x(other) - 4.5).abs() < 0.01, "the other car stood still, at x {}", x(other));
     }
 }

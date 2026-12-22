@@ -14,6 +14,7 @@ use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
 use crate::map::{FULL, Map, Surface};
 use crate::schedule::Stage;
+use crate::sim_area::{Frozen, SimArea};
 use crate::sprite::{self, PX};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -221,13 +222,16 @@ fn step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dis
     Some(next.with_y(settle(next.y, floor, dt)))
 }
 
-fn wander(
+/// Walking about, or running away; out of the simulation area only when running away
+/// (sim_area.rs: nobody walks in from out there to take their place).
+pub(crate) fn wander(
     mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
+    area: Option<Res<SimArea>>,
     cars: Query<&Car>,
-    mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), (Without<Dead>, Without<Down>)>,
+    mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), (Without<Dead>, Without<Down>, Without<Frozen>)>,
 ) {
     let dt = time.delta_secs();
     let map = &map.map;
@@ -265,7 +269,8 @@ fn wander(
             // only ground or a crossing ahead: no roads, no water, no walls, no cars; but someone
             // left on a road after a panic may walk on until they're off it
             let on_road = !map.surface_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP).is_some_and(Surface::for_pedestrians);
-            match step(map, cars, &outline, p.pos, p.heading, PEDESTRIAN_SPEED * dt, dt, |s| s.for_pedestrians() || (on_road && s != Surface::Water)) {
+            let step = step(map, cars, &outline, p.pos, p.heading, PEDESTRIAN_SPEED * dt, dt, |s| s.for_pedestrians() || (on_road && s != Surface::Water));
+            match step.filter(|next| area.as_ref().is_none_or(|a| a.contains(next.xz()))) {
                 Some(next) => {
                     p.pos = next;
                     Some(PEDESTRIAN_SPEED)
@@ -339,8 +344,8 @@ fn tumble(mut commands: Commands, time: Res<Time>, mut people: Query<(Entity, &m
 fn run_over(
     driving: Res<Driving>,
     player: Single<Entity, With<crate::common::Player>>,
-    cars: Query<(Entity, &Car), Without<Sinking>>,
-    pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
+    cars: Query<(Entity, &Car), (Without<Sinking>, Without<Frozen>)>,
+    pedestrians: Query<(Entity, &Pedestrian, &Health), (Without<Dead>, Without<Frozen>)>,
     mut damage: MessageWriter<Damage>,
     mut crimes: MessageWriter<Crime>,
 ) {
