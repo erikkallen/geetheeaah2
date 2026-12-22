@@ -84,24 +84,24 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Known issues (small, for whoever passes by)
 
 - The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
-- Day and night: no editor option for the time and no key to go back; see-through buildings get no window glow; the window-tile list and lamp-head positions are copied tables (update them if the atlas or lamp sprites change); street-light pools don't light cars or people.
+- Day and night: no key to go back in time; see-through buildings get no window glow; the window-tile list and lamp-head positions are copied tables (update them if the atlas or lamp sprites change); street-light pools don't light cars or people.
 - audio.rs screeches the tyres on its own rule (over 1.2 cells/s sideways); it should use `tracks::marking`, so sharp corners and hard braking screech too. Tyre marks may look faint (width 0.035, opacity 0.75 in tracks.json).
-- Sound: nobody has listened yet (mix, loop seams, siren and engine character, the 14-cell range); traffic cars have no engine sound; no left/right panning; sound doesn't pause with a dialog.
-- After halving car speeds: camera.rs still zooms out by the old top speeds, so half as much now. AI cars only blink while steering hard, not before a turn. `parts.track` is unused. Lamp children exist for parked cars too.
+- Sound: traffic cars have no engine sound; no left/right panning; sound doesn't pause with a dialog.
+- AI cars only blink while steering hard, not before a turn. `parts.track` is unused. Lamp children exist for parked cars too.
 - Police station: no visible officers inside (the desk officer has no sprite); patrol cars don't drive back to it.
-- Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital; not yet played on the islands.
+- Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital.
 - Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
-- Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.
-- Car alarms: the flashing has not been seen on screen; a cop arriving while the alarm still flashes doesn't make it count; no sound yet.
+- Ambulances: dead officers are never collected; an ambulance on a job is despawned if the player moves away.
+- Car alarms: a cop arriving while the alarm still flashes doesn't make it count.
 - A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
-- Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs; traffic, police and pedestrians not yet watched on the islands.
+- Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
 - Instruction counts of tests with many threads (the `sim_area` tests) still vary by thousands of M between runs.
-- Taxis: the taxi sign and the fare HUD have not been seen on screen; AI taxis don't pick up fares; for 2 s between fares the phone can ring.
+- Taxis: AI taxis don't pick up fares; for 2 s between fares the phone can ring.
 - 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
 - No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
-- Not yet seen on screen: the new traffic AI, walking by direction, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
+- Police switching `CarAi` on and off with the wanted level has no test.
 - The editor tile palette shows 256 slots, mostly empty magenta.
 - 8-bit beige gravel looks grey-green (no beige in the palette).
 - `find_bay` scans every bay on the map; `run_over` and the officer loop are still full scans (not hot spots yet).
