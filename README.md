@@ -26,9 +26,11 @@ editing.
 - **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
   patrol to look around). They only find you by sight, so get out of view (or outrun them in a
   fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm.
+  Patrols set out from the police station; BUSTED, you're let go outside it, and its desk takes
+  $500 to drop a star (but the officer there sees you walk in).
 - **Missions:** phones ring when Jake has a job for you; missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
-- **Shops:** a hospital (health, armour, where you wake up), a gun shop (better guns after
+- **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
   missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays).
 - **You:** pick your look and name at the start; stamina for running; a weapon bar with your
   fists and every gun you carry; first-time hints explain the keys.

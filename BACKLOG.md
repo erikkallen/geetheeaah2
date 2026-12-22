@@ -8,6 +8,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/skids-and-tracks` (after `feat/car-anatomy`, which owns `vehicles.rs` and adds the wheel positions; a new `tracks.rs`): proper handbrake skids, and tyre marks.
+  - Handbrake (Space, `HANDBRAKE_KEY`; it exists: it lowers grip to `handbrake_grip`): make it a real skid that you can steer: the back wheels lock and slide out, the car slows, and you can swing it round a corner. Drive-align must not work against it: no aligning while the handbrake is held or while the car slides sideways. Tune after the speed halving, so a skid is fun at the new speeds; numbers per vehicle in the defs.
+  - Tyre marks: when a wheel slides sideways past a threshold (sharp corner, handbrake skid, hard braking), dark marks are left on the road under the wheels (positions from the car-anatomy wheel parts), as short segments that fade away after a while (e.g. 20 s; in the defs). Only on road, sidewalk and other hard ground; none on grass or water. Cap the number of marks (oldest go first) so long drifts cost nothing.
+  - Works for every car, AI traffic too (they rarely slide); marks in the 8-bit look as well.
+  - Tests: headless, within the test budget: a handbrake turn rotates the car further than a normal turn at the same speed; skidding leaves marks under the rear wheels, driving straight leaves none; marks fade and disappear; the cap holds.
 - `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
 
 
@@ -31,6 +36,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/police-station`: a police station in the city (block (6, 3), door onto x = 30; a white front with a blue POLICE sign, two police cars in its bays); BUSTED wakes you outside it (WASTED still at the hospital); new police cars set out from it when it is near; searching cars sometimes head back to it; a desk pays off a star for $500, and the desk officer sees you if you walk in wanted.
 - `docs/readme`: README brought up to date (islands, missions, shops, side jobs, controls, checks), a new screenshot and a map preview in `docs/`; pushed.
 - `feat/ambulance-mission`: in an ambulance, C starts a shift: round n has n injured people at kerbs nearby; pick them up in any order and take them to the hospital before the timer runs out (each crash costs 4 s); pay grows per patient and round. New Lua functions `drop_off`, `crash_costs`, `hospital`, `spawn_patient`, and `wait_pick_up` takes a list. An ambulance hint.
 - `feat/tutorial-hints`: 11 first-time hints (start, car, taxi, gun, wanted, busted, wasted, phone, shop menu, stamina, car alarm) in a box at the bottom; texts in `assets/defs/hints.json` with key names from the code's constants; H closes; seen list in `$XDG_DATA_HOME/geetheeaah2/hints_seen.json` (`HINTS_RESET=1` resets); off in tests and scenarios.
@@ -87,6 +93,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Police station: no visible officers inside (the desk officer has no sprite); patrol cars don't drive back to it.
 - Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital; not yet played on the islands.
 - Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
 - Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.

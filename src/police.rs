@@ -12,8 +12,13 @@
 //! they lose you. Close by and (nearly) stopped, or
 //! stuck where the car can't follow, the officers get out and chase you on foot; from 3 stars
 //! they shoot. Caught (an officer or a stopped police car next to you on foot, or boxed in in
-//! your car) = busted: on foot at the hospital (shops.rs moves you there), not wanted and without a weapon
-//! (`Busted` event). Dying (WASTED) also ends being wanted. The police car kind:
+//! your car) = busted: on foot outside the police station (shops.rs moves you there), not wanted and
+//! without a weapon (`Busted` event).
+//!
+//! The police station (`station`: the building with the `STATION_SIGN` desk sign, tools/gen_map.py):
+//! new police cars set out from the road in front of it while it's in the simulated area and near
+//! enough, searching cars now and then head back towards it, and the officer at the desk sees
+//! whoever walks in (`DESK_SIGHT`). Dying (WASTED) also ends being wanted. The police car kind:
 //! assets/defs/police.json.
 //!
 //! Officers on foot are pedestrians (`Pedestrian` + `Health`) with an `Officer` marker, so
@@ -130,6 +135,13 @@ const STRIDE: f32 = 0.12;
 const TURNS: [f32; 7] = [0.0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8];
 const TRACER_TIME: f32 = 0.08;
 const TRACER_WIDTH: f32 = 0.025;
+/// The police station's front desk: a map object with this sprite in the station's room.
+pub const STATION_SIGN: &str = "shop_police";
+/// The officer at the desk sees this far (cells): the room and its doorway.
+const DESK_SIGHT: f32 = 1.6;
+/// Searching, a car picks the road in front of the station as its next spot this often (0..1),
+/// when that's within `2 * SEARCH_RADIUS` of where you were seen.
+const BACK_TO_STATION: f32 = 0.25;
 
 pub struct PolicePlugin;
 
@@ -227,6 +239,16 @@ pub fn sees_player(world: &mut World) -> bool {
     let at = world.query::<&Player>().single(world).expect("a player").pos;
     let cops: Vec<(Vec3, f32)> = world.query::<(&Car, &Police)>().iter(world).filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).collect();
     witnessed(&world.resource::<MapRes>().map, &cops, at)
+}
+
+/// The police station on `map`: its desk sign and the way out of its door (a unit step on the
+/// ground: the side of the desk's cell with no wall). Outside the door is `desk + 2 * out`, the
+/// road in front `desk + 3 * out`.
+pub fn station(map: &Map) -> Option<(Vec3, Vec3)> {
+    let desk = Vec3::from(map.objects.iter().find(|o| o.sprite == STATION_SIGN)?.pos);
+    let (cell, level) = (desk.floor().as_ivec3(), desk.y.round() as i32);
+    let out = [IVec2::NEG_Y, IVec2::X, IVec2::Y, IVec2::NEG_X].into_iter().find(|d| !map.blocks.contains_key(&[cell.x + d.x, level, cell.z + d.y]))?;
+    Some((desk, Vec3::new(out.x as f32, 0.0, out.y as f32)))
 }
 
 /// Officer sprites and the tracer of their shots, made once.
@@ -458,6 +480,8 @@ fn wanted_level(
     mut heat: ResMut<Heat>,
     investigate: Res<Investigate>,
     driving: Res<Driving>,
+    // the station's desk, looked up again when the map changes
+    mut desk: Local<Option<(u64, Option<Vec3>)>>,
     player: Single<(Entity, &Player)>,
     cars: Query<&Car>,
     police: Query<(&Car, &Police), (Without<Wreck>, Without<Sinking>)>,
@@ -468,7 +492,12 @@ fn wanted_level(
     // raised by something else than a crime: as good as reported where you are
     let mut reported = (wanted.level > heat.level).then_some(at);
     // who can see: officers on foot, and police cars with their officers in them
-    let cops: Vec<(Vec3, f32)> = police.iter().filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).chain(officers.iter().map(|o| (o.pos, SIGHT))).collect();
+    if desk.is_none_or(|(generation, _)| generation != map.generation) {
+        *desk = Some((map.generation, station(&map.map).map(|s| s.0)));
+    }
+    let desk = desk.and_then(|d| d.1).map(|at| (at, DESK_SIGHT));
+    let cops: Vec<(Vec3, f32)> =
+        police.iter().filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).chain(officers.iter().map(|o| (o.pos, SIGHT))).chain(desk).collect();
     heat.scene = heat.scene.map(|(at, left)| (at, left - time.delta_secs())).filter(|s| s.1 > 0.0 && wanted.level == 0);
     for c in crimes.read().filter(|c| c.by == pe) {
         let counts = witnessed(&map.map, &cops, c.at);
@@ -502,7 +531,7 @@ fn dispatch(
     wanted: Res<Wanted>,
     settings: Res<crate::common::SpawnSettings>,
     // (a pair: a system takes at most 16 parameters)
-    (mut heat, investigate): (ResMut<Heat>, Res<Investigate>),
+    (mut heat, investigate, area): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>),
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -570,12 +599,22 @@ fn dispatch(
     heat.spawn_in = SPAWN_EVERY;
     let def = defs.vehicles["police"].clone();
     let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
-    // a free spot (no car within a cell) around where you were seen, out of your view: no
+    let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0);
+    // from the road in front of the police station, while it's simulated and near enough to stay
+    let from_station = station(&map.map).and_then(|(desk, out)| {
+        spawn_spots(&map.map, (desk + out * 3.0).xz(), 0.0..=1.0, def.handling.height, def.handling.step).into_iter().find(|s| {
+            area.as_ref().is_none_or(|a| a.contains(s.xz())) && s.xz().distance(at).min(s.xz().distance(known)) < DESPAWN_FAR && free(s)
+        })
+    });
+    // else a free spot (no car within a cell) around where you were seen, out of your view: no
     // turning up right on top of you while they don't know where you are
-    let spots: Vec<Vec3> = spawn_spots(&map.map, known, SPAWN_NEAR..=SPAWN_FAR, def.handling.height, def.handling.step)
-        .into_iter()
-        .filter(|s| s.xz().distance(at) >= SPAWN_NEAR && cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0))
-        .collect();
+    let spots: Vec<Vec3> = match from_station {
+        Some(s) => vec![s],
+        None => spawn_spots(&map.map, known, SPAWN_NEAR..=SPAWN_FAR, def.handling.height, def.handling.step)
+            .into_iter()
+            .filter(|s| s.xz().distance(at) >= SPAWN_NEAR && free(s))
+            .collect(),
+    };
     if spots.is_empty() {
         return;
     }
@@ -657,8 +696,14 @@ fn chase(
                 let spot = match p.search {
                     None => heat.guess().unwrap_or(seen_at),
                     Some(_) => {
+                        // now and then back towards the station, when it's near where you were seen
+                        let home = station(map).map(|(desk, out)| desk + out * 3.0).filter(|h| h.xz().distance(seen_at.xz()) < 2.0 * SEARCH_RADIUS);
                         let spots = spawn_spots(map, seen_at.xz(), 0.0..=SEARCH_RADIUS, c.handling.height, c.handling.step);
-                        if spots.is_empty() { seen_at } else { spots[rng.pick(spots.len())] }
+                        match home {
+                            Some(home) if rng.next() < BACK_TO_STATION => home,
+                            _ if spots.is_empty() => seen_at,
+                            _ => spots[rng.pick(spots.len())],
+                        }
                     }
                 };
                 p.search = Some((spot, nearest_road(map, spot).unwrap_or_default(), SEARCH_SPOT_SECS));
