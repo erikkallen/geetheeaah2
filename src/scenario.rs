@@ -1,4 +1,5 @@
-//! Scripted runs of the real game, to check a feature without a keyboard:
+//! Scripted runs of the real game, for what needs the screen (textures, the 8-bit look, the HUD
+//! and other UI in a screenshot); everything else is a test in `cargo test` (src/checks):
 //!
 //!     SCENARIO=smoke cargo run
 //!
@@ -7,11 +8,9 @@
 //! `target/scenario-<name>.png` and exits, with exit code 1 on FAIL. Without SCENARIO set,
 //! nothing here runs.
 //!
-//! Add a scenario: write a system below that calls `Scenario::finish`, add its name to
-//! `SCENARIOS` and register it in `ScenarioPlugin::build`. To test one feature, run it on a
-//! small test map with nothing random in it (add it to `TEST_MAPS`) and place the people and
-//! cars it needs with `vehicles::spawn_car` and `pedestrians::spawn_pedestrian`: faster, and
-//! no passing car or stray pedestrian spoils the test.
+//! Add a scenario: write a system below that calls `Scenario::finish` as soon as what it shows
+//! is loaded, add its name to `SCENARIOS` and register it in `ScenarioPlugin::build`. A small
+//! test map with nothing random in it goes in `TEST_MAPS`.
 
 use crate::AppState;
 use crate::common::{Car, Health, PERSON_HEIGHT, PERSON_STEP, Player, SpawnSettings, Wanted, Weapon};
