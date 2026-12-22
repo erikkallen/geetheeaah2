@@ -14,6 +14,7 @@ mod crowds;
 mod garage;
 mod hud;
 mod map_data;
+mod missions;
 mod on_foot;
 mod pickups;
 mod taxis;

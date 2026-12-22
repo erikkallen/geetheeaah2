@@ -1,35 +1,37 @@
-//! Missions: chains of jobs read from assets/missions/*.json, one chain per file, played in order.
+//! Missions: Luau scripts in assets/missions (script.rs runs them). `<chain>_<n>_<name>.luau` is
+//! mission n of a chain (`jake_1_intro`, `jake_2_cars`...), played in order; any other script is
+//! a side job that a feature starts itself (`Missions::start_side`, e.g. taxis.rs "taxi").
+//!
 //! While a chain has a mission waiting, every phone booth and phone pole on the map rings (a
 //! pulsing ring above it, and the HUD arrow points to the nearest); walk up to one to answer and
-//! the mission starts. Completing it makes the phone ring for the next one; failing it (WASTED,
-//! BUSTED, the car destroyed, time up) makes it ring for the same one again. Progress is kept
-//! for the session (`Missions::done`).
+//! the mission starts. Completing it makes the phone ring for the next one; failing it makes it
+//! ring for the same one again. Progress is kept for the session (`Missions::done`).
 //!
-//! A mission is a list of steps (`StepKind`): a dialog, go to a place, steal a car (of a class,
-//! or upgraded at a garage), deliver that car to a garage, kill someone (a cop, a pedestrian),
-//! lose the wanted level. Every step may pay `reward` when done and have a `time` limit; the
-//! mission pays `reward` and adds `unlocks` (for shops to read) when passed. Dialog lines may say
-//! `{name}`: the player's name (`PlayerLook`). guidance.rs shows `Guidance`: the objective line,
-//! the arrow and MISSION PASSED / FAILED; dialog.rs the dialog box.
-//!
-//! The rules (what ends a step, what fails a mission) are pure: `advance`, unit-tested below.
-//! `run_missions` gathers what happened this frame into `Seen` for it.
+//! The game functions a script calls are done in `Ctx::call`; the waits among them become a
+//! `Wait`, checked each frame by the pure `advance` (unit-tested below) on what `Ctx::seen`
+//! gathered. `advance` also fails the mission: WASTED, BUSTED, the mission's car destroyed, time
+//! up (`timer`), out of the car (`stay_in_car`). A script error fails it too, and goes to the log.
+//! guidance.rs shows `Guidance`: the objective line, the arrow and MISSION PASSED / FAILED;
+//! dialog.rs the dialog box.
 
 use crate::AppState;
 use crate::character::PlayerLook;
-use crate::common::{Car, Dead, Driving, InPlay, Money, Pedestrian, Player, Rng, Wanted};
+use crate::common::{Car, Dead, Driving, InPlay, Money, Pedestrian, Player, Rng, Walk, Wanted, right};
 use crate::damage::Wreck;
 use crate::defs::Defs;
 use crate::dialog::Dialog;
 use crate::editor::MapRes;
 use crate::events::{Busted, Died};
 use crate::garage::CarUpgrades;
-use crate::map::Surface;
+use crate::map::{CarSpawn, Surface};
 use crate::police::{Officer, Police};
 use crate::schedule::Stage;
+use crate::script::{Resumed, Scripts};
+use crate::sprite::{self, PX};
+use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use serde::Deserialize;
+use mlua::{IntoLua, IntoLuaMulti, Lua, MultiValue, Table, Thread, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MISSIONS_DIR: &str = "assets/missions";
@@ -41,116 +43,35 @@ const ANSWER_RANGE: f32 = 0.35;
 const LEAVE_RANGE: f32 = 1.0;
 /// A delivered car must stand on a garage cell this close to the garage picked.
 const GARAGE_RANGE: f32 = 3.0;
+/// A car stopped next to a person or a place (`wait_stop`, `wait_pick_up`): slower than this
+/// (cells per second).
+pub const STOP_SPEED: f32 = 0.3;
 
-/// One file of assets/missions: a chain, played in order.
-#[derive(Deserialize, Clone, Debug)]
+/// A chain's scripts, in order.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Chain {
-    pub missions: Vec<Mission>,
+    pub name: String,
+    pub missions: Vec<String>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct Mission {
-    pub id: String,
-    pub title: String,
-    pub steps: Vec<Step>,
-    /// Paid when passed, on top of the steps' rewards.
-    #[serde(default)]
-    pub reward: u32,
-    /// Added to `Missions::unlocked` when passed, e.g. "gunshop:shotgun".
-    #[serde(default)]
-    pub unlocks: Vec<String>,
+/// The chains among script names: `<chain>_<n>_...`, by chain name, then n.
+pub fn chains<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Chain> {
+    let mut by: BTreeMap<&str, Vec<(u32, &str)>> = BTreeMap::new();
+    for name in names {
+        let mut parts = name.splitn(3, '_');
+        if let (Some(chain), Some(Ok(n))) = (parts.next(), parts.next().map(str::parse::<u32>)) {
+            by.entry(chain).or_default().push((n, name));
+        }
+    }
+    by.into_iter()
+        .map(|(chain, mut m)| {
+            m.sort();
+            Chain { name: chain.into(), missions: m.into_iter().map(|(_, s)| s.into()).collect() }
+        })
+        .collect()
 }
 
-#[derive(Deserialize, Clone, Debug)]
-pub struct Step {
-    #[serde(flatten)]
-    pub kind: StepKind,
-    /// The HUD's objective line while this step is on.
-    #[serde(default)]
-    pub objective: String,
-    /// Paid when the step is done.
-    #[serde(default)]
-    pub reward: u32,
-    /// Seconds to do it in; then the mission fails.
-    #[serde(default)]
-    pub time: Option<f32>,
-}
-
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum StepKind {
-    /// A phone call or talk: done when the dialog is closed.
-    Dialog { speaker: String, lines: Vec<Line> },
-    /// Be (on foot or driving) within `radius` of `at`.
-    Goto {
-        at: [f32; 3],
-        #[serde(default = "one")]
-        radius: f32,
-    },
-    /// Drive a car of one of `cars` (vehicle kinds in assets/defs, with what the car is worth),
-    /// or any car with garage upgrades when `upgraded` (worth that); each upgrade level adds
-    /// `per_upgrade`. The car is the mission's car from then on: destroyed = failed.
-    Steal {
-        #[serde(default)]
-        cars: BTreeMap<String, u32>,
-        #[serde(default)]
-        upgraded: Option<u32>,
-        #[serde(default)]
-        per_upgrade: u32,
-    },
-    /// Drive the mission's car into a garage (`at`, or one picked at random); pays what the car
-    /// is worth on top of `reward`.
-    Deliver {
-        #[serde(default)]
-        at: Option<[f32; 3]>,
-    },
-    /// `count` deaths of `target`.
-    Kill {
-        target: Victim,
-        #[serde(default = "one_kill")]
-        count: u32,
-    },
-    /// Wanted level back to 0.
-    LoseWanted,
-    /// A taxi fare (taxis.rs makes these): stop the mission's car within `radius` of `at`, where
-    /// the fare waits; they get in.
-    PickUp {
-        at: [f32; 3],
-        #[serde(default = "one")]
-        radius: f32,
-    },
-    /// Stop the mission's car, with the fare in it, within `radius` of `at`; pays `reward` plus
-    /// `per_second` for every second of the time limit left.
-    DropOff {
-        at: [f32; 3],
-        #[serde(default = "one")]
-        radius: f32,
-        #[serde(default)]
-        per_second: f32,
-    },
-}
-
-/// A taxi stopped next to the fare or the destination: slower than this (cells per second).
-pub const TAXI_STOP_SPEED: f32 = 0.3;
-
-fn one() -> f32 {
-    1.0
-}
-
-fn one_kill() -> u32 {
-    1
-}
-
-/// A dialog line: a plain string is said by the step's `speaker`.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-#[serde(untagged)]
-pub enum Line {
-    Said(String),
-    By { by: String, text: String },
-}
-
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Victim {
     /// A police officer on foot.
     Cop,
@@ -161,6 +82,15 @@ pub enum Victim {
 }
 
 impl Victim {
+    fn parse(s: &str) -> Option<Victim> {
+        Some(match s {
+            "cop" => Victim::Cop,
+            "pedestrian" => Victim::Pedestrian,
+            "anyone" => Victim::Anyone,
+            _ => return None,
+        })
+    }
+
     fn matches(self, officer: bool) -> bool {
         match self {
             Victim::Cop => officer,
@@ -170,69 +100,125 @@ impl Victim {
     }
 }
 
-/// What a car is worth to a steal step, `None`: it doesn't count. `kind`: its vehicle kind,
+/// What a script waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wait {
+    /// `dialog`: the dialog box closed.
+    Dialog,
+    /// `wait_frame`: the next frame.
+    Frame,
+    /// Be (on foot or driving) within `radius` of `at`.
+    Goto { at: Vec3, radius: f32 },
+    /// Drive a car of one of `cars` (vehicle kinds in assets/defs, with what the car is worth),
+    /// or any car with garage upgrades when `upgraded` (worth that); each upgrade level adds
+    /// `per_upgrade`. The car is the mission's car from then on: destroyed = failed.
+    Steal { cars: BTreeMap<String, u32>, upgraded: Option<u32>, per_upgrade: u32 },
+    /// Drive the mission's car into the garage at `at` (any garage: `None`); the garage takes it.
+    Deliver { at: Option<Vec3> },
+    /// `count` deaths of `target` by the player's hand.
+    Kill { target: Victim, count: u32 },
+    /// The wanted level at most this.
+    Wanted(u32),
+    /// Stop the mission's car within `radius` of `at`.
+    Stop { at: Vec3, radius: f32 },
+    /// Stop the mission's car within `radius` of `person`; they get in.
+    PickUp { person: Entity, radius: f32 },
+}
+
+/// What a car is worth to a steal wait, `None`: it doesn't count. `kind`: its vehicle kind,
 /// `levels`: its garage upgrade levels added up.
-pub fn car_value(step: &StepKind, kind: &str, levels: u32) -> Option<u32> {
-    let StepKind::Steal { cars, upgraded, per_upgrade } = step else { return None };
+pub fn car_value(wait: &Wait, kind: &str, levels: u32) -> Option<u32> {
+    let Wait::Steal { cars, upgraded, per_upgrade } = wait else { return None };
     let base = cars.get(kind).copied().or(upgraded.filter(|_| levels > 0))?;
     Some(base + per_upgrade * levels)
 }
 
-/// The mission being played, and where in it.
-#[derive(Clone, Debug)]
+/// Where the arrow points when the wait has no place of its own (`target`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    At(Vec3),
+    /// A car or a person, wherever they go.
+    Follow(Entity),
+}
+
+/// The mission being played.
+#[derive(Default, Debug)]
 pub struct Run {
-    pub chain: usize,
-    pub mission: usize,
-    pub step: usize,
-    /// The step's start was done (dialog opened, garage picked).
-    pub entered: bool,
+    /// The script's name.
+    pub script: String,
+    /// The chain it's from; `None`: a side job.
+    pub chain: Option<usize>,
+    /// The script's coroutine, once started.
+    pub thread: Option<Thread>,
+    pub wait: Option<Wait>,
+    pub objective: String,
+    pub target: Option<Target>,
+    /// `timer`: seconds left, then the mission fails.
     pub time_left: Option<f32>,
-    /// The stolen car, and what it's worth.
+    /// The mission's car (stolen, or the taxi), and what it's worth.
     pub car: Option<(Entity, u32)>,
-    /// Where the step wants you: a garage, a place.
-    pub place: Option<Vec3>,
+    /// `stay_in_car`: getting out of the mission's car fails the mission with this.
+    pub stay_in_car: Option<String>,
+    /// People in the mission's car (`wait_pick_up`); they get out when it ends or at `let_out`.
+    pub passengers: u32,
+    /// Kills counted for the kill wait on.
     pub kills: u32,
-    /// Money paid so far.
+    /// Money paid since the last MISSION PASSED.
     pub earned: u32,
+    /// Ends it at the next frame, without a banner (taxi duty off).
+    pub stop: bool,
 }
 
 impl Run {
-    pub fn new(chain: usize, mission: usize, m: &Mission) -> Run {
-        Run { chain, mission, step: 0, entered: false, time_left: m.steps.first().and_then(|s| s.time), car: None, place: None, kills: 0, earned: 0 }
+    pub fn new(script: &str, chain: Option<usize>) -> Run {
+        Run { script: script.into(), chain, ..default() }
     }
 }
 
-/// What happened this frame, as far as the step on cares.
+/// What happened this frame, as far as the wait on cares.
 #[derive(Default, Debug)]
 pub struct Seen {
     pub dt: f32,
     /// WASTED or BUSTED.
     pub player_lost: Option<&'static str>,
     pub dialog_open: bool,
-    /// The car the player drives, if it counts for the steal step, and what it's worth.
+    /// The car the player drives, if it counts for the steal wait, and what it's worth.
     pub stolen: Option<(Entity, u32)>,
     /// The mission's car is gone or a wreck.
     pub car_lost: bool,
-    /// At the place (goto), or in the mission's car in the garage (deliver).
+    /// At the place (goto, stop, pick up), or in the mission's car in the garage (deliver).
     pub arrived: bool,
+    /// The person to pick up is dead or gone.
+    pub person_lost: bool,
     pub kills: u32,
     pub wanted: u32,
     /// Driving the mission's car.
     pub in_car: bool,
 }
 
+/// What a finished wait hands back to the script.
+#[derive(Debug, PartialEq)]
+pub enum Reply {
+    Nothing,
+    /// The stolen car, and what it's worth.
+    Car(Entity, u32),
+    /// What the delivered car was worth.
+    Value(u32),
+    /// Picked up (`false`: the person died first).
+    Aboard(bool),
+    /// The frame's seconds.
+    Seconds(f32),
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Progress {
     Going,
-    /// A step was done and paid this much.
-    Paid(u32),
-    /// The last step was done and paid this much: the mission's own reward is due too.
-    Passed(u32),
+    Done(Reply),
     Failed(String),
 }
 
-/// One frame of the mission: what ends the step, what fails the mission.
-pub fn advance(m: &Mission, run: &mut Run, seen: &Seen) -> Progress {
+/// One frame of a wait: what ends it, what fails the mission.
+pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
     if let Some(why) = seen.player_lost {
         return Progress::Failed(why.into());
     }
@@ -245,49 +231,36 @@ pub fn advance(m: &Mission, run: &mut Run, seen: &Seen) -> Progress {
             return Progress::Failed("Out of time".into());
         }
     }
-    let Some(step) = m.steps.get(run.step) else { return Progress::Passed(0) };
-    if !run.entered {
-        return Progress::Going;
-    }
-    if matches!(step.kind, StepKind::PickUp { .. } | StepKind::DropOff { .. }) && !seen.in_car {
-        return Progress::Failed("You left the taxi".into());
+    if let Some(why) = &run.stay_in_car
+        && !seen.in_car
+    {
+        return Progress::Failed(why.clone());
     }
     run.kills += seen.kills;
-    let mut pay = step.reward;
-    let done = match &step.kind {
-        StepKind::Dialog { .. } => !seen.dialog_open,
-        StepKind::Goto { .. } => seen.arrived,
-        StepKind::Steal { .. } => {
-            run.car = seen.stolen;
-            seen.stolen.is_some()
-        }
-        StepKind::Deliver { .. } => {
-            let delivered = seen.arrived && run.car.is_some();
-            if delivered {
-                pay += run.car.take().map_or(0, |(_, value)| value);
-            }
-            delivered
-        }
-        StepKind::Kill { count, .. } => run.kills >= *count,
-        StepKind::LoseWanted => seen.wanted == 0,
-        StepKind::PickUp { .. } => seen.arrived,
-        StepKind::DropOff { per_second, .. } => {
-            if seen.arrived {
-                pay += (per_second * run.time_left.unwrap_or(0.0)).round() as u32;
-            }
-            seen.arrived
-        }
+    let reply = match wait {
+        Wait::Dialog => (!seen.dialog_open).then_some(Reply::Nothing),
+        Wait::Frame => Some(Reply::Seconds(seen.dt)),
+        Wait::Goto { .. } | Wait::Stop { .. } => seen.arrived.then_some(Reply::Nothing),
+        Wait::Steal { .. } => seen.stolen.map(|(e, value)| {
+            run.car = Some((e, value));
+            Reply::Car(e, value)
+        }),
+        Wait::Deliver { .. } => seen.arrived.then(|| run.car.take()).flatten().map(|(_, value)| Reply::Value(value)),
+        Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Nothing),
+        Wait::Wanted(level) => (seen.wanted <= *level).then_some(Reply::Nothing),
+        Wait::PickUp { .. } if seen.person_lost => Some(Reply::Aboard(false)),
+        Wait::PickUp { .. } => seen.arrived.then(|| {
+            run.passengers += 1;
+            Reply::Aboard(true)
+        }),
     };
-    if !done {
-        return Progress::Going;
+    match reply {
+        Some(r) => {
+            run.kills = 0;
+            Progress::Done(r)
+        }
+        None => Progress::Going,
     }
-    run.step += 1;
-    run.entered = false;
-    run.kills = 0;
-    run.place = None;
-    run.time_left = m.steps.get(run.step).and_then(|s| s.time);
-    run.earned += pay;
-    if run.step == m.steps.len() { Progress::Passed(pay) } else { Progress::Paid(pay) }
 }
 
 /// The missions, the progress through them and the one being played.
@@ -296,28 +269,16 @@ pub struct Missions {
     pub chains: Vec<Chain>,
     /// Per chain: how many missions are done.
     pub done: Vec<usize>,
-    /// From the passed missions' `unlocks`.
+    /// From the scripts' `unlock`, for shops to read (e.g. "gunshop:shotgun").
     pub unlocked: BTreeSet<String>,
     pub run: Option<Run>,
-    /// A mission made in code (a taxi fare): while set, `run` plays it instead of a chain's.
-    pub made: Option<Mission>,
     /// The phone last answered: it can't ring for you again until you've walked away from it.
     answered: Option<Vec3>,
 }
 
 impl Missions {
-    /// Every `*.json` in `dir`, a chain each, in file name order.
-    pub fn load(dir: &str) -> Result<Missions, String> {
-        let mut files: Vec<_> = std::fs::read_dir(dir).map_err(|e| format!("{dir}: {e}"))?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
-        files.sort();
-        let chains = files
-            .iter()
-            .map(|p| {
-                let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-                Chain::parse(&text).map_err(|e| format!("{}: {e}", p.display()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Missions { done: vec![0; chains.len()], chains, ..default() })
+    pub fn new(chains: Vec<Chain>) -> Missions {
+        Missions { done: vec![0; chains.len()], chains, ..default() }
     }
 
     /// The first chain with a mission waiting, and that mission.
@@ -328,36 +289,14 @@ impl Missions {
         (0..self.chains.len()).find(|&c| self.done[c] < self.chains[c].missions.len()).map(|c| (c, self.done[c]))
     }
 
-    fn mission(&self, run: &Run) -> &Mission {
-        self.made.as_ref().unwrap_or_else(|| &self.chains[run.chain].missions[run.mission])
+    /// Plays the side job `script` (no chain's), with `car` as the mission's car.
+    pub fn start_side(&mut self, script: &str, car: Option<Entity>) {
+        self.run = Some(Run { car: car.map(|e| (e, 0)), ..Run::new(script, None) });
     }
 
-    /// Plays `m` (made in code, not from a chain) with `car` as the mission's car.
-    pub fn start_made(&mut self, m: Mission, car: Entity) {
-        self.run = Some(Run { car: Some((car, 0)), ..Run::new(0, 0, &m) });
-        self.made = Some(m);
-    }
-}
-
-impl Chain {
-    pub fn parse(text: &str) -> Result<Chain, String> {
-        let chain: Chain = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        for m in &chain.missions {
-            if m.steps.is_empty() {
-                return Err(format!("{}: no steps", m.id));
-            }
-            for (i, s) in m.steps.iter().enumerate() {
-                match &s.kind {
-                    StepKind::Dialog { lines, .. } if lines.is_empty() => return Err(format!("{} step {i}: a dialog without lines", m.id)),
-                    StepKind::Steal { cars, upgraded: None, .. } if cars.is_empty() => return Err(format!("{} step {i}: steal what? give cars or upgraded", m.id)),
-                    StepKind::Deliver { .. } if !m.steps[..i].iter().any(|s| matches!(s.kind, StepKind::Steal { .. })) => {
-                        return Err(format!("{} step {i}: deliver without a steal before it", m.id));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(chain)
+    /// The side job on, if any.
+    pub fn side_job(&self) -> Option<&str> {
+        self.run.as_ref().filter(|r| r.chain.is_none()).map(|r| r.script.as_str())
     }
 }
 
@@ -380,19 +319,53 @@ pub struct Ring;
 #[derive(Resource, Default)]
 pub struct Phones(pub Vec<Vec3>);
 
+/// A person a script spawned waving (`spawn_person(at, heading, true)`): they stand at `at`
+/// facing `heading` while a mission is on, the hand `wave` over their head.
+#[derive(Component)]
+pub struct Waiting {
+    at: Vec3,
+    heading: f32,
+    wave: Entity,
+}
+
+/// A car or person, as scripts see them.
+#[derive(Clone, Copy, Debug)]
+pub struct Ent(pub Entity);
+
+impl mlua::UserData for Ent {}
+
+impl mlua::FromLua for Ent {
+    fn from_lua(v: Value, _: &Lua) -> mlua::Result<Ent> {
+        match v {
+            Value::UserData(u) => Ok(*u.borrow::<Ent>()?),
+            v => Err(mlua::Error::runtime(format!("a car or person expected, got {}", v.type_name()))),
+        }
+    }
+}
+
+fn v3(v: mlua::Vector) -> Vec3 {
+    Vec3::new(v.x(), v.y(), v.z())
+}
+
+fn vector(v: Vec3) -> mlua::Vector {
+    mlua::Vector::new(v.x, v.y, v.z)
+}
+
 pub struct MissionsPlugin;
 
 impl Plugin for MissionsPlugin {
     fn build(&self, app: &mut App) {
-        let missions = Missions::load(MISSIONS_DIR).unwrap_or_else(|e| panic!("{e}"));
-        app.insert_resource(missions)
+        let scripts = Scripts::load(MISSIONS_DIR).unwrap_or_else(|e| panic!("{e}"));
+        app.insert_resource(Missions::new(chains(scripts.names())))
+            .insert_resource(scripts)
             .init_resource::<Guidance>()
             .init_resource::<Phones>()
             .add_systems(OnEnter(AppState::Play), spawn_rings)
             .add_systems(OnExit(AppState::Play), |mut m: ResMut<Missions>, mut g: ResMut<Guidance>| {
-                (m.run, m.answered, m.made) = (None, None, None);
+                (m.run, m.answered) = (None, None);
                 *g = Guidance::default();
             })
+            .add_systems(Update, hold_waiting.in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
             .add_systems(Update, ring.in_set(Stage::Presentation));
     }
@@ -438,8 +411,33 @@ fn answer_phone(phones: Res<Phones>, driving: Res<Driving>, player: Single<&Play
     }
     let Some(&phone) = phones.0.iter().find(|ph| ph.xz().distance(p.xz()) < ANSWER_RANGE && (ph.y - p.y).abs() < 0.5) else { return };
     missions.answered = Some(phone);
-    let run = Run::new(chain, mission, &missions.chains[chain].missions[mission]);
-    missions.run = Some(run);
+    missions.run = Some(Run::new(&missions.chains[chain].missions[mission], Some(chain)));
+}
+
+/// People waiting for a lift stand still facing the road, the hand over them waving; once no
+/// mission is on, or they die, they're on their own again.
+// ponytail: puts them back every frame after pedestrians.rs walked them a step; a "hold" marker
+// that `wander` skips if that ever shows
+fn hold_waiting(
+    mut commands: Commands,
+    time: Res<Time>,
+    missions: Res<Missions>,
+    mut people: Query<(Entity, &Waiting, &mut Pedestrian, &mut Walk, &mut Transform, Has<Dead>)>,
+    mut waves: Query<&mut Transform, Without<Pedestrian>>,
+) {
+    for (e, w, mut p, mut walk, mut t, dead) in &mut people {
+        if dead || missions.run.is_none() {
+            commands.entity(w.wave).try_despawn();
+            commands.entity(e).remove::<Waiting>();
+            continue;
+        }
+        (p.pos, p.heading, walk.moving) = (w.at, w.heading, false);
+        *t = sprite::transform(w.at, w.heading, 0.03);
+        if let Ok(mut t) = waves.get_mut(w.wave) {
+            let s = time.elapsed_secs();
+            *t = sprite::transform(w.at + Vec3::new(0.0, 0.0, -0.3 - 0.04 * (s * 6.0).sin().abs()), 0.35 * (s * 8.0).sin(), 0.5);
+        }
+    }
 }
 
 /// The vehicle kind of a car, from its texture.
@@ -458,166 +456,463 @@ fn nearest(from: Vec3, points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
     points.min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)))
 }
 
-/// Starts the step on, gathers what happened, moves the mission on and pays.
-#[allow(clippy::too_many_arguments)]
-fn run_missions(
-    mut commands: Commands,
-    time: Res<Time>,
-    (defs, map, assets, materials, look, phones): (Res<Defs>, Res<MapRes>, Res<AssetServer>, Res<Assets<StandardMaterial>>, Res<PlayerLook>, Res<Phones>),
-    (mut missions, mut dialog, mut guidance, mut money, mut rng): (ResMut<Missions>, ResMut<Dialog>, ResMut<Guidance>, ResMut<Money>, ResMut<Rng>),
-    (wanted, mut driving): (Res<Wanted>, ResMut<Driving>),
-    player: Single<(Entity, &mut Player, Option<&mut Visibility>)>,
-    cars: Query<(Entity, &Car, &MeshMaterial3d<StandardMaterial>, Option<&CarUpgrades>, Has<Police>), Without<Wreck>>,
-    people: Query<(&Pedestrian, Has<Officer>), Without<Dead>>,
-    victims: Query<Has<Officer>, With<Pedestrian>>,
-    (mut died, mut busted): (MessageReader<Died>, MessageReader<Busted>),
-) {
-    let (pe, mut player, vis) = player.into_inner();
-    let deaths: Vec<(Entity, Option<Entity>)> = died.read().map(|d| (d.entity, d.source)).collect();
-    let was_busted = busted.read().count() > 0;
-    let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.1.pos);
-    let Some(mut run) = missions.run.clone() else {
-        guidance.objective.clear();
-        guidance.phone = missions.waiting().is_some();
-        guidance.target = if guidance.phone { nearest(at, phones.0.iter().copied()) } else { None };
+/// What a game function did.
+enum Called {
+    Return(MultiValue),
+    Wait(Wait),
+    Fail(String),
+}
+
+/// How a run ended.
+enum End {
+    /// The script ended; the MISSION PASSED line it returned.
+    Passed(Option<String>),
+    Failed(String),
+    Error(String),
+    Stopped,
+}
+
+/// Everything the missions reach in the world.
+#[derive(SystemParam)]
+struct Ctx<'w, 's> {
+    commands: Commands<'w, 's>,
+    time: Res<'w, Time>,
+    defs: Res<'w, Defs>,
+    map: Res<'w, MapRes>,
+    assets: Res<'w, AssetServer>,
+    materials: Res<'w, Assets<StandardMaterial>>,
+    look: Res<'w, PlayerLook>,
+    phones: Res<'w, Phones>,
+    wanted: Res<'w, Wanted>,
+    dialog: ResMut<'w, Dialog>,
+    guidance: ResMut<'w, Guidance>,
+    money: ResMut<'w, Money>,
+    rng: ResMut<'w, Rng>,
+    driving: ResMut<'w, Driving>,
+    player: Single<'w, 's, (Entity, &'static mut Player, Option<&'static mut Visibility>)>,
+    cars: Query<'w, 's, (Entity, &'static Car, &'static MeshMaterial3d<StandardMaterial>, Option<&'static CarUpgrades>, Has<Police>), Without<Wreck>>,
+    people: Query<'w, 's, (&'static Pedestrian, Has<Officer>, Has<Dead>, Option<&'static Waiting>)>,
+    died: MessageReader<'w, 's, Died>,
+    busted: MessageReader<'w, 's, Busted>,
+}
+
+/// Starts the mission answered, checks its wait, runs its script on, and ends it.
+fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: Ctx) {
+    let deaths: Vec<(Entity, Option<Entity>)> = cx.died.read().map(|d| (d.entity, d.source)).collect();
+    let busted = cx.busted.read().count() > 0;
+    let Some(mut run) = missions.run.take() else {
+        let at = cx.at();
+        cx.guidance.objective.clear();
+        cx.guidance.phone = missions.waiting().is_some();
+        cx.guidance.target = if cx.guidance.phone { nearest(at, cx.phones.0.iter().copied()) } else { None };
         return;
     };
-    let m = missions.mission(&run).clone();
-    let Some(step) = m.steps.get(run.step) else { return };
-    if !run.entered {
-        run.entered = true;
-        match &step.kind {
-            StepKind::Dialog { speaker, lines } => {
-                let name = |s: &str| s.replace("{name}", &look.name);
-                dialog.open(lines.iter().map(|l| match l {
-                    Line::Said(text) => (name(speaker), name(text)),
-                    Line::By { by, text } => (name(by), name(text)),
-                }));
+    scripts.new_frame();
+    let end = if run.stop {
+        Some(End::Stopped)
+    } else if let Some(thread) = run.thread.clone() {
+        let checked = run.wait.take().map(|w| {
+            let seen = cx.seen(&w, &run, &deaths, busted);
+            (advance(&w, &mut run, &seen), w)
+        });
+        match checked {
+            Some((Progress::Going, w)) => {
+                run.wait = Some(w);
+                None
             }
-            StepKind::Goto { at, .. } => run.place = Some(Vec3::from(*at)),
-            StepKind::Deliver { at: Some(at) } | StepKind::PickUp { at, .. } | StepKind::DropOff { at, .. } => run.place = Some(Vec3::from(*at)),
-            StepKind::Deliver { at: None } => {
-                let garages: Vec<Vec3> = map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect();
-                run.place = (!garages.is_empty()).then(|| garages[rng.pick(garages.len())]);
+            Some((Progress::Failed(why), _)) => Some(End::Failed(why)),
+            Some((Progress::Done(reply), w)) => {
+                let args = std::iter::once(Value::Boolean(true)).chain(cx.reply(scripts.lua(), &w, reply)).collect();
+                cx.resume(&scripts, &mut missions.unlocked, &mut run, &thread, args)
             }
-            _ => {}
+            // nothing to wait for: a script that did nothing but end or fail
+            None => None,
         }
-    }
-    // what counts for a steal step, and what it's worth
-    let value = |e: Entity| cars.get(e).ok().filter(|c| !c.4).and_then(|(_, _, mat, up, _)| car_value(&step.kind, kind_of(&defs, &assets, &materials, mat)?, levels(up)));
-    let mission_car = run.car.and_then(|(e, _)| cars.get(e).ok());
-    let arrived = match &step.kind {
-        StepKind::Goto { radius, .. } => run.place.is_some_and(|p| p.distance(at) < *radius),
-        StepKind::Deliver { .. } => mission_car.is_some_and(|(e, c, ..)| {
-            let on_garage = map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, c.handling.height, c.handling.step) == Some(Surface::Garage);
-            driving.0 == Some(e) && on_garage && run.place.is_none_or(|p| p.xz().distance(c.pos.xz()) < GARAGE_RANGE)
-        }),
-        StepKind::PickUp { radius, .. } | StepKind::DropOff { radius, .. } => {
-            mission_car.is_some_and(|(_, c, ..)| c.speed().abs() < TAXI_STOP_SPEED) && run.place.is_some_and(|p| p.xz().distance(at.xz()) < *radius)
-        }
-        _ => false,
-    };
-    let kills = match &step.kind {
-        // only the player's kills count
-        StepKind::Kill { target, .. } => deaths.iter().filter(|&&(e, by)| by == Some(pe) && victims.get(e).is_ok_and(|officer| target.matches(officer))).count() as u32,
-        _ => 0,
-    };
-    let seen = Seen {
-        dt: time.delta_secs(),
-        player_lost: if deaths.iter().any(|d| d.0 == pe) {
-            Some("WASTED")
-        } else if was_busted {
-            Some("BUSTED")
-        } else {
-            None
-        },
-        dialog_open: dialog.is_open(),
-        stolen: driving.0.and_then(|e| value(e).map(|v| (e, v))),
-        car_lost: run.car.is_some() && mission_car.is_none(),
-        arrived,
-        kills,
-        wanted: wanted.level,
-        in_car: driving.0.is_some() && driving.0 == run.car.map(|c| c.0),
-    };
-    let progress = advance(&m, &mut run, &seen);
-    // delivered: the garage takes the car, the player steps out where it stood
-    if matches!(step.kind, StepKind::Deliver { .. }) && matches!(progress, Progress::Paid(_) | Progress::Passed(_)) {
-        if let Some((e, c, ..)) = mission_car {
-            player.pos = c.pos;
-            player.vy = 0.0;
-            if let Some(mut vis) = vis {
-                *vis = Visibility::Inherited;
+    } else {
+        match scripts.start(&run.script) {
+            Ok(thread) => {
+                run.thread = Some(thread.clone());
+                cx.resume(&scripts, &mut missions.unlocked, &mut run, &thread, MultiValue::new())
             }
-            driving.0 = None;
-            commands.entity(e).despawn();
+            Err(e) => Some(End::Error(e)),
         }
-    }
-    // the arrow and the objective line, for the step on now
-    let objective = m.steps.get(run.step).map(|s| s.objective.clone()).unwrap_or_default();
-    guidance.objective = match run.time_left {
-        Some(t) if !objective.is_empty() => format!("{objective}  {}:{:02}", t as u32 / 60, t as u32 % 60),
-        _ => objective,
     };
-    guidance.phone = false;
-    guidance.target = match m.steps.get(run.step).map(|s| &s.kind) {
-        Some(k @ StepKind::Steal { .. }) => {
-            let worth = |(_, c, mat, up, police): (Entity, &Car, &MeshMaterial3d<StandardMaterial>, Option<&CarUpgrades>, bool)| {
-                (!police && car_value(k, kind_of(&defs, &assets, &materials, mat).unwrap_or(""), levels(up)).is_some()).then_some(c.pos)
-            };
-            nearest(at, cars.iter().filter(|c| Some(c.0) != driving.0).filter_map(worth))
-        }
-        Some(StepKind::Kill { target, .. }) => {
-            let person = nearest(at, people.iter().filter(|(_, officer)| target.matches(*officer)).map(|(p, _)| p.pos));
-            // no cop on foot: their cars, to make them come out
-            person.or_else(|| if *target == Victim::Cop { nearest(at, cars.iter().filter(|c| c.4).map(|c| c.1.pos)) } else { None })
-        }
-        Some(StepKind::Deliver { .. }) if driving.0 != run.car.map(|c| c.0) => run.car.and_then(|(e, _)| cars.get(e).ok()).map(|c| c.1.pos),
-        Some(_) => run.place,
-        None => None,
-    };
-    match progress {
-        Progress::Going => missions.run = Some(run),
-        Progress::Paid(pay) => {
-            money.0 += pay;
+    match end {
+        None => {
+            cx.guide(&run);
             missions.run = Some(run);
         }
-        Progress::Passed(pay) => {
-            money.0 += pay + m.reward;
-            let earned = run.earned + m.reward;
-            if missions.made.take().is_none() {
-                missions.done[run.chain] += 1;
-                missions.unlocked.extend(m.unlocks.iter().cloned());
+        Some(end) => {
+            cx.let_out(&mut run);
+            let banner = match end {
+                End::Passed(line) => {
+                    if let Some(c) = run.chain {
+                        missions.done[c] += 1;
+                    }
+                    Some((true, line.unwrap_or_else(|| cx.earned(&mut run))))
+                }
+                End::Failed(why) => Some((false, why)),
+                End::Error(e) => {
+                    error!("script error: {e}");
+                    Some((false, "Script error".into()))
+                }
+                End::Stopped => None,
+            };
+            if banner.as_ref().is_some_and(|b| !b.0) {
+                cx.dialog.close();
             }
-            missions.run = None;
-            let line = if earned > 0 { crate::hud::money_text(earned) } else { m.title.clone() };
-            *guidance = Guidance { banner: Some((true, line)), ..default() };
-        }
-        Progress::Failed(why) => {
-            missions.run = None;
-            missions.made = None;
-            dialog.close();
-            *guidance = Guidance { banner: Some((false, why)), ..default() };
+            *cx.guidance = Guidance { banner, ..default() };
         }
     }
 }
 
+impl Ctx<'_, '_> {
+    /// Where the player is, or the car they drive.
+    fn at(&self) -> Vec3 {
+        self.driving.0.and_then(|e| self.cars.get(e).ok()).map_or(self.player.1.pos, |c| c.1.pos)
+    }
+
+    fn mission_car(&self, run: &Run) -> Option<&Car> {
+        run.car.and_then(|(e, _)| self.cars.get(e).ok()).map(|c| c.1)
+    }
+
+    fn stopped_near(&self, run: &Run, at: Vec3, radius: f32) -> bool {
+        self.mission_car(run).is_some_and(|c| c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius)
+    }
+
+    /// What `wait` cares about this frame.
+    fn seen(&self, wait: &Wait, run: &Run, deaths: &[(Entity, Option<Entity>)], busted: bool) -> Seen {
+        let (pe, at) = (self.player.0, self.at());
+        let value = |e: Entity| self.cars.get(e).ok().filter(|c| !c.4).and_then(|(_, _, mat, up, _)| car_value(wait, kind_of(&self.defs, &self.assets, &self.materials, mat)?, levels(up)));
+        let (arrived, person_lost) = match *wait {
+            Wait::Goto { at: p, radius } => (p.distance(at) < radius, false),
+            Wait::Stop { at, radius } => (self.stopped_near(run, at, radius), false),
+            Wait::PickUp { person, radius } => match self.people.get(person) {
+                Ok((p, _, false, _)) => (self.stopped_near(run, p.pos, radius), false),
+                _ => (false, true),
+            },
+            Wait::Deliver { at: place } => (
+                run.car.and_then(|(e, _)| self.cars.get(e).ok()).is_some_and(|(e, c, ..)| {
+                    let on_garage = self.map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, c.handling.height, c.handling.step) == Some(Surface::Garage);
+                    self.driving.0 == Some(e) && on_garage && place.is_none_or(|p| p.xz().distance(c.pos.xz()) < GARAGE_RANGE)
+                }),
+                false,
+            ),
+            _ => (false, false),
+        };
+        let kills = match wait {
+            // only the player's kills count
+            Wait::Kill { target, .. } => deaths.iter().filter(|&&(e, by)| by == Some(pe) && self.people.get(e).is_ok_and(|p| target.matches(p.1))).count() as u32,
+            _ => 0,
+        };
+        Seen {
+            dt: self.time.delta_secs(),
+            player_lost: if deaths.iter().any(|d| d.0 == pe) {
+                Some("WASTED")
+            } else if busted {
+                Some("BUSTED")
+            } else {
+                None
+            },
+            dialog_open: self.dialog.is_open(),
+            stolen: self.driving.0.and_then(|e| value(e).map(|v| (e, v))),
+            car_lost: run.car.is_some() && self.mission_car(run).is_none(),
+            arrived,
+            person_lost,
+            kills,
+            wanted: self.wanted.level,
+            in_car: self.driving.0.is_some() && self.driving.0 == run.car.map(|c| c.0),
+        }
+    }
+
+    /// What a finished wait does to the world, and what it hands the script.
+    fn reply(&mut self, lua: &Lua, wait: &Wait, reply: Reply) -> MultiValue {
+        match (wait, reply) {
+            (_, Reply::Car(e, value)) => (Ent(e), value).into_lua_multi(lua),
+            (Wait::Deliver { .. }, Reply::Value(value)) => {
+                // the garage takes the car, the player steps out where it stood
+                if let Some(e) = self.driving.0.take()
+                    && let Ok((_, c, ..)) = self.cars.get(e)
+                {
+                    let (_, player, vis) = &mut *self.player;
+                    (player.pos, player.vy) = (c.pos, 0.0);
+                    if let Some(vis) = vis {
+                        **vis = Visibility::Inherited;
+                    }
+                    self.commands.entity(e).despawn();
+                }
+                value.into_lua_multi(lua)
+            }
+            (&Wait::PickUp { person, .. }, Reply::Aboard(aboard)) => {
+                if aboard {
+                    if let Ok((.., Some(w))) = self.people.get(person) {
+                        self.commands.entity(w.wave).try_despawn();
+                    }
+                    self.commands.entity(person).try_despawn();
+                }
+                aboard.into_lua_multi(lua)
+            }
+            (_, Reply::Seconds(dt)) => dt.into_lua_multi(lua),
+            _ => Ok(MultiValue::new()),
+        }
+        .unwrap_or_default()
+    }
+
+    /// Runs the script on until it waits or ends, doing the game functions it calls.
+    fn resume(&mut self, scripts: &Scripts, unlocked: &mut BTreeSet<String>, run: &mut Run, thread: &Thread, mut args: MultiValue) -> Option<End> {
+        let lua = scripts.lua();
+        loop {
+            match scripts.resume(thread, args) {
+                Resumed::Call(name, a) => {
+                    args = match self.call(lua, unlocked, run, &name, a) {
+                        Ok(Called::Return(values)) => std::iter::once(Value::Boolean(true)).chain(values).collect(),
+                        Ok(Called::Wait(w)) => {
+                            run.wait = Some(w);
+                            run.kills = 0;
+                            return None;
+                        }
+                        Ok(Called::Fail(why)) => return Some(End::Failed(why)),
+                        Err(e) => (false, format!("{name}: {}", crate::script::message(&e))).into_lua_multi(lua).unwrap_or_default(),
+                    };
+                }
+                Resumed::Ended(line) => return Some(End::Passed(line)),
+                Resumed::Error(e) => return Some(End::Error(e)),
+            }
+        }
+    }
+
+    /// One game function (the list is `script::CALLS`).
+    fn call(&mut self, lua: &Lua, unlocked: &mut BTreeSet<String>, run: &mut Run, name: &str, args: MultiValue) -> mlua::Result<Called> {
+        let none = || Ok(Called::Return(MultiValue::new()));
+        let ret = |v: Value| Ok(Called::Return(MultiValue::from_iter([v])));
+        let wait = |w| Ok(Called::Wait(w));
+        match name {
+            "dialog" => {
+                let (speaker, lines): (String, Vec<Value>) = lua.unpack_multi(args)?;
+                let name = |s: &str| s.replace("{name}", &self.look.name);
+                let lines = lines
+                    .into_iter()
+                    .map(|l| match l {
+                        Value::Table(t) => Ok((name(&t.get::<String>("by")?), name(&t.get::<String>("text")?))),
+                        l => Ok((name(&speaker), name(&String::from_lua(l, lua)?))),
+                    })
+                    .collect::<mlua::Result<Vec<_>>>()?;
+                if lines.is_empty() {
+                    return Err(mlua::Error::runtime("a dialog without lines"));
+                }
+                self.dialog.open(lines);
+                wait(Wait::Dialog)
+            }
+            "wait_frame" => wait(Wait::Frame),
+            "wait_goto" => {
+                let (at, radius): (mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
+                wait(Wait::Goto { at: v3(at), radius: radius.unwrap_or(1.0) })
+            }
+            "wait_steal" => {
+                let spec: Table = lua.unpack_multi(args)?;
+                let cars: BTreeMap<String, u32> = spec.get::<Option<_>>("cars")?.unwrap_or_default();
+                let upgraded: Option<u32> = spec.get("upgraded")?;
+                if cars.is_empty() && upgraded.is_none() {
+                    return Err(mlua::Error::runtime("steal what? give cars or upgraded"));
+                }
+                wait(Wait::Steal { cars, upgraded, per_upgrade: spec.get::<Option<u32>>("per_upgrade")?.unwrap_or(0) })
+            }
+            "wait_deliver" => {
+                let at: Option<mlua::Vector> = lua.unpack_multi(args)?;
+                if run.car.is_none() {
+                    return Err(mlua::Error::runtime("deliver what? no mission car"));
+                }
+                let at = match at {
+                    Some(at) => Some(v3(at)),
+                    None => {
+                        let garages = self.garages();
+                        (!garages.is_empty()).then(|| garages[self.rng.pick(garages.len())])
+                    }
+                };
+                wait(Wait::Deliver { at })
+            }
+            "wait_kill" => {
+                let (kind, count): (String, Option<u32>) = lua.unpack_multi(args)?;
+                let target = Victim::parse(&kind).ok_or_else(|| mlua::Error::runtime(format!("kill whom? {kind:?} (cop, pedestrian, anyone)")))?;
+                wait(Wait::Kill { target, count: count.unwrap_or(1) })
+            }
+            "wait_wanted" => wait(Wait::Wanted(lua.unpack_multi(args)?)),
+            "wait_stop" | "wait_pick_up" => {
+                if run.car.is_none() {
+                    return Err(mlua::Error::runtime("no mission car to stop"));
+                }
+                let (what, radius): (Value, Option<f32>) = lua.unpack_multi(args)?;
+                let radius = radius.unwrap_or(1.0);
+                if name == "wait_stop" {
+                    wait(Wait::Stop { at: v3(lua.unpack(what)?), radius })
+                } else {
+                    wait(Wait::PickUp { person: Ent::from_lua(what, lua)?.0, radius })
+                }
+            }
+            "objective" => {
+                run.objective = lua.unpack_multi(args)?;
+                none()
+            }
+            "target" => {
+                let v: Value = lua.unpack_multi(args)?;
+                run.target = match v {
+                    Value::Nil => None,
+                    Value::Vector(v) => Some(Target::At(v3(v))),
+                    v => Some(Target::Follow(Ent::from_lua(v, lua)?.0)),
+                };
+                none()
+            }
+            "timer" => {
+                run.time_left = lua.unpack_multi(args)?;
+                none()
+            }
+            "time_left" => ret(run.time_left.into_lua(lua)?),
+            "reward" => {
+                let money: u32 = lua.unpack_multi(args)?;
+                self.money.0 += money;
+                run.earned += money;
+                none()
+            }
+            "unlock" => {
+                unlocked.insert(lua.unpack_multi(args)?);
+                none()
+            }
+            "fail" => Ok(Called::Fail(lua.unpack_multi(args)?)),
+            "passed" => {
+                let line: Option<String> = lua.unpack_multi(args)?;
+                let line = line.unwrap_or_else(|| self.earned(run));
+                self.guidance.banner = Some((true, line));
+                none()
+            }
+            "stay_in_car" => {
+                if run.car.is_none() {
+                    return Err(mlua::Error::runtime("no mission car to stay in"));
+                }
+                run.stay_in_car = lua.unpack_multi(args)?;
+                none()
+            }
+            "let_out" => {
+                self.let_out(run);
+                none()
+            }
+            "player_name" => ret(self.look.name.as_str().into_lua(lua)?),
+            "player_pos" => ret(Value::Vector(vector(self.at()))),
+            "nearest_garage" => ret(nearest(self.at(), self.garages().into_iter()).map(vector).into_lua(lua)?),
+            "nearest_phone" => ret(nearest(self.at(), self.phones.0.iter().copied()).map(vector).into_lua(lua)?),
+            "kerb_near" => {
+                let (from, min, max): (mlua::Vector, u32, u32) = lua.unpack_multi(args)?;
+                let map = &self.map.map;
+                let dist = crate::taxis::road_distances(map, crate::taxis::road_cell(v3(from)));
+                let Some((k, cells)) = crate::taxis::pick_kerb(&crate::taxis::kerbs(map), &dist, [min, max], &mut self.rng) else { return ret(Value::Nil) };
+                let road = k.road.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+                ret(Value::Table(lua.create_table_from([("at", Value::Vector(vector(k.at))), ("road", Value::Vector(vector(road))), ("heading", k.heading.into_lua(lua)?), ("cells", cells.into_lua(lua)?)])?))
+            }
+            "spawn_car" => {
+                let (sprite, at, angle): (String, mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
+                if !self.defs.vehicles.values().any(|v| v.sprites.contains(&sprite)) {
+                    return Err(mlua::Error::runtime(format!("no car sprite {sprite:?}")));
+                }
+                let e = crate::vehicles::spawn_car(&mut self.commands, CarSpawn { pos: v3(at).into(), angle: angle.unwrap_or(0.0), sprite, parked: true, driver: false });
+                ret(Ent(e).into_lua(lua)?)
+            }
+            "spawn_person" => {
+                let (at, heading, waving): (mlua::Vector, Option<f32>, Option<bool>) = lua.unpack_multi(args)?;
+                let (at, heading) = (v3(at), heading.unwrap_or(0.0));
+                let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, at, heading);
+                if waving == Some(true) {
+                    let wave = self.commands.spawn((InPlay, sprite::transform(at, 0.0, 0.5))).id();
+                    self.commands.queue(move |world: &mut World| {
+                        let mesh = world.resource_mut::<Assets<Mesh>>().add(sprite::quad(32.0 * PX * 1.5, 32.0 * PX * 1.5, 0.0, 1.0));
+                        let texture = world.resource::<AssetServer>().load("textures/taxi_wave.png");
+                        let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
+                        world.entity_mut(wave).insert((Mesh3d(mesh), MeshMaterial3d(material)));
+                    });
+                    self.commands.entity(e).insert(Waiting { at, heading, wave });
+                }
+                ret(Ent(e).into_lua(lua)?)
+            }
+            "defs" => {
+                let name: String = lua.unpack_multi(args)?;
+                let file = format!("{}/{name}.json", crate::defs::DEFS_DIR);
+                let text = std::fs::read_to_string(&file).map_err(|e| mlua::Error::runtime(format!("{file}: {e}")))?;
+                let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| mlua::Error::runtime(format!("{file}: {e}")))?;
+                ret(mlua::LuaSerdeExt::to_value(lua, &json)?)
+            }
+            _ => Err(mlua::Error::runtime("not a game function")),
+        }
+    }
+
+    /// The map's garage cells, at the height a car stands on them.
+    fn garages(&self) -> Vec<Vec3> {
+        self.map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect()
+    }
+
+    /// The MISSION PASSED line: the money earned since the last one.
+    fn earned(&self, run: &mut Run) -> String {
+        let earned = std::mem::take(&mut run.earned);
+        if earned > 0 { crate::hud::money_text(earned) } else { String::new() }
+    }
+
+    /// The passengers get out, beside the mission's car.
+    fn let_out(&mut self, run: &mut Run) {
+        let Some((pos, heading, half)) = self.mission_car(run).map(|c| (c.pos, c.heading, c.half)) else { return };
+        let side = right(heading) * (half.y + 0.15);
+        let ahead = Vec2::new(heading.sin(), -heading.cos());
+        for i in 0..std::mem::take(&mut run.passengers) {
+            // one after another along the car
+            let at = side - ahead * 0.3 * i as f32;
+            crate::pedestrians::spawn_pedestrian(&mut self.commands, pos + Vec3::new(at.x, 0.0, at.y), heading);
+        }
+    }
+
+    /// The objective line and the arrow, for the wait on.
+    fn guide(&mut self, run: &Run) {
+        let at = self.at();
+        self.guidance.objective = match run.time_left {
+            Some(t) if !run.objective.is_empty() => format!("{}  {}:{:02}", run.objective, t as u32 / 60, t as u32 % 60),
+            _ => run.objective.clone(),
+        };
+        self.guidance.phone = false;
+        let follow = |e: Entity| self.cars.get(e).map(|c| c.1.pos).or_else(|_| self.people.get(e).map(|p| p.0.pos)).ok();
+        self.guidance.target = match &run.wait {
+            Some(w @ Wait::Steal { .. }) => {
+                let worth = |(_, c, mat, up, police): (Entity, &Car, &MeshMaterial3d<StandardMaterial>, Option<&CarUpgrades>, bool)| {
+                    (!police && car_value(w, kind_of(&self.defs, &self.assets, &self.materials, mat).unwrap_or(""), levels(up)).is_some()).then_some(c.pos)
+                };
+                nearest(at, self.cars.iter().filter(|c| Some(c.0) != self.driving.0).filter_map(worth))
+            }
+            Some(Wait::Kill { target, .. }) => {
+                let person = nearest(at, self.people.iter().filter(|(_, officer, dead, _)| !dead && target.matches(*officer)).map(|p| p.0.pos));
+                // no cop on foot: their cars, to make them come out
+                person.or_else(|| if *target == Victim::Cop { nearest(at, self.cars.iter().filter(|c| c.4).map(|c| c.1.pos)) } else { None })
+            }
+            Some(Wait::Deliver { .. }) if self.driving.0 != run.car.map(|c| c.0) => run.car.and_then(|(e, _)| follow(e)),
+            Some(Wait::Deliver { at }) => *at,
+            Some(Wait::Goto { at, .. } | Wait::Stop { at, .. }) => Some(*at),
+            Some(Wait::PickUp { person, .. }) => follow(*person),
+            _ => match run.target {
+                Some(Target::At(p)) => Some(p),
+                Some(Target::Follow(e)) => follow(e),
+                None => None,
+            },
+        };
+    }
+}
+
+use mlua::FromLua;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn mission(steps: &str) -> Mission {
-        Chain::parse(&format!(r#"{{"missions": [{{"id": "t", "title": "T", "reward": 100, "steps": {steps}}}]}}"#)).unwrap().missions.remove(0)
-    }
 
     fn entity() -> Entity {
         World::new().spawn_empty().id()
     }
 
     /// Runs frames of `seen` until the progress isn't `Going`, at most `frames`.
-    fn play(m: &Mission, run: &mut Run, seen: &Seen, frames: u32) -> Progress {
+    fn play(w: &Wait, run: &mut Run, seen: &Seen, frames: u32) -> Progress {
         for _ in 0..frames {
-            run.entered = true;
-            let p = advance(m, run, seen);
+            let p = advance(w, run, seen);
             if p != Progress::Going {
                 return p;
             }
@@ -626,132 +921,99 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_missions_load_and_name_real_cars() {
-        let missions = Missions::load(MISSIONS_DIR).unwrap();
-        let defs = Defs::load(crate::defs::DEFS_DIR).unwrap();
-        assert!(!missions.chains.is_empty());
-        assert_eq!(missions.done, vec![0; missions.chains.len()]);
-        let jake = &missions.chains[0].missions;
-        assert_eq!(jake.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["jake_intro", "jake_cars", "jake_cop"]);
-        for m in missions.chains.iter().flat_map(|c| &c.missions) {
-            for s in &m.steps {
-                if let StepKind::Steal { cars, .. } = &s.kind {
-                    assert!(cars.keys().all(|k| defs.vehicles.contains_key(k)), "{}: {cars:?}", m.id);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn every_step_kind_parses() {
-        let m = mission(
-            r#"[
-            {"kind": "dialog", "speaker": "Jake", "lines": ["hi {name}", {"by": "{name}", "text": "hey"}]},
-            {"kind": "goto", "at": [1, 1, 2], "time": 30, "objective": "Go"},
-            {"kind": "steal", "cars": {"sports": 1500}, "upgraded": 1000, "per_upgrade": 40},
-            {"kind": "deliver", "reward": 50},
-            {"kind": "kill", "target": "cop", "count": 2},
-            {"kind": "lose_wanted"}
-        ]"#,
-        );
-        assert_eq!(m.steps.len(), 6);
-        assert_eq!(m.steps[0].kind, StepKind::Dialog { speaker: "Jake".into(), lines: vec![Line::Said("hi {name}".into()), Line::By { by: "{name}".into(), text: "hey".into() }] });
-        assert_eq!(m.steps[1].kind, StepKind::Goto { at: [1.0, 1.0, 2.0], radius: 1.0 });
-        assert_eq!((m.steps[1].time, m.steps[1].objective.as_str()), (Some(30.0), "Go"));
-        assert_eq!(m.steps[3].reward, 50);
-        assert_eq!(m.steps[4].kind, StepKind::Kill { target: Victim::Cop, count: 2 });
-        assert_eq!(m.steps[5].kind, StepKind::LoseWanted);
-    }
-
-    #[test]
-    fn bad_missions_are_errors() {
-        let bad = |steps: &str| Chain::parse(&format!(r#"{{"missions": [{{"id": "t", "title": "T", "steps": {steps}}}]}}"#)).unwrap_err();
-        assert!(bad(r#"[{"kind": "fly"}]"#).contains("fly"));
-        assert!(bad("[]").contains("no steps"));
-        assert!(bad(r#"[{"kind": "dialog", "speaker": "J", "lines": []}]"#).contains("without lines"));
-        assert!(bad(r#"[{"kind": "steal"}]"#).contains("steal what"));
-        assert!(bad(r#"[{"kind": "deliver"}]"#).contains("without a steal"));
-        assert!(bad(r#"[{"kind": "kill", "target": "dog"}]"#).contains("dog"));
+    fn chains_come_from_script_names() {
+        let names = ["jake_2_cars", "taxi", "jake_10_last", "amy_1_hi", "jake_1_intro", "side_job"];
+        let c = chains(names.into_iter());
+        assert_eq!(c, [Chain { name: "amy".into(), missions: vec!["amy_1_hi".into()] }, Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_10_last".into()] }]);
     }
 
     #[test]
     fn what_a_car_is_worth() {
-        let steal = StepKind::Steal { cars: [("sports".into(), 1500)].into(), upgraded: Some(1000), per_upgrade: 40 };
+        let steal = Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: Some(1000), per_upgrade: 40 };
         assert_eq!(car_value(&steal, "sports", 0), Some(1500));
         assert_eq!(car_value(&steal, "sports", 2), Some(1580));
         assert_eq!(car_value(&steal, "car", 0), None, "an ordinary car doesn't count");
         assert_eq!(car_value(&steal, "car", 3), Some(1120), "unless upgraded");
-        assert_eq!(car_value(&StepKind::Steal { cars: [("sports".into(), 1500)].into(), upgraded: None, per_upgrade: 0 }, "car", 3), None);
-        assert_eq!(car_value(&StepKind::LoseWanted, "sports", 0), None);
+        assert_eq!(car_value(&Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: None, per_upgrade: 0 }, "car", 3), None);
+        assert_eq!(car_value(&Wait::Wanted(0), "sports", 0), None);
     }
 
     #[test]
-    fn steal_and_deliver_pays_the_car() {
-        let m = mission(r#"[{"kind": "dialog", "speaker": "J", "lines": ["x"]}, {"kind": "steal", "cars": {"sports": 1500}}, {"kind": "deliver", "reward": 10}]"#);
-        let mut run = Run::new(0, 0, &m);
-        // not started yet: nothing moves on, even with the dialog closed
-        assert_eq!(advance(&m, &mut run, &Seen::default()), Progress::Going);
-        assert_eq!(run.step, 0);
-        assert_eq!(play(&m, &mut run, &Seen { dialog_open: true, ..default() }, 10), Progress::Going);
-        assert_eq!(play(&m, &mut run, &Seen::default(), 1), Progress::Paid(0));
-        assert_eq!(play(&m, &mut run, &Seen { arrived: true, ..default() }, 10), Progress::Going, "no car yet");
+    fn steal_and_deliver_hand_back_the_car() {
+        let mut run = Run::default();
+        assert_eq!(play(&Wait::Dialog, &mut run, &Seen { dialog_open: true, ..default() }, 10), Progress::Going);
+        assert_eq!(play(&Wait::Dialog, &mut run, &Seen::default(), 1), Progress::Done(Reply::Nothing));
+        let steal = Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: None, per_upgrade: 0 };
+        assert_eq!(play(&steal, &mut run, &Seen { arrived: true, ..default() }, 10), Progress::Going, "no car yet");
         let car = entity();
-        assert_eq!(play(&m, &mut run, &Seen { stolen: Some((car, 1500)), ..default() }, 1), Progress::Paid(0));
+        assert_eq!(play(&steal, &mut run, &Seen { stolen: Some((car, 1500)), ..default() }, 1), Progress::Done(Reply::Car(car, 1500)));
         assert_eq!(run.car, Some((car, 1500)));
-        assert_eq!(play(&m, &mut run, &Seen::default(), 10), Progress::Going);
-        assert_eq!(play(&m, &mut run, &Seen { arrived: true, ..default() }, 1), Progress::Passed(1510));
-        assert_eq!((run.earned, run.car), (1510, None));
+        let deliver = Wait::Deliver { at: None };
+        assert_eq!(play(&deliver, &mut run, &Seen::default(), 10), Progress::Going);
+        assert_eq!(play(&deliver, &mut run, &Seen { arrived: true, ..default() }, 1), Progress::Done(Reply::Value(1500)));
+        assert_eq!(run.car, None);
     }
 
     #[test]
     fn losing_the_car_fails() {
-        let m = mission(r#"[{"kind": "steal", "cars": {"sports": 1500}}, {"kind": "deliver"}]"#);
-        let mut run = Run::new(0, 0, &m);
-        assert_eq!(play(&m, &mut run, &Seen { car_lost: true, ..default() }, 5), Progress::Going, "no mission car yet: nothing to lose");
-        play(&m, &mut run, &Seen { stolen: Some((entity(), 1500)), ..default() }, 1);
-        assert_eq!(play(&m, &mut run, &Seen { car_lost: true, ..default() }, 1), Progress::Failed("The car was destroyed".into()));
+        let steal = Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: None, per_upgrade: 0 };
+        let mut run = Run::default();
+        assert_eq!(play(&steal, &mut run, &Seen { car_lost: true, ..default() }, 5), Progress::Going, "no mission car yet: nothing to lose");
+        play(&steal, &mut run, &Seen { stolen: Some((entity(), 1500)), ..default() }, 1);
+        assert_eq!(play(&Wait::Deliver { at: None }, &mut run, &Seen { car_lost: true, ..default() }, 1), Progress::Failed("The car was destroyed".into()));
     }
 
     #[test]
     fn dying_or_getting_busted_fails() {
-        let m = mission(r#"[{"kind": "kill", "target": "cop"}, {"kind": "lose_wanted"}]"#);
         for why in ["WASTED", "BUSTED"] {
-            let mut run = Run::new(0, 0, &m);
-            assert_eq!(play(&m, &mut run, &Seen { player_lost: Some(why), ..default() }, 1), Progress::Failed(why.into()));
+            let mut run = Run::default();
+            assert_eq!(play(&Wait::Wanted(0), &mut run, &Seen { player_lost: Some(why), ..default() }, 1), Progress::Failed(why.into()));
         }
     }
 
     #[test]
     fn kill_a_cop_then_lose_the_police() {
-        let m = mission(r#"[{"kind": "kill", "target": "cop", "count": 2}, {"kind": "lose_wanted", "reward": 5}]"#);
-        let mut run = Run::new(0, 0, &m);
-        assert_eq!(play(&m, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Going);
-        assert_eq!(play(&m, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Paid(0));
-        assert_eq!(play(&m, &mut run, &Seen { wanted: 2, ..default() }, 100), Progress::Going);
-        assert_eq!(play(&m, &mut run, &Seen::default(), 1), Progress::Passed(5));
-        assert_eq!(run.earned, 5);
+        let kill = Wait::Kill { target: Victim::Cop, count: 2 };
+        let mut run = Run::default();
+        assert_eq!(play(&kill, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Going);
+        assert_eq!(play(&kill, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Done(Reply::Nothing));
+        assert_eq!(play(&Wait::Wanted(0), &mut run, &Seen { wanted: 2, ..default() }, 100), Progress::Going);
+        assert_eq!(play(&Wait::Wanted(0), &mut run, &Seen::default(), 1), Progress::Done(Reply::Nothing));
         assert!(Victim::Cop.matches(true) && !Victim::Cop.matches(false) && Victim::Pedestrian.matches(false) && Victim::Anyone.matches(true));
+        assert_eq!(Victim::parse("dog"), None);
     }
 
     #[test]
     fn time_runs_out() {
-        let m = mission(r#"[{"kind": "goto", "at": [0, 0, 0], "time": 1}, {"kind": "goto", "at": [0, 0, 0]}]"#);
-        let mut run = Run::new(0, 0, &m);
-        assert_eq!(run.time_left, Some(1.0));
+        let mut run = Run { time_left: Some(1.0), ..default() };
+        let goto = Wait::Goto { at: Vec3::ZERO, radius: 1.0 };
         let tick = Seen { dt: 0.25, ..default() };
-        assert_eq!(play(&m, &mut run, &tick, 3), Progress::Going);
-        assert_eq!(play(&m, &mut run, &tick, 1), Progress::Failed("Out of time".into()));
-        // in time: the next step has no limit
-        let mut run = Run::new(0, 0, &m);
-        assert_eq!(play(&m, &mut run, &Seen { dt: 0.25, arrived: true, ..default() }, 1), Progress::Paid(0));
-        assert_eq!(run.time_left, None);
+        assert_eq!(play(&goto, &mut run, &tick, 3), Progress::Going);
+        assert_eq!(play(&goto, &mut run, &tick, 1), Progress::Failed("Out of time".into()));
+        assert_eq!(play(&Wait::Frame, &mut Run::default(), &tick, 1), Progress::Done(Reply::Seconds(0.25)));
+    }
+
+    #[test]
+    fn stops_and_pick_ups() {
+        let taxi = entity();
+        let mut run = Run { car: Some((taxi, 0)), stay_in_car: Some("You left the taxi".into()), ..default() };
+        let driving = || Seen { in_car: true, ..default() };
+        let pick = Wait::PickUp { person: entity(), radius: 1.0 };
+        assert_eq!(play(&pick, &mut run, &driving(), 600), Progress::Going);
+        assert_eq!(play(&pick, &mut run, &Seen { arrived: true, ..driving() }, 1), Progress::Done(Reply::Aboard(true)));
+        assert_eq!(run.passengers, 1);
+        assert_eq!(play(&pick, &mut run, &Seen { person_lost: true, ..driving() }, 1), Progress::Done(Reply::Aboard(false)));
+        let stop = Wait::Stop { at: Vec3::ZERO, radius: 1.0 };
+        assert_eq!(play(&stop, &mut run, &Seen { arrived: true, ..driving() }, 1), Progress::Done(Reply::Nothing));
+        assert_eq!(play(&stop, &mut run, &Seen { car_lost: true, ..driving() }, 1), Progress::Failed("The car was destroyed".into()));
+        assert_eq!(play(&stop, &mut run, &Seen::default(), 1), Progress::Failed("You left the taxi".into()));
     }
 
     #[test]
     fn a_chain_rings_for_the_next_mission() {
-        let mut missions = Missions { chains: vec![Chain::parse(r#"{"missions": [{"id": "a", "title": "A", "steps": [{"kind": "lose_wanted"}]}, {"id": "b", "title": "B", "steps": [{"kind": "lose_wanted"}]}]}"#).unwrap()], done: vec![0], ..default() };
+        let mut missions = Missions::new(chains(["a_1_x", "a_2_y"].into_iter()));
         assert_eq!(missions.waiting(), Some((0, 0)));
-        missions.run = Some(Run::new(0, 0, &missions.chains[0].missions[0]));
+        missions.run = Some(Run::new("a_1_x", Some(0)));
         assert_eq!(missions.waiting(), None, "busy");
         missions.run = None;
         missions.done[0] = 1;
@@ -762,7 +1024,7 @@ mod tests {
 }
 
 /// Headless: the missions, dialog and core plugins in a `MinimalPlugins` app on a tiny map built
-/// here, one frame = 1/60 s, playing Jake's missions through like the game would.
+/// here, one frame = 1/60 s, playing the mission scripts through like the game would.
 #[cfg(test)]
 mod app_tests {
     use super::*;
@@ -795,8 +1057,9 @@ mod app_tests {
     }
 
     impl Game {
-        /// Play mode with `done` missions of Jake's chain done, the player away from the phone.
-        fn new(done: usize) -> Game {
+        /// Play mode with `done` missions of Jake's chain done, the player away from the phone;
+        /// `extra`: more scripts, (name, source).
+        fn new(done: usize, extra: &[(&str, &str)]) -> Game {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, StatesPlugin, bevy::asset::AssetPlugin::default()))
                 .init_asset::<Image>()
@@ -810,6 +1073,11 @@ mod app_tests {
                 .insert_resource(MapRes { map: map(), generation: 0 })
                 .init_resource::<PlayerLook>()
                 .add_plugins((crate::schedule::CorePlugin, MissionsPlugin, crate::dialog::DialogPlugin));
+            if !extra.is_empty() {
+                let mut sources = Scripts::load(MISSIONS_DIR).unwrap().sources;
+                sources.extend(extra.iter().map(|(n, s)| (n.to_string(), s.to_string())));
+                app.insert_resource(Scripts::new(sources));
+            }
             app.world_mut().resource_mut::<Missions>().done[0] = done;
             app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
             let player = app.world_mut().spawn(Player { pos: AWAY, heading: 0.0, vy: 0.0 }).id();
@@ -836,9 +1104,13 @@ mod app_tests {
             self.app.world().resource::<Guidance>()
         }
 
-        /// The step of the mission on, `None`: none on.
-        fn step(&self) -> Option<usize> {
-            self.missions().run.as_ref().map(|r| r.step)
+        /// The script on and what it waits for; `None`: no mission on.
+        fn on(&self) -> Option<(&str, Option<&Wait>)> {
+            self.missions().run.as_ref().map(|r| (r.script.as_str(), r.wait.as_ref()))
+        }
+
+        fn objective(&self) -> &str {
+            &self.guidance().objective
         }
 
         fn walk_to(&mut self, p: Vec3) {
@@ -896,7 +1168,8 @@ mod app_tests {
 
     #[test]
     fn the_intro_call() {
-        let mut game = Game::new(0);
+        let mut game = Game::new(0, &[]);
+        assert_eq!(game.missions().chains, [Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into()] }]);
         assert!(game.guidance().phone && game.guidance().target.is_some_and(|t| t.distance(PHONE) < 0.5), "the arrow points to the ringing phone");
         let (who, said) = game.answer(KeyCode::KeyE);
         assert_eq!(who, "Jake");
@@ -905,39 +1178,40 @@ mod app_tests {
         let keys = game.app.world().resource::<ButtonInput<KeyCode>>();
         assert!(!keys.pressed(KeyCode::KeyE) && !keys.just_pressed(KeyCode::KeyE));
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
-        assert_eq!((game.missions().done[0], game.step()), (1, None));
+        assert_eq!((game.missions().done[0], game.on()), (1, None));
         // the phone rings for the next one, but not while you're still standing at it
         assert_eq!(game.missions().waiting(), Some((0, 1)));
         game.frames(30);
-        assert_eq!(game.step(), None);
+        assert_eq!(game.on(), None);
         game.walk_to(AWAY);
         game.frames(2);
         game.walk_to(PHONE);
         game.frames(2);
-        assert_eq!(game.step(), Some(0), "back at the phone: the car mission");
+        assert_eq!(game.on(), Some(("jake_2_cars", Some(&Wait::Dialog))), "back at the phone: the car mission");
     }
 
     #[test]
     fn steal_a_car_and_deliver_it() {
-        let mut game = Game::new(1);
+        let mut game = Game::new(1, &[]);
         let red = game.car("car_red", 3.5, 2.5);
         let sports = game.car("car_sport", 7.5, 2.5);
         game.answer(KeyCode::Enter);
-        assert_eq!(game.step(), Some(1));
-        assert_eq!(game.guidance().objective, "Steal an expensive car");
+        assert!(matches!(game.on(), Some((_, Some(Wait::Steal { .. })))));
+        assert_eq!(game.objective(), "Steal an expensive car");
         assert!(game.guidance().target.is_some_and(|t| t.distance(Vec3::new(7.5, 1.0, 2.5)) < 0.01), "the arrow at the sports car: {:?}", game.guidance().target);
         game.drive(Some(red));
         game.frames(10);
-        assert_eq!(game.step(), Some(1), "an ordinary car doesn't count");
+        assert!(matches!(game.on(), Some((_, Some(Wait::Steal { .. })))), "an ordinary car doesn't count");
         game.drive(Some(sports));
-        assert_eq!(game.step(), Some(2));
+        assert!(matches!(game.on(), Some((_, Some(Wait::Deliver { .. })))));
+        assert_eq!(game.objective(), "Deliver the car to the garage");
         let garage = game.guidance().target.expect("an arrow to the garage");
         assert!(garage.x > 9.0 && garage.z > 9.0, "{garage}");
         // driven onto the garage, it's delivered
         let before = game.money();
         game.world().get_mut::<Car>(sports).unwrap().pos = garage;
         game.frames(2);
-        assert_eq!(game.step(), None);
+        assert_eq!(game.on(), None);
         assert_eq!(game.missions().done[0], 2);
         assert_eq!(game.money() - before, 1500);
         // the garage takes the car; the player stands where it was
@@ -950,7 +1224,7 @@ mod app_tests {
 
     #[test]
     fn an_upgraded_car_counts_too() {
-        let mut game = Game::new(1);
+        let mut game = Game::new(1, &[]);
         let red = game.car("car_red", 3.5, 2.5);
         game.world().entity_mut(red).insert(CarUpgrades { engine: 2, grip: 1, ..default() });
         game.answer(KeyCode::Enter);
@@ -960,9 +1234,9 @@ mod app_tests {
 
     #[test]
     fn kill_a_cop_and_lose_the_police() {
-        let mut game = Game::new(2);
+        let mut game = Game::new(2, &[]);
         game.answer(KeyCode::Enter);
-        assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(1), "Kill a cop"));
+        assert_eq!(game.objective(), "Kill a cop");
         let ped = game.world().spawn((Pedestrian { pos: Vec3::new(2.5, 1.0, 8.5), heading: 0.0, turn_in: 1.0, look: 0 }, crate::common::Health::new(10.0))).id();
         let car = game.world().spawn_empty().id();
         let cop_at = Vec3::new(8.5, 1.0, 3.5);
@@ -972,21 +1246,21 @@ mod app_tests {
         let player = game.player;
         game.world().write_message(Died { entity: ped, source: Some(player), at: Vec3::ZERO });
         game.frames(2);
-        assert_eq!(game.step(), Some(1), "a pedestrian isn't a cop");
+        assert_eq!(game.objective(), "Kill a cop", "a pedestrian isn't a cop");
         game.world().write_message(Died { entity: cop, source: Some(car), at: Vec3::ZERO });
         game.frames(2);
-        assert_eq!(game.step(), Some(1), "someone else killed the cop");
+        assert_eq!(game.objective(), "Kill a cop", "someone else killed the cop");
         let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
         game.world().write_message(Died { entity: cop, source: Some(player), at: Vec3::ZERO });
         game.world().resource_mut::<Wanted>().level = 2;
         game.frames(2);
-        assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(2), "Lose the police"));
+        assert_eq!(game.objective(), "Lose the police");
         game.frames(60);
-        assert_eq!(game.step(), Some(2), "still wanted");
+        assert_eq!(game.on(), Some(("jake_3_cop", Some(&Wait::Wanted(0)))), "still wanted");
         let before = game.money();
         game.world().resource_mut::<Wanted>().level = 0;
         game.frames(2);
-        assert_eq!(game.step(), None);
+        assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
         assert_eq!(game.missions().waiting(), None, "the chain is done");
@@ -994,23 +1268,23 @@ mod app_tests {
 
     #[test]
     fn failing_rings_again_for_the_same_mission() {
-        let mut game = Game::new(1);
+        let mut game = Game::new(1, &[]);
         let sports = game.car("car_sport", 7.5, 2.5);
         game.answer(KeyCode::Enter);
         game.drive(Some(sports));
-        assert_eq!(game.step(), Some(2));
+        assert!(matches!(game.on(), Some((_, Some(Wait::Deliver { .. })))));
         // the stolen car burns out
         game.drive(None);
         game.world().entity_mut(sports).insert(Wreck);
         game.frames(2);
-        assert_eq!(game.step(), None);
+        assert_eq!(game.on(), None);
         assert_eq!(game.banner(), Some((false, "The car was destroyed".into())));
         assert_eq!((game.missions().done[0], game.missions().waiting()), (1, Some((0, 1))));
         // again; WASTED
         game.walk_to(AWAY);
         game.frames(2);
         game.answer(KeyCode::Enter);
-        assert_eq!(game.step(), Some(1));
+        assert!(game.on().is_some());
         let player = game.player;
         game.world().write_message(Died { entity: player, source: None, at: Vec3::ZERO });
         game.frames(2);
@@ -1023,5 +1297,49 @@ mod app_tests {
         game.frames(2);
         assert_eq!(game.banner(), Some((false, "BUSTED".into())));
         assert_eq!(game.missions().done[0], 1);
+    }
+
+    /// Side job `script` (one of `extra`) started, run until it ends (at most `frames`); the
+    /// banner.
+    fn side(extra: &[(&str, &str)], frames: u32) -> (Game, Option<(bool, String)>) {
+        let mut game = Game::new(3, extra);
+        game.world().resource_mut::<Missions>().start_side(extra[0].0, None);
+        for _ in 0..frames {
+            game.frames(1);
+            if game.on().is_none() {
+                break;
+            }
+        }
+        let banner = game.banner();
+        (game, banner)
+    }
+
+    #[test]
+    fn time_runs_out() {
+        let (game, banner) = side(&[("t", "timer(0.5)\nobjective('Hurry')\nwait_seconds(10)")], 60);
+        assert_eq!(banner, Some((false, "Out of time".into())));
+        assert_eq!(game.missions().done[0], 3, "a side job is no story mission");
+        // in time: waits, timers and the game functions that answer at once
+        let script = "timer(2)\nwait_seconds(0.5)\nlocal left = time_left()\ntimer(nil)\n\
+                      assert(left < 1.6 and left > 1.4, left)\nassert(player_name() == 'Sam')\n\
+                      assert(nearest_phone() == vec(5.5, 1, 5.5))\nassert(nearest_garage().x > 9)\n\
+                      wait_until(function() return player_pos().x > 3 end)\nreward(7)";
+        let (mut game, banner) = side(&[("t", script)], 40);
+        assert_eq!(game.on().map(|o| o.0), Some("t"), "{banner:?}");
+        game.walk_to(Vec3::new(4.0, 1.0, 1.5));
+        game.frames(3);
+        assert_eq!(game.banner(), Some((true, "$ 7".into())));
+        assert_eq!(game.on(), None);
+    }
+
+    #[test]
+    fn script_errors_fail_the_mission_not_the_game() {
+        for (source, why) in [("objective('a'\n", "syntax"), ("wait_frame()\nlocal x = nil + 1", "runtime"), ("wait_kill('dog')", "bad argument"), ("io.write('x')", "no io"), ("os.exit(1)", "no os")] {
+            let (game, banner) = side(&[("t", source)], 5);
+            assert_eq!((game.on().is_none(), banner), (true, Some((false, "Script error".into()))), "{why}");
+        }
+        // fail() is the script's own: its reason on the banner
+        let (_, banner) = side(&[("t", "fail('Jake hung up')")], 5);
+        assert_eq!(banner, Some((false, "Jake hung up".into())));
     }
 }
