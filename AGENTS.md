@@ -34,7 +34,6 @@ Update this list when you start or finish something; one owner per file.
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
 - `feat/car-anatomy`: `vehicles.rs`, `alarms.rs`, the vehicle defs, `tools/textures/cars.py` (and the other vehicle texture groups).
 - `feat/sound`: `audio.rs` (new), `assets/sounds/`, its generator.
-- `feat/police-station`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`, `shops.rs` (BUSTED), `police.rs` (dispatch), `src/checks/map_data.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 

@@ -19,11 +19,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/police-station` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, `shops.rs` for BUSTED, `police.rs` for dispatch): a police station in the city: its own building look (a blue-and-white front with a sign, 8-bit too), parking bays with police cars in front, a door.
-  - BUSTED wakes you outside the police station instead of at the hospital (shops.rs `wake_at_hospital` handles `Busted` today; move that to the station).
-  - Patrol cars and officers set out from the station when they are dispatched near it, and patrols that lose you drive back towards it (keep this simple; sim_area still decides what is simulated).
-  - Walking in while wanted is a bad idea: officers there see you. Optionally a desk menu to pay off one star for money (like a bribe); keep it to a small menu if done.
-  - A map-data test that the station exists, is reachable and has its bays; headless tests for BUSTED waking you there.
 - `feat/car-anatomy` (`vehicles.rs`, `alarms.rs`, `defs.rs`, `assets/defs/vehicles.json` and the other vehicle defs, `tools/textures/cars.py`): every vehicle def describes where its parts are on its sprite, and the game uses it.
   - Lights: headlights, tail lights and indicators (and roof lights for police cars and ambulances), as positions relative to the car (length and width), read from where `tools/textures/*.py` draws them (ideally the texture generator writes or checks them, so sprite and defs can't drift apart).
   - Wheels: front and rear axle positions and track width, replacing or deriving `wheelbase`, so the car turns around the right point (rear-axle steering pivots on the real rear axle).
@@ -41,6 +36,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/police-station`: a police station in the city (block (6, 3), door onto x = 30; a white front with a blue POLICE sign, two police cars in its bays); BUSTED wakes you outside it (WASTED still at the hospital); new police cars set out from it when it is near; searching cars sometimes head back to it; a desk pays off a star for $500, and the desk officer sees you if you walk in wanted.
 - `docs/readme`: README brought up to date (islands, missions, shops, side jobs, controls, checks), a new screenshot and a map preview in `docs/`; pushed.
 - `feat/ambulance-mission`: in an ambulance, C starts a shift: round n has n injured people at kerbs nearby; pick them up in any order and take them to the hospital before the timer runs out (each crash costs 4 s); pay grows per patient and round. New Lua functions `drop_off`, `crash_costs`, `hospital`, `spawn_patient`, and `wait_pick_up` takes a list. An ambulance hint.
 - `feat/tutorial-hints`: 11 first-time hints (start, car, taxi, gun, wanted, busted, wasted, phone, shop menu, stamina, car alarm) in a box at the bottom; texts in `assets/defs/hints.json` with key names from the code's constants; H closes; seen list in `$XDG_DATA_HOME/geetheeaah2/hints_seen.json` (`HINTS_RESET=1` resets); off in tests and scenarios.
@@ -97,6 +93,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Police station: no visible officers inside (the desk officer has no sprite); patrol cars don't drive back to it.
 - Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital; not yet played on the islands.
 - Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
 - Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.
