@@ -26,6 +26,8 @@ fn game_events_ask_for_their_sounds() {
     });
     let at = Vec3::new(20.5, 1.0, 2.5);
     game.place(at);
+    // breaking in (below) never sets off an alarm here: that would be a crime the cop sees
+    game.res_mut::<crate::alarms::AlarmDefs>().chance = 0.0;
     let car = game.car("car_red", at + Vec3::X, EAST, true);
     let alarm = game.car("car_blue", at + Vec3::X * 3.0, EAST, true);
     let frozen = game.car("car_blue", at + Vec3::X * 5.0, EAST, true);
