@@ -15,6 +15,11 @@
       "text": "Press {duty} to start taxi duty. Stop next to a waving person to pick them up and drive them to the marker: the faster, the bigger the fare. {duty} again stops.",
       "keys": "{duty} taxi duty"
     },
+    "ambulance": {
+      "title": "Ambulance",
+      "text": "Press {duty} to start ambulance duty. Stop beside the injured to load them, then take them all to the hospital before time runs out. Every crash costs time. {duty} again stops.",
+      "keys": "{duty} ambulance duty"
+    },
     "gun": {
       "title": "A gun",
       "text": "{fire} fires. Your weapons are on the bar top right: {slots} picks one, {prev}/{next} or the mouse wheel goes through them.",

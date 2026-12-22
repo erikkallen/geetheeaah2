@@ -199,6 +199,7 @@ fn watch(
     mut busted: MessageReader<Busted>,
     mut died: MessageReader<Died>,
     taxis: Query<(), With<crate::taxis::Taxi>>,
+    ambulances: Query<(), With<crate::ambulance::Ambulance>>,
     alarms: Query<(), With<crate::alarms::Alarm>>,
     player: Query<Entity, With<Player>>,
     missions: Option<Res<crate::missions::Missions>>,
@@ -213,6 +214,7 @@ fn watch(
     for (id, now) in [
         ("car", driving.0.is_some()),
         ("taxi", driving.0.is_some_and(|c| taxis.contains(c))),
+        ("ambulance", driving.0.is_some_and(|c| ambulances.contains(c))),
         ("wanted", wanted.level > 0),
         ("busted", busted),
         ("wasted", died),

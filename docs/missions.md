@@ -63,7 +63,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `wait_kill(kind, count)` | the **player** has killed `count` (default 1) of `kind`: `"cop"`, `"pedestrian"` or `"anyone"`. Kills by others don't count. | |
 | `wait_wanted(level)` | the wanted level is at most `level` (`wait_wanted(0)`: lose the police) | |
 | `wait_stop(pos, radius)` | the mission car has stopped within `radius` (default 1) of `pos` | |
-| `wait_pick_up(person, radius)` | the mission car has stopped within `radius` of `person` and they got in | `true`, or `false` if they died first |
+| `wait_pick_up(person or list, radius)` | the mission car has stopped within `radius` of `person`, or of any one in a list of people, and they got in (taken off the street) | which one: `1` for a single person, the list index for a list; `nil` if one of them died first |
 | `wait_frame()` | the next frame | the frame's seconds |
 | `wait_seconds(s)` | `s` game seconds have passed | |
 | `wait_until(fn)` | `fn()` returns true (checked once a frame) | |
@@ -82,12 +82,16 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `passed(line)` | MISSION PASSED now (with `line`, or the money earned since the last one); the script goes on (for side jobs that loop) |
 | `stay_in_car(reason)` | from now on, getting out of the mission car fails the mission with `reason` |
 | `let_out()` | the passengers get out beside the mission car |
+| `drop_off()` | the passengers leave the car without being spawned (into the hospital); returns how many |
+| `crash_costs(seconds)` | from now on each crash of the mission car (damage.rs counts them) takes `seconds` off the timer; `0` or nil: off |
+| `hospital()` | the road cell centre by the hospital sign (where an ambulance stops), or nil on a map without a hospital |
 | `player_name()` | the name from the character screen (default "Sam") |
 | `player_pos()` | where the player (or their car) is |
 | `nearest_garage()`, `nearest_phone()` | the nearest one's position, or nil |
 | `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from `from`: `{ at, road, heading, cells }`, or nil |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
 | `spawn_person(pos, heading, waving)` | a pedestrian; `waving = true` keeps them standing and waving (a fare). Returns its handle. |
+| `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
 
 A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise

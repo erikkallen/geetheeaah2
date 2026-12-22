@@ -11,6 +11,7 @@
 
 mod alarms;
 mod ambulance;
+mod ambulance_job;
 mod character;
 mod crowds;
 mod garage;
