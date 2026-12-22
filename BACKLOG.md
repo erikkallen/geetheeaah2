@@ -8,6 +8,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/police-station` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, `shops.rs` for BUSTED, `police.rs` for dispatch): a police station in the city: its own building look (a blue-and-white front with a sign, 8-bit too), parking bays with police cars in front, a door.
+  - BUSTED wakes you outside the police station instead of at the hospital (shops.rs `wake_at_hospital` handles `Busted` today; move that to the station).
+  - Patrol cars and officers set out from the station when they are dispatched near it, and patrols that lose you drive back towards it (keep this simple; sim_area still decides what is simulated).
+  - Walking in while wanted is a bad idea: officers there see you. Optionally a desk menu to pay off one star for money (like a bribe); keep it to a small menu if done.
+  - A map-data test that the station exists, is reachable and has its bays; headless tests for BUSTED waking you there.
 - `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
 
 
