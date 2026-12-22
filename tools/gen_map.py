@@ -3,7 +3,8 @@
 Format: see src/map.rs. Keys are (x, level, z); +x is east, +z is south, image top of a top face is north.
 Usage: python3 tools/gen_map.py [preview.png]
 """
-import json, math, random, re, sys
+import json
+import re, math, random, re, sys
 from pathlib import Path
 from PIL import Image
 
@@ -1074,8 +1075,11 @@ def industry(lot, kind):
     z0, z1 = min(z for _, z in lot), max(z for _, z in lot)
     w, d = x1 - x0 + 1, z1 - z0 + 1
     inside = lambda cells: all(c in lot and all((c[0] + a, c[1] + b) in lot for a in (-1, 0, 1) for b in (-1, 0, 1)) for c in cells)
-    if kind == "platforms" and w >= 11 and d >= 11:
-        bx, bz = x0 + 1, z0 + 1
+    # the platforms' 9x8 footprint, with a cell of yard all round, nearest the lot's corner
+    spot = kind == "platforms" and next((c for c in sorted(lot, key=lambda c: (c[0] - x0 + c[1] - z0, c))
+                                         if inside([(c[0] + i, c[1] + j) for i in range(9) for j in range(8)])), None)
+    if spot:
+        bx, bz = spot
         a = [(bx + i, bz + j) for i in range(4) for j in range(4)] + [(bx + 1, bz + 4)]  # level 1, and a step towards B
         for c in a:
             box(*c, 1, "metal_plate", "concrete")
@@ -1093,32 +1097,45 @@ def industry(lot, kind):
         part(CUR, "platforms", 3)
         part(CUR, "ramps", 3)
         part(CUR, "walkways")
+        # containers in the rest of the yard, two cells clear of the platforms
+        industry(lot - {(bx + i, bz + j) for i in range(-1, 10) for j in range(-1, 9)}, "containers")
         return True
     if kind == "warehouse":
-        cells = [(x, z) for x in range(x0 + 1, x1) for z in range(z0 + 1, min(z1, z0 + 7))]
+        # the biggest rectangle (up to 6 deep) with a cell of yard all round it: the lot's bounding
+        # box alone could reach over a road that bends into it (a road ending blind at the wall)
+        cells = []
+        for z in range(z0, z1 + 1):
+            for depth in range(6, 2, -1):
+                run = []
+                for x in range(x0, x1 + 2):
+                    if x <= x1 and inside([(x, z + j) for j in range(depth)]):
+                        run.append(x)
+                        continue
+                    if len(run) * depth > len(cells):
+                        cells = [(a, z + j) for a in run for j in range(depth)]
+                    run = []
         if len(cells) < 12:
             return False
-        front = "n"
+        front, zf = "n", min(z for _, z in cells)
         for c in cells:
-            shutter = c[1] == z0 + 1 and (c[0] - x0) % 3 == 0
+            shutter = c[1] == zf and (c[0] - x0) % 3 == 0
             box(*c, 2, "roof_metal", "wall_metal", faces={(1, front): "wall_garage_door"} if shutter else None)
         part(CUR, "warehouses")
         return True
     if kind == "containers":
-        n = 0
+        stacks = []  # (x, z, colour, levels): a pair of cells from (x, z) east
         for z in range(z0 + 1, z1, 2):
             for x in range(x0 + 1, x1 - 1, 3):
-                pair = [(x, z), (x + 1, z)]
-                if not inside(pair):
-                    continue
-                colour, high = mrng.choice(("red", "blue", "green")), mrng.choice((1, 1, 2, 3))
-                for c in pair:
-                    box(*c, high, f"wall_container_{colour}", f"wall_container_{colour}")
-                n += 1
-        if n < 3:
-            return False
-        part(CUR, "containers", n)
-        obj((x0 + x1 + 1) / 2, (z0 + z1 + 1) / 2, "crane", 2.0, 6.0, angle=0.0 if d >= w else PI / 2, lift=3.3)
+                if inside([(x, z), (x + 1, z)]):
+                    stacks.append((x, z, mrng.choice(("red", "blue", "green")), mrng.choice((1, 1, 2, 3))))
+        if len(stacks) < 3:
+            return False  # nothing built: the lot is free for something else
+        for x, z, colour, high in stacks:
+            for c in ((x, z), (x + 1, z)):
+                box(*c, high, f"wall_container_{colour}", f"wall_container_{colour}")
+        part(CUR, "containers", len(stacks))
+        x, z, _, _ = stacks[len(stacks) // 2]  # the crane over the middle stack, never over a road
+        obj(x + 1.0, z + 0.5, "crane", 2.0, 6.0, angle=0.0 if d >= w else PI / 2, lift=3.3)
         part(CUR, "cranes")
         return True
     return False
@@ -1174,7 +1191,8 @@ for name, buildings in TOWN.items():
         used = town_building(big, wall, sign, garage)
         assert used, f"no room for {sign or 'a garage'} on the {name} island"
         big -= {(x + a, z + b) for x, z in used for a in (-1, 0, 1) for b in (-1, 0, 1)} - {c for c in big if near_road(c)}
-kinds = ["platforms", "warehouse", "containers"]
+# the biggest yards get the platforms, a warehouse and containers; the rest one of the last two
+kinds = {id(l): k for l, k in zip(sorted((l for _, a, l in lots if a == "industry"), key=len, reverse=True), ("platforms", "warehouse", "containers"))}
 farmsteads = 0
 for CUR, where, lot in lots:
     if where == "suburbs":
@@ -1183,11 +1201,9 @@ for CUR, where, lot in lots:
         farm(lot, farmsteads < 2 or mrng.random() < 0.6)
         farmsteads = parts.get(CUR, {}).get("barns", 0)
     elif where == "industry":
-        want = kinds[0] if kinds else mrng.choice(("warehouse", "containers", "containers"))
+        want = kinds.get(id(lot)) or mrng.choice(("warehouse", "containers", "containers"))
         for k in (want, "containers", "warehouse"):
             if industry(lot, k):
-                if kinds and k == kinds[0]:
-                    kinds.pop(0)
                 break
     else:  # the islets: a few trees
         for c in sorted(lot):
@@ -1393,6 +1409,23 @@ while todo:
             seen.add((x + a, z + b))
             todo.append((x + a, z + b))
 assert set(rd) <= seen, f"roads cut off from the city: {sorted(set(rd) - seen)[:10]}"
+# no road runs under a building, and every dead end has room to turn round: the cell past its end
+# and the two beside that one are ground (not water), with no block on them and no post or other
+# solid object (fences, railings, hay bales) standing in them
+solid = set()
+for o in objects:
+    if float(re.search(r"radius: ([\d.]+)", o).group(1)) >= 0.15:
+        ox, oz = (float(v) for v in re.search(r"pos: \(([-\d.]+), [-\d.]+, ([-\d.]+)\)", o).groups())
+        solid.add((math.floor(ox), math.floor(oz)))
+roads = set(rd) | {(x, z) for x in range(N) for z in range(N) if is_road(x, z)}
+assert not [c for c in roads if (c[0], 1, c[1]) in blocks], "a road under a building"
+dead_ends = [c for c in roads if len(conn_all(*c)) == 1]
+for x, z in dead_ends:
+    (a, b), = [SIDES[d] for d in conn_all(x, z)]
+    apron = [(x - a + b * k, z - b + a * k) for k in (-1, 0, 1)]
+    bad = [c for c in apron if top(*c) in (None, tile(IDX["water"])) or (c[0], 1, c[1]) in blocks or c in solid]
+    assert not bad, f"the dead end at {(x, z)} has no room to turn round: {bad}"
+print(f"{len(dead_ends)} dead ends, each with room to turn round")
 NEED = {"suburbs": ("houses", "fences", "parking bays", "pickups", "phones"), "farms": ("barns", "field cells", "fences", "pickups", "phones"),
         "industry": ("platforms", "ramps", "walkways", "warehouses", "containers", "cranes", "pickups", "phones")}
 for name, (where, *_) in ISLES.items():
