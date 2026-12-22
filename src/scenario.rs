@@ -177,9 +177,10 @@ fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut
 }
 
 /// AI cars that moved more than a cell since the last call; resets the starting points.
-fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
+fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>), Without<crate::sim_area::Frozen>>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
     let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, _)| c.pos.xz().distance(*from) > 1.0)).count();
     let total = last.len();
+    // only the simulated cars near the player: far ones are frozen (sim_area.rs)
     *last = cars.iter().filter(|(_, _, ai)| ai.is_some()).map(|(e, c, _)| (e, c.pos.xz())).collect();
     (moved, total)
 }
@@ -189,7 +190,7 @@ fn smoke(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Query<&Player>,
-    cars: Query<(Entity, &Car, Option<&CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>), Without<crate::sim_area::Frozen>>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     if last.is_empty() {
