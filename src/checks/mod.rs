@@ -9,7 +9,9 @@
 //! Start each test from the state you want to check (set `Wanted`, `Health`, positions) instead
 //! of waiting for it to build up. One file per area.
 
+mod character;
 mod garage;
+mod hud;
 mod map_data;
 mod pickups;
 mod police;
@@ -40,6 +42,11 @@ impl Game {
     }
 
     pub fn with(map: Map, spawn: SpawnSettings) -> Game {
+        Game::build(map, spawn, |_| {})
+    }
+
+    /// Like `with`, and `setup` adds more (plugins, resources) before play starts.
+    pub fn build(map: Map, spawn: SpawnSettings, setup: impl FnOnce(&mut App)) -> Game {
         let n = map.blocks.len().max(1) as f32;
         let focus = map.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n;
         let mut app = App::new();
@@ -74,6 +81,7 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ));
+        setup(&mut app);
         app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
         app.update();
         app.update();
