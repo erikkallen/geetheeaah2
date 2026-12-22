@@ -112,7 +112,9 @@ mod tests {
     use crate::editor::MapRes;
     use crate::map::{Block, FULL, Map, Surface, Tile};
     use crate::traffic::CarAi;
-    use std::f32::consts::FRAC_PI_2;
+    use crate::common::forward;
+    use crate::pedestrians::Panic;
+    use std::f32::consts::{FRAC_PI_2, PI};
 
     fn area(x: i32, z: i32) -> SimArea {
         SimArea { centre: IVec2::new(x, z), chunks: 1, active: (0, 0) }
@@ -216,6 +218,8 @@ mod tests {
     /// `grid_map(size)`.
     fn populate(app: &mut App, size: i32) -> (Vec<Entity>, Vec<Entity>) {
         let mut cars = Vec::new();
+        let proto = car_at(0.0, 0.0, 0.0); // car_at reads the defs; once is enough
+        let car_at = |x: f32, z: f32, heading: f32| Car { pos: Vec3::new(x, 1.0, z), heading, input: Default::default(), handling: proto.handling.clone(), ..proto };
         for a in (4..size).step_by(8) {
             for b in (8..size).step_by(16) {
                 // northbound on x = a, eastbound on z = a, in the right-hand lane
@@ -237,87 +241,119 @@ mod tests {
     /// What `cross` saw.
     #[derive(Debug)]
     struct Crossing {
-        cars: usize,
-        people: usize,
         /// The most simulated in one frame.
         most_cars: usize,
         most_people: usize,
         /// The furthest any car moved that was never near the player.
         far_moved: f32,
-        /// Cars near the player at the end, and how many of them moved in the last seconds.
+        /// Cars near the player at the end, and how many of them moved since the player got there.
         near: usize,
         moving: usize,
     }
 
-    /// The player crosses `grid_map(size)`, full of cars and people, corner to corner, a chunk a
-    /// second (a fast car), then stands for 3 s.
+    /// The player crosses `grid_map(size)`, full of cars and people, corner to corner, a chunk
+    /// each way at a time with a few frames in each (a very fast car), then stands for 1 s.
     fn cross(size: i32) -> Crossing {
         let mut app = headless(grid_map(size));
         let me = player(&mut app, 8.0, 8.0);
-        let (cars, people) = populate(&mut app, size);
+        let (cars, _) = populate(&mut app, size);
         let pos = |app: &App, e: Entity| app.world().get::<Car>(e).unwrap().pos;
         let start: Vec<Vec3> = cars.iter().map(|&e| pos(&app, e)).collect();
-        let (from, to) = (Vec2::splat(8.0), Vec2::splat(size as f32 - 8.0));
-        let frames = (from.distance(to) / 16.0 * FPS) as usize;
         let mut ever_near = vec![false; cars.len()];
         let (mut most_cars, mut most_people) = (0, 0);
-        let mut at_stop = Vec::new();
-        for frame in 0..frames + (3.0 * FPS) as usize {
-            let p = from.lerp(to, (frame as f32 / frames as f32).min(1.0));
-            app.world_mut().get_mut::<Player>(me).unwrap().pos = Vec3::new(p.x, 1.0, p.y);
-            if frame == frames {
-                at_stop = cars.iter().map(|&e| pos(&app, e)).collect();
+        let mut run = |app: &mut App, frames: usize| {
+            for _ in 0..frames {
+                app.update();
+                let (c, p) = app.world().resource::<SimArea>().active;
+                (most_cars, most_people) = (most_cars.max(c), most_people.max(p));
+                for (i, &e) in cars.iter().enumerate() {
+                    ever_near[i] |= !frozen(app, e);
+                }
             }
-            app.update();
-            let (c, pp) = app.world().resource::<SimArea>().active;
-            (most_cars, most_people) = (most_cars.max(c), most_people.max(pp));
-            for (i, &e) in cars.iter().enumerate() {
-                ever_near[i] |= !frozen(&app, e);
-            }
+        };
+        let mut at = 8.0;
+        while at < size as f32 - 8.0 {
+            app.world_mut().get_mut::<Player>(me).unwrap().pos = Vec3::new(at, 1.0, at);
+            run(&mut app, 2);
+            at += 16.0;
         }
+        let at_stop: Vec<Vec3> = cars.iter().map(|&e| pos(&app, e)).collect();
+        run(&mut app, FPS as usize);
+        let end = Vec2::splat(at - 16.0);
         let far_moved = (0..cars.len()).filter(|&i| !ever_near[i]).map(|i| pos(&app, cars[i]).distance(start[i])).fold(0.0, f32::max);
-        let near: Vec<usize> = (0..cars.len()).filter(|&i| pos(&app, cars[i]).xz().distance(to) < 16.0).collect();
+        let near: Vec<usize> = (0..cars.len()).filter(|&i| pos(&app, cars[i]).xz().distance(end) < 16.0).collect();
         let moving = near.iter().filter(|&&i| pos(&app, cars[i]).distance(at_stop[i]) > 1.0).count();
-        Crossing { cars: cars.len(), people: people.len(), most_cars, most_people, far_moved, near: near.len(), moving }
+        Crossing { most_cars, most_people, far_moved, near: near.len(), moving }
     }
 
     #[test]
     fn crossing_a_big_map_simulates_only_whats_near() {
         // 3 x 3 chunks: everything is near
-        let small = cross(48);
-        assert_eq!((small.most_cars, small.most_people), (small.cars, small.people));
-        // 10 x 10 chunks, about the island's size
-        let big = cross(160);
-        println!("48x48: {small:?}\n160x160: {big:?}");
-        // about 3 x 3 chunks' worth (4 x 4 in the frame the path crosses a corner, and a few
+        let mut app = headless(grid_map(48));
+        player(&mut app, 24.0, 24.0);
+        let (cars, people) = populate(&mut app, 48);
+        app.update();
+        assert_eq!(app.world().resource::<SimArea>().active, (cars.len(), people.len()));
+        // 5 x 5 chunks
+        let big = cross(80);
+        println!("3 x 3 chunks: {} cars, {} people; 80x80: {big:?}", cars.len(), people.len());
+        // about 3 x 3 chunks' worth (4 x 4 in the frame the player crosses a corner, and a few
         // cars drive in and out at the edge)
-        assert!(big.most_cars <= small.cars * 2, "{} cars simulated, 3 x 3 chunks have {}", big.most_cars, small.cars);
-        assert!(big.most_people <= small.people * 2, "{} people simulated, 3 x 3 chunks have {}", big.most_people, small.people);
+        assert!(big.most_cars <= cars.len() * 2, "{} cars simulated, 3 x 3 chunks have {}", big.most_cars, cars.len());
+        assert!(big.most_people <= people.len() * 2, "{} people simulated, 3 x 3 chunks have {}", big.most_people, people.len());
         assert!(big.far_moved < 0.01, "a car never near the player moved {}", big.far_moved);
         assert!(big.moving * 2 > big.near, "only {} of {} cars near the player still move", big.moving, big.near);
     }
 
     #[test]
-    fn traffic_and_people_stay_in_the_area_while_the_player_stands() {
-        // in the middle of 5 x 5 chunks for half a minute: nothing comes in from outside, so
-        // whatever drove or walked out would be gone (without turning back at the edge about half
-        // the cars and a fifth of the people are)
+    fn traffic_and_people_near_the_edge_stay_in_the_area() {
+        // the player in the middle of 5 x 5 chunks: the area is cells 16..64 each way. Cars just
+        // short of the last junction inside, heading out; people a step from the edge walking
+        // out, and some running out in a panic. Nothing comes in from outside, so whatever left
+        // would be gone; without the fence all of them are out within 3 s.
         let mut app = headless(grid_map(80));
         player(&mut app, 40.0, 40.0);
-        let (cars, people) = populate(&mut app, 80);
-        let inside = |app: &App| {
-            let a = *app.world().resource::<SimArea>();
-            let cars = cars.iter().filter(|&&e| a.contains(app.world().get::<Car>(e).unwrap().pos.xz())).count();
-            (cars, people.iter().filter(|&&e| a.contains(app.world().get::<Pedestrian>(e).unwrap().pos.xz())).count())
-        };
-        app.update();
-        let start = inside(&app);
-        for _ in 0..(30.0 * FPS) as usize {
+        let lane = 0.5 + 0.19;
+        let mut cars = Vec::new();
+        for a in [28, 44] {
+            let a = a as f32;
+            // north, south, east, west; the right-hand lane
+            for (x, z, h) in [(a + lane, 22.5, 0.0), (a + 1.0 - lane, 57.5, PI), (57.5, a + lane, FRAC_PI_2), (22.5, a + 1.0 - lane, -FRAC_PI_2)] {
+                cars.push(app.world_mut().spawn((CarAi::new(Vec3::ZERO, h), car_at(x, z, h), Transform::default())).id());
+            }
+        }
+        let mut people = Vec::new();
+        for (i, b) in [26.5, 34.5, 42.5, 50.5].into_iter().enumerate() {
+            for (x, z, h) in [(b, 16.5, 0.0), (b, 63.5, PI), (63.5, b, FRAC_PI_2), (16.5, b, -FRAC_PI_2)] {
+                let e = person(&mut app, x, z);
+                app.world_mut().get_mut::<Pedestrian>(e).unwrap().heading = h;
+                if i % 2 == 1 {
+                    // running from a danger just inside, straight out
+                    let from = Vec2::new(x, z) - forward(h) * 2.0;
+                    app.world_mut().entity_mut(e).insert(Panic { from, left: 10.0 });
+                }
+                people.push(e);
+            }
+        }
+        let car_pos = |app: &App, e: Entity| app.world().get::<Car>(e).unwrap().pos.xz();
+        let person_pos = |app: &App, e: Entity| app.world().get::<Pedestrian>(e).unwrap().pos.xz();
+        let start: Vec<Vec2> = people.iter().map(|&e| person_pos(&app, e)).collect();
+        let car_start: Vec<Vec2> = cars.iter().map(|&e| car_pos(&app, e)).collect();
+        for _ in 0..(3.0 * FPS) as usize {
             app.update();
         }
-        let end = inside(&app);
-        println!("in the area: {start:?} at the start, {end:?} after 30 s");
-        assert!(end.0 * 10 >= start.0 * 8, "cars in the area: {} -> {}", start.0, end.0);
-        assert!(end.1 * 10 >= start.1 * 9, "people in the area: {} -> {}", start.1, end.1);
+        let a = *app.world().resource::<SimArea>();
+        for (i, &e) in cars.iter().enumerate() {
+            let p = car_pos(&app, e);
+            assert!(a.contains(p) && !frozen(&app, e), "a car drove out to {p}");
+            assert!(p.distance(car_start[i]) > 2.0, "a car at the edge stopped at {p}");
+        }
+        for (i, &e) in people.iter().enumerate() {
+            let p = person_pos(&app, e);
+            assert!(a.contains(p), "a pedestrian walked out to {p}");
+            if app.world().get::<Panic>(e).is_some() {
+                assert!(p.distance(start[i]) > 1.0, "a runner at the edge stopped at {p}");
+            }
+        }
     }
 }

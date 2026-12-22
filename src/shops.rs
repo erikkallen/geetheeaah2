@@ -641,7 +641,7 @@ mod app_tests {
     fn wasted_wakes_up_in_hospital_and_pays() {
         let (mut app, player) = app();
         app.world_mut().resource_mut::<Money>().0 = 1000;
-        app.world_mut().write_message(Died { entity: player, source: None });
+        app.world_mut().write_message(Died { entity: player, source: None, at: Vec3::ZERO });
         app.update();
         app.update();
         assert_eq!(app.world().get::<Player>(player).unwrap().pos, HOSPITAL);
