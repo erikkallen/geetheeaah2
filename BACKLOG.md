@@ -15,12 +15,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 - `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
-- `feat/building-looks` (with or after `feat/map-expansion`; textures and `tools/gen_map.py`):
-  - Wall variety: more wall textures (colours, window styles, shop fronts, ground floors that differ from upper floors) so buildings don't all look alike.
-  - Roofs: a border or parapet around every roof edge, a few roof types (gravel, tar, tiles for houses), and the 8-bit versions of all of them.
 
 ## In progress
 
+- `feat/building-looks` (with or after `feat/map-expansion`; textures and `tools/gen_map.py`):
+  - Wall variety: more wall textures (colours, window styles, shop fronts, ground floors that differ from upper floors) so buildings don't all look alike.
+  - Roofs: a border or parapet around every roof edge, a few roof types (gravel, tar, tiles for houses), and the 8-bit versions of all of them.
+- `fix/stuck-traffic` (before `perf/sim-chunks`; `traffic.rs`, `vehicles.rs`): `traffic-long` fails on main: after about 2 minutes 10-12% of AI cars stop moving for good. Find why and fix it.
 - `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
   - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
   - Phones: phone booths and phone poles on the map ring when a mission is waiting: a ringing indicator above them, and a marker on the HUD arrow. Walking up to a ringing phone opens the dialog.
@@ -31,13 +32,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
     2. Steal a car: the mission picks an expensive car (sports or an upgraded one) and a garage. The arrow guides Sam to the car, then to the garage. Delivering it pays $1,000–2,000, depending on the car.
     3. Kill a cop and get away with it: the wanted level has to drop back to 0 without dying. Dying fails the mission.
   - Check: scenarios that play each example mission through by script, plus a failure case.
-- `feat/map-expansion` (after `perf/big-map`): a much bigger island in `tools/gen_map.py`.
-  - Areas: the city as now; suburbs (houses with gardens, fences, quiet streets); an industrial area with platforms at different heights, metal walkways and ramps between them, warehouses, containers and cranes; farms (fields, barns, dirt roads, fences).
-  - A bridge to a second part of the map. Roads connect every area.
-  - Traffic, pedestrians, police, parking, pickups and decorations work everywhere.
 
 ## Done
 
+- `feat/map-expansion`: a mainland ring around the island (145x145 cells) with farms, suburbs (150 houses) and industry (warehouses, containers, cranes, platforms with ramps and a walkway), 4 bridges; `map-areas` scenario; `src/grid.rs` car grid makes traffic, bumps and walkers near-linear (perf-big 177 -> 17-40 ms).
 - `feat/weapon-bar`: fists plus every gun you pick up; 1-9, Z/X or the mouse wheel; HUD bar top right with the ammo of the gun in hand; a fist icon.
 - `feat/character`: character screen on the first play of a session (body, skin, hair, shirt, cap, name; Skip = default Sam); the player sprite is tinted from `PlayerLook`.
 - `feat/stamina`: stamina bar (12.5 s of running, 10 s to refill), pill pickup (+60), officers on foot as fast as you walk, fleeing pedestrians catchable; `pixelate.py <names>` makes 8-bit files with the existing palette. Pills not yet on the island map.
@@ -71,6 +69,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Pedestrians (fixed 40) are spread thin over the whole map now.
+- Fences and bridge railings don't block: you can drive off a bridge into the water.
+- The mainland has no garages or shops yet.
+- `find_bay` scans every bay on the map; `run_over` and the officer loop are still full scans (not hot spots yet).
 - The player's name (`PlayerLook.name`) is not shown anywhere yet. Keys typed into the name on the character screen also reach the game (a Space jumps once after it closes).
 - `busted` failed once under load (not busted in 40 s); passed on rerun.
 - Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so `pickups-map` does not check it.
