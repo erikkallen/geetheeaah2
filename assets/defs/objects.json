@@ -26,7 +26,7 @@
     "phone_booth": {
       "sprite": "phone_booth",
       "size": 0.3,
-      "lift": 0.4,
+      "lift": 0.05,
       "radius": 0.12
     },
     "phone_pole": {
