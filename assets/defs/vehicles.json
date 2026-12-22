@@ -36,6 +36,8 @@
         "steer_speed": 8.0,
         "grip": 9.0,
         "handbrake_grip": 1.5,
+        "handbrake_turn": 2.0,
+        "handbrake_brake": 1.2,
         "height": 0.3,
         "step": 0.2,
         "align": 1.0,
@@ -128,6 +130,7 @@
         "steer_speed": 12.0,
         "grip": 8.0,
         "handbrake_grip": 2.5,
+        "handbrake_turn": 1.6,
         "height": 0.25
       }
     }
