@@ -312,13 +312,9 @@ pub mod tests {
     }
 
     #[test]
-    fn the_defs_load() {
+    fn ambulances_come_in_from_the_edge_out_of_view() {
         let d = AmbulanceDefs::load(crate::defs::DEFS_DIR).unwrap();
         assert!((1..=2).contains(&d.max) && d.fade_after >= 30.0 && d.reach < d.collect_radius);
-    }
-
-    #[test]
-    fn ambulances_come_in_from_the_edge_out_of_view() {
         // a road west-east along z = 4 across the area (cells 0..48 round chunk (1, 0)), the body
         // beside it at x = 30; one way in from each end
         let cells: Vec<(i32, i32)> = (-10..60).map(|x| (x, 4)).collect();
