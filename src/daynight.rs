@@ -84,7 +84,7 @@ pub struct Light {
     pub sun_colour: [f32; 3],
     pub ambient: f32,
     pub ambient_colour: [f32; 3],
-    /// The clear colour: the open sea.
+    /// The clear colour: the open sea. As the water tile looks in this light (picked from a screenshot).
     pub sea: [f32; 3],
     /// 0 by day, 1 at night: lamps and windows.
     pub night: f32,
@@ -104,7 +104,7 @@ const NIGHT: Light = Light {
     sun_colour: [0.55, 0.65, 1.0],
     ambient: 230.0,
     ambient_colour: [0.45, 0.55, 1.0],
-    sea: [0.07, 0.12, 0.25],
+    sea: [0.033, 0.215, 0.395],
     night: 1.0,
 };
 const DAWN: Light = Light {
@@ -112,7 +112,7 @@ const DAWN: Light = Light {
     sun_colour: [1.0, 0.75, 0.55],
     ambient: 240.0,
     ambient_colour: [0.85, 0.75, 0.9],
-    sea: [0.5, 0.45, 0.6],
+    sea: [0.141, 0.404, 0.369],
     night: 0.3,
 };
 const DUSK: Light = Light {
@@ -120,7 +120,7 @@ const DUSK: Light = Light {
     sun_colour: [1.0, 0.6, 0.4],
     ambient: 240.0,
     ambient_colour: [0.9, 0.65, 0.75],
-    sea: [0.55, 0.38, 0.45],
+    sea: [0.129, 0.318, 0.278],
     night: 0.3,
 };
 
