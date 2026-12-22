@@ -1,10 +1,11 @@
 # geetheeaah2
 
 A top-down 2.5D city game in Rust and [Bevy](https://bevyengine.org) 0.20, in the spirit of the
-early top-down crime games: walk around an island city, take cars, drive, and deal with the
-consequences. It comes with an in-game map editor; press F5 to play the map you're editing.
+early top-down crime games: walk around a group of islands, take cars, drive, do jobs and deal
+with the consequences. It comes with an in-game map editor; press F5 to play the map you're
+editing.
 
-![The game: a street with the HUD, a police car on its way, parking bays and crossings](docs/screenshot.png)
+![The game: a city street with the HUD, shop fronts, crossings, parking bays and a ringing phone](docs/screenshot.png)
 
 ## What's in it
 
@@ -17,9 +18,25 @@ consequences. It comes with an in-game map editor; press F5 to play the map you'
   you're in turns see-through. Water drowns you.
 - **Cars, trucks and motorbikes,** each with its own handling: rear-axle steering, drifting with
   the handbrake, collisions, damage, fire and explosions that leave burnt-out wrecks.
-- **A living city:** AI traffic that follows the roads, pedestrians who wander, cross at zebra
-  crossings and flee from danger, and police who come after you when you're wanted: they only find you by sight, so get out of view (or outrun them in a fast car) and the stars blink and drop.
-- **A HUD** with health, wanted stars, weapon and ammo, and speed.
+- **An island group:** a city island in the middle, with farms, suburbs and an industrial port on
+  four islands around it, joined by bridges, an isthmus and a causeway.
+- **A living city:** AI traffic in two lanes per road that picks a random way at junctions,
+  pedestrians who wander, cross at zebra crossings and flee from danger, and ambulances that
+  come for the dead. Only the area around you is simulated, so a bigger map costs no more.
+- **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
+  patrol to look around). They only find you by sight, so get out of view (or outrun them in a
+  fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm.
+- **Missions:** phones ring when Jake has a job for you; missions are Lua scripts
+  ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
+- **Shops:** a hospital (health, armour, where you wake up), a gun shop (better guns after
+  missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays).
+- **You:** pick your look and name at the start; stamina for running; a weapon bar with your
+  fists and every gun you carry; first-time hints explain the keys.
+- **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
+  mission objective and an arrow to your target.
+- **An 8-bit look** (F8) for every texture.
+
+![The islands, from above](docs/map.png)
 
 ## Running it
 
@@ -47,10 +64,19 @@ Play mode (F5 from the editor, Esc or F5 to go back):
 | Space | jump | handbrake |
 | E | get into the nearest vehicle (pulling its driver out; a police crew gets out and arrests you) | get out |
 | Left Ctrl | shoot (with a gun), punch (without) | |
+| 1-9, Z / X, mouse wheel | pick a weapon from the bar | |
+| C | | start or stop taxi duty (in a taxi) or an ambulance shift (in an ambulance) |
+| H | close a hint | close a hint |
+
+Let go of the steering on a road and the car lines up with it again by itself.
+
+Missions: walk up to a ringing phone to answer it; Enter or E reads the next line of a dialog.
 
 F8 (here and in the editor, or the editor's "8-bit" checkbox) switches between the normal look and an 8-bit one.
 
-In a garage (drive onto its floor): ↑ / ↓ choose, Enter buys a repair or upgrade, Esc closes the menu; W / S drive out.
+In a garage (drive onto its floor) or a shop (walk onto its sign): ↑ / ↓ choose, Enter buys, Esc closes the menu.
+
+Hints show once; start with `HINTS_RESET=1` to see them all again.
 
 Editor:
 
@@ -77,24 +103,31 @@ The map is saved to and loaded from `assets/map.ron` with the buttons in the edi
 - `src/`: the game. One file per feature (player, vehicles, traffic, pedestrians, damage,
   weapons, police, HUD, ...), each a Bevy plugin; `common.rs`, `events.rs` and `schedule.rs` hold
   what they share. [AGENTS.md](AGENTS.md) explains how it fits together and how to add a feature.
-- `assets/defs/*.json`: vehicles, weapons, objects and their numbers, merged at startup.
-- `assets/map.ron`: the map. `tools/gen_map.py` generates the sample island city.
+- `assets/defs/*.json`: vehicles, weapons, objects, shops, hints and their numbers, merged at startup.
+- `assets/missions/*.luau`: the missions and side jobs, as Lua scripts. How to write one:
+  [docs/missions.md](docs/missions.md).
+- `assets/map.ron`: the map. `tools/gen_map.py` generates the islands (`tools/gen_map.py map.png`
+  also draws it from above).
 - `assets/textures/`: all images, generated by `tools/gen_textures.py` (groups in
   `tools/textures/`). `tools/gen_textures.py --8bit` (or `tools/pixelate.py`) also makes the
-  8-bit look: `assets/textures_8bit/` and `assets/tiles_8bit.png`, from `assets/textures/` and
-  the atlas `assets/tiles.png`; rerun it after changing either.
+  8-bit look: `assets/textures_8bit/` and `assets/tiles_8bit.png`. For new images, use
+  `tools/pixelate.py --new` (or `tools/pixelate.py <names>`), which keeps the existing palette.
 
 ## Checks
 
 ```sh
-cargo test                  # unit tests
-tools/scenario.sh smoke     # one scripted run of the real game
-tools/scenario.sh all       # every scenario
+cargo test                  # every check that doesn't need a screen: about 1 s
+tools/scenario.sh smoke     # the real game on a hidden screen, a few seconds
+tools/scenario.sh all       # every screen scenario: about 10 s
+tools/test-times.sh         # what each test costs, in CPU instructions (needs perf)
 ```
 
-Scenarios play the game by script (no keyboard needed) and print PASS or FAIL, with a
-screenshot in `target/`. `tools/scenario.sh` runs them on a headless Wayland screen
-(needs `weston`), so no window appears.
+Most checks are headless tests: the whole game without a window, on small maps built in code
+(`src/checks/`). The few scenarios that need the screen (textures, the 8-bit look, the HUD, the
+character screen) play the game by script, print PASS or FAIL with the time taken, and save a
+screenshot in `target/`. `tools/scenario.sh` runs them on a headless Wayland screen (needs
+`weston`), so no window appears. Tests have a budget, in instructions rather than seconds so a
+busy machine doesn't matter; see AGENTS.md.
 
 ## Working on it
 

@@ -10,18 +10,14 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 
 
-- `docs/readme` (last, once everything above is merged): update README.md (features, controls, the islands, missions in Lua, how to test: `cargo test`, `tools/scenario.sh`, `tools/test-times.sh`), take a new `docs/screenshot.png` (and maybe a map preview from `python3 tools/gen_map.py <png>`), then commit and push `main` to origin (the user asked for the push).
 
 ## In progress
 
-- `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
-  - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
-  - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
-  - Levels: each round adds one more patient (pick up several before driving to the hospital); the pay grows per patient and level. A wrecked ambulance, getting out, or time running out ends the shift.
-  - Tests: headless, within the test budget: one round completed, and each way to fail.
 
 ## Done
 
+- `docs/readme`: README brought up to date (islands, missions, shops, side jobs, controls, checks), a new screenshot and a map preview in `docs/`; pushed.
+- `feat/ambulance-mission`: in an ambulance, C starts a shift: round n has n injured people at kerbs nearby; pick them up in any order and take them to the hospital before the timer runs out (each crash costs 4 s); pay grows per patient and round. New Lua functions `drop_off`, `crash_costs`, `hospital`, `spawn_patient`, and `wait_pick_up` takes a list. An ambulance hint.
 - `feat/tutorial-hints`: 11 first-time hints (start, car, taxi, gun, wanted, busted, wasted, phone, shop menu, stamina, car alarm) in a box at the bottom; texts in `assets/defs/hints.json` with key names from the code's constants; H closes; seen list in `$XDG_DATA_HOME/geetheeaah2/hints_seen.json` (`HINTS_RESET=1` resets); off in tests and scenarios.
 - `feat/lua-missions`: missions are Luau scripts (`mlua`, sandboxed) in `assets/missions/`: `<chain>_<n>_<name>.luau` is mission n of a chain (the phone rings for the next), any other script is a side job started with `Missions::start_side`; waits (`dialog`, `wait_steal`, `wait_deliver`, `wait_kill`, `wait_wanted`, `wait_until`, ...) are coroutine yields checked each frame; a script error fails the mission with file and line, never the game. Jake's missions and the taxi fares are scripts; `StepKind` and the JSON missions are gone.
 - `feat/ambulances`: a dead pedestrian gets an ambulance after 3 s (at most 2 at once): it comes in at the edge of the simulated area out of view, drives to the body along the lanes (`traffic::Destination`), collects bodies within 3 cells and drives out; a body nobody reaches fades after 60 s; a stolen or wrecked ambulance drops its job; `assets/defs/ambulance.json`.
@@ -76,6 +72,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Ambulance shift: a crash only shows as the timer dropping; the timer uses straight-line distance to the hospital; not yet played on the islands.
 - Lua: the kerb helpers live in taxis.rs but missions.rs uses them; the taxi loop no longer waits 2 s between fares.
 - Ambulances: not seen on screen yet; roof lights don't flash and there's no siren; dead officers are never collected; an ambulance on a job is despawned if the player moves away.
 - Car alarms: the flashing has not been seen on screen; a cop arriving while the alarm still flashes doesn't make it count; no sound yet.
