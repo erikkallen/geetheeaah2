@@ -180,7 +180,7 @@ pub struct ShopMenu {
     pub message: String,
 }
 
-const MENU_KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Enter, KeyCode::Escape];
+pub(crate) const MENU_KEYS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Enter, KeyCode::Escape];
 
 /// The sign the player at `p` stands on, and its shop.
 fn sign_at<'a>(map: &MapRes, shops: &'a ShopDefs, p: Vec3) -> Option<(usize, &'a ShopDef)> {

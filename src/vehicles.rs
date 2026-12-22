@@ -13,6 +13,9 @@ use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
 
+/// Held while driving: the handbrake (less grip, the back slides).
+pub const HANDBRAKE_KEY: KeyCode = KeyCode::Space;
+
 /// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
 const BOUNCE: f32 = 0.3;
 /// Knocking over a trash can or hydrant keeps this share of the car's speed.
@@ -166,7 +169,7 @@ fn drive(
             speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
         }
         speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
-        let grip = if key(KeyCode::Space) > 0.0 { h.handbrake_grip } else { h.grip };
+        let grip = if key(HANDBRAKE_KEY) > 0.0 { h.handbrake_grip } else { h.grip };
         slide *= (-grip * dt).exp();
         if throttle == 0.0 && speed.abs() < 0.05 {
             speed = 0.0;

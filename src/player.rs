@@ -22,6 +22,11 @@ use crate::sprite;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+/// Keys (hints.rs names them in its texts).
+pub const ENTER_KEY: KeyCode = KeyCode::KeyE;
+pub const JUMP_KEY: KeyCode = KeyCode::Space;
+pub const RUN_KEYS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+
 /// Distance per walk-cycle frame.
 const STRIDE: f32 = 0.12;
 /// How close to a car's side the player has to be to get in.
@@ -251,10 +256,10 @@ fn walk(
     let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
     let floor_here = walker_floor(&map.map, cars, p.pos, &[]);
     let on_floor = floor_here.is_some_and(|f| p.pos.y - f < 0.02) && p.vy <= 0.0;
-    if on_floor && keys.just_pressed(KeyCode::Space) {
+    if on_floor && keys.just_pressed(JUMP_KEY) {
         p.vy = JUMP_SPEED;
     }
-    let run = stamina.step(&defs.player, dir != Vec2::ZERO && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]), dt);
+    let run = stamina.step(&defs.player, dir != Vec2::ZERO && keys.any_pressed(RUN_KEYS), dt);
     if dir != Vec2::ZERO {
         let step = dir * if run { RUN_SPEED } else { WALK_SPEED } * dt;
         // one axis at a time, so you slide along walls instead of sticking to them
@@ -323,7 +328,7 @@ fn enter_exit(
     player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>)>,
     cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>), (Without<Sinking>, Without<crate::damage::Wreck>)>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyE) {
+    if !keys.just_pressed(ENTER_KEY) {
         return;
     }
     let (pe, mut p, mut vis) = player.into_inner();
