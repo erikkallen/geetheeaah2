@@ -136,6 +136,7 @@ pub fn placeholders(fee: Option<u32>) -> Vec<(&'static str, String)> {
         ("menu_ok", key_name(ok)),
         ("menu_back", key_name(back)),
         ("close", key_name(CLOSE_KEY)),
+        ("time", key_name(crate::daynight::TIME_KEY)),
         ("horn", key_name(crate::audio::HORN_KEY)),
         ("mute", key_name(crate::audio::MUTE_KEY)),
         ("volume", crate::audio::VOLUME_KEYS.map(key_name).join("/")),
