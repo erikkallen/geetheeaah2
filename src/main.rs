@@ -2,6 +2,7 @@
 //! AGENTS.md. A feature is a plugin in its own file, added with one line below.
 
 mod alarms;
+mod ambulance;
 mod camera;
 mod character;
 mod common;
@@ -99,6 +100,7 @@ fn main() -> AppExit {
             shops::ShopsPlugin,
             sim_area::SimAreaPlugin,
             taxis::TaxisPlugin,
+            ambulance::AmbulancePlugin,
             alarms::AlarmsPlugin,
             hints::HintsPlugin,
         ))

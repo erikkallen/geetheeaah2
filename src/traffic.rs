@@ -103,6 +103,55 @@ pub struct CarAi {
     /// another keeps its speed (`Car::vel`) without getting anywhere.
     was: Vec2,
     moving: f32,
+    /// Heading somewhere instead of wandering (ambulance.rs): the exits that get it there
+    /// soonest, and a stop in that cell.
+    pub dest: Option<Destination>,
+    /// Free to drive out of the simulation area (no turning round at its edge, `choose`).
+    pub leave_area: bool,
+}
+
+/// Where a driver is heading: a road cell, and how many cells from it every road cell that leads
+/// there is, the way traffic may drive (`Map::exits`).
+pub struct Destination {
+    pub cell: IVec3,
+    dist: HashMap<IVec3, u32>,
+}
+
+impl Destination {
+    /// Searches back from `cell` over the road cells `keep` allows.
+    pub fn new(map: &Map, cell: IVec3, keep: impl Fn(IVec3) -> bool) -> Destination {
+        let mut dist = HashMap::from([(cell, 0)]);
+        let mut queue = VecDeque::from([cell]);
+        while let Some(c) = queue.pop_front() {
+            let n = dist[&c] + 1;
+            for d in Dir::ALL {
+                let from = c - d.step();
+                if !dist.contains_key(&from) && keep(from) && map.exits(from).contains(&d) {
+                    dist.insert(from, n);
+                    queue.push_back(from);
+                }
+            }
+        }
+        Destination { cell, dist }
+    }
+
+    /// Road cells from `from` to it, if it leads there.
+    pub fn distance(&self, from: IVec3) -> Option<u32> {
+        self.dist.get(&from).copied()
+    }
+
+    /// Every cell that leads there, with its distance.
+    pub fn cells(&self) -> impl Iterator<Item = (IVec3, u32)> + '_ {
+        self.dist.iter().map(|(&c, &n)| (c, n))
+    }
+
+    /// The way out of road `cell` (come in going `came`) that leads there soonest: never back
+    /// the way it came but at a dead end. None if none leads there.
+    fn exit(&self, map: &Map, cell: IVec3, came: Dir) -> Option<Dir> {
+        let exits = map.exits(cell);
+        let ok = |d: &Dir| *d != came.rotated(2) || exits.len() == 1;
+        exits.iter().copied().filter(ok).filter_map(|d| Some((self.distance(cell + d.step())?, d))).min_by_key(|x| x.0).map(|x| x.1)
+    }
 }
 
 /// A turn in a few moves (three-point turn): the road is too narrow for a loop.
@@ -346,7 +395,7 @@ impl CarAi {
     /// For a car facing `heading`. It picks up the nearest lane on its first frame.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0 }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false }
     }
 
     /// Start a new route on the lane nearest to the car (in its cell or next to it) that goes
@@ -398,7 +447,9 @@ impl CarAi {
         while self.route.len() < ROUTE_LEN {
             let Some(&(cell, d)) = self.route.back() else { return };
             let next = cell + d.step();
-            let Some(out) = choose(map, next, d, area, rng) else { return };
+            let toward = self.dest.as_ref().and_then(|dest| dest.exit(map, next, d));
+            let area = area.filter(|_| !self.leave_area);
+            let Some(out) = toward.or_else(|| choose(map, next, d, area, rng)) else { return };
             self.route.push_back((next, out));
         }
     }
@@ -563,6 +614,15 @@ fn traffic(
                     ai.holds.push(cell);
                     held.insert(cell, e);
                 }
+            }
+        }
+
+        // heading somewhere: stop in the middle of its cell
+        if let Some(dest) = &ai.dest {
+            let mid = centre(dest.cell);
+            let stop = (0..path.pts.len()).filter(|&i| in_cell(path.pts[i], dest.cell)).min_by(|&a, &b| path.pts[a].distance(mid).total_cmp(&path.pts[b].distance(mid)));
+            if let Some(i) = stop {
+                target = target.min(follow_speed(path.s[i] - near.s + MIN_GAP, 0.0));
             }
         }
 
@@ -769,6 +829,41 @@ mod tests {
         assert_eq!(choose(&map, IVec3::new(29, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::East));
         assert_eq!(choose(&map, IVec3::new(30, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
         assert_eq!(choose(&map, IVec3::new(31, 0, 4), Dir::East, Some(&area), &mut rng), Some(Dir::West));
+    }
+
+    #[test]
+    fn heading_somewhere_takes_the_exits_that_get_there() {
+        // a + crossing at (2, 2) with arms two cells long; the destination at the end of the east
+        // arm, (4, 2)
+        let map = road_map(&[(2, 0), (2, 1), (2, 2), (2, 3), (2, 4), (0, 2), (1, 2), (3, 2), (4, 2)]);
+        let dest = Destination::new(&map, IVec3::new(4, 0, 2), |_| true);
+        assert_eq!(dest.distance(IVec3::new(2, 0, 4)), Some(4));
+        let at = IVec3::new(2, 0, 2);
+        // from the south it turns right, from the north left, from the west straight on
+        assert_eq!(dest.exit(&map, at, Dir::North), Some(Dir::East));
+        assert_eq!(dest.exit(&map, at, Dir::South), Some(Dir::East));
+        assert_eq!(dest.exit(&map, at, Dir::East), Some(Dir::East));
+        // come in from the east (going west): no U-turn; some other way round
+        // ponytail: the search doesn't know a U-turn is only for dead ends, so "some way round"
+        // may be a detour into a dead end; fine for ambulances, which mostly come from behind
+        assert!(dest.exit(&map, at, Dir::West).is_some_and(|d| d != Dir::East));
+        assert_eq!(dest.exit(&map, IVec3::new(0, 0, 2), Dir::West), Some(Dir::East), "a dead end: back");
+        // the route a driver plans: from the south arm into the east arm, every time
+        let mut ai = CarAi::new(Vec3::ZERO, 0.0);
+        ai.attach(&map, Vec3::new(2.69, 1.0, 4.5), 0.0);
+        ai.dest = Some(dest);
+        for seed in 0..5 {
+            ai.route.truncate(1);
+            ai.extend(&map, None, &mut Rng(seed));
+            let cells: Vec<IVec3> = ai.route.iter().map(|r| r.0).collect();
+            assert_eq!(cells, [(2, 4), (2, 3), (2, 2), (3, 2)].map(|(x, z)| IVec3::new(x, 0, z)));
+        }
+        // one-way: the east arm only enters from the crossing, so from (4, 2) nothing leads back
+        let mut one_way = map.clone();
+        one_way.blocks.get_mut(&[3, 0, 2]).unwrap().flow = Dir::East.bit();
+        let back = Destination::new(&one_way, IVec3::new(2, 0, 0), |_| true);
+        assert_eq!(back.distance(IVec3::new(4, 0, 2)), None);
+        assert_eq!(back.distance(IVec3::new(2, 0, 4)), Some(4));
     }
 
     #[test]
