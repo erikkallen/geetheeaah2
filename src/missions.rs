@@ -31,7 +31,7 @@ use crate::sprite::{self, PX};
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use mlua::{IntoLua, IntoLuaMulti, Lua, MultiValue, Table, Thread, Value};
+use mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, Table, Thread, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MISSIONS_DIR: &str = "assets/missions";
@@ -899,7 +899,6 @@ impl Ctx<'_, '_> {
     }
 }
 
-use mlua::FromLua;
 
 #[cfg(test)]
 mod tests {
