@@ -26,7 +26,8 @@ const SCENARIOS: [&str; 9] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
-    // (screenshot; the values are checked in checks::hud)
+    // (screenshot; the values are checked in checks::hud), and the first hint (hints.rs) at the
+    // bottom
     "hud",
     // one of each preset in assets/defs/decorations.json on open ground around the player: each
     // has a texture file that loads and gets drawn
@@ -115,6 +116,9 @@ impl Plugin for ScenarioPlugin {
                 app.insert_resource(MapFile(file.into()));
             }
             app.add_systems(Update, perf.after(Stage::Presentation).before(wrap_up));
+        }
+        if name == "hud" {
+            app.insert_resource(crate::hints::HintSettings { enabled: true, file: None });
         }
         if name == "character" {
             app.insert_resource(crate::character::CharacterSelect { pending: true });
