@@ -24,7 +24,8 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "wall_shop_red", "wall_shop_green", "wall_shop_blue", "wall_house_yellow", "wall_house_yellow_door",
          "roof_tar", "roof_gravel", "roof_slate", "roof_edge", "roof_corner", "roof_tar_edge", "roof_tar_corner",
          "roof_gravel_edge", "roof_gravel_corner", "roof_tiles_edge", "roof_tiles_edge_e", "roof_tiles_corner",
-         "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner"]
+         "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner",
+         "wall_hospital", "wall_gunshop", "wall_clothes"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -950,6 +951,23 @@ for sprite, where in MPLAN:
             part(where, "pickups")
             break
 
+# shops (src/shops.rs): a hospital, a gun shop and a clothes shop in three city buildings that
+# aren't garages. Their ground floor gets the shop's front and the room behind the doorway a floor
+# sign (a map object) to stand on for the menu. Own random sequence, objects appended at the end:
+# nothing else moves.
+srng = random.Random(71)
+SHOP_LOOKS = (("shop_hospital", "wall_hospital"), ("shop_guns", "wall_gunshop"), ("shop_clothes", "wall_clothes"))
+shops = dict(zip((s for s, _ in SHOP_LOOKS), srng.sample([b for b in sorted(built) if b not in garages], len(SHOP_LOOKS))))
+for sprite, wall in SHOP_LOOKS:
+    bx, bz = shops[sprite]
+    for x in range(bx * STEP + 2, bx * STEP + 5):
+        for z in range(bz * STEP + 2, bz * STEP + 5):
+            if (x, 1, z) in blocks:
+                faces, collides = blocks[(x, 1, z)]
+                blocks[(x, 1, z)] = ([faces[0]] + [tile(IDX[wall])] * 4, collides)
+    obj(bx * STEP + 3.5, bz * STEP + 3.5, sprite, 0.4, angle=0.0, lift=0.02)
+print("shops at", ", ".join(f"{s} {doorway_cell(*b)}" for s, b in shops.items()))
+
 # roof borders: each roof cell open to the sky gets its roof's _edge or _corner version on the
 # sides with no block beside it (a parapet on flat roofs, an eave on the others), turned or
 # mirrored to fit. Rows of tiles and metal ribs run east-west, so those roofs are only mirrored.
@@ -1011,6 +1029,22 @@ for where, need in {"suburbs": ("houses", "fences", "parking bays", "pickups"), 
     assert not missing, f"{where}: no {missing}"
     if where != "bridges":
         assert any(area(*c) == where for c in seen - {(x, z) for x in range(N) for z in range(N)}), f"no road into the {where}"
+# every shop: its sign in the room, an open doorway onto the sidewalk, and on foot from there to
+# the middle of the city (cells with no building on level 1, not water)
+for sprite, (bx, bz) in shops.items():
+    assert sum(f'sprite: "{sprite}"' in o for o in objects) == 1, f"{sprite}: not exactly one sign"
+    room, door, front = (bx * STEP + 3, bz * STEP + 3), doorway_cell(bx, bz), (bx * STEP + RING[doors[(bx, bz)]](3)[0], bz * STEP + RING[doors[(bx, bz)]](3)[1])
+    assert (room[0], 1, room[1]) not in blocks and (door[0], 1, door[1]) not in blocks, f"{sprite}: the room or doorway is walled up"
+    assert top(*front) == tile(IDX["sidewalk"]) and (front[0], 1, front[1]) not in blocks, f"{sprite}: no sidewalk in front of the doorway"
+    reach, todo = {front}, [front]
+    while todo and (24, 24) not in reach:
+        x, z = todo.pop()
+        for a, b in SIDES.values():
+            c = (x + a, z + b)
+            if c not in reach and top(*c) not in (None, tile(IDX["water"])) and (c[0], 1, c[1]) not in blocks:
+                reach.add(c)
+                todo.append(c)
+    assert (24, 24) in reach, f"{sprite}: can't walk from the doorway to the middle of the city"
 print("mainland:", "; ".join(f"{w}: " + ", ".join(f"{n} {c}" for n, c in sorted(p.items())) for w, p in sorted(parts.items())))
 focus = [sum(k[i] + 0.5 for k in blocks) / len(blocks) for i in (0, 2)]
 assert all(0 <= f < N for f in focus), f"the editor's focus (the middle of all blocks) {focus} is off the city's island"
