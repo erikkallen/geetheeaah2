@@ -44,6 +44,7 @@ impl ParkingSpace {
     }
 
     /// Whether two bays overlap (separating axis test on the two rectangles).
+    #[cfg(test)]
     pub fn overlaps(&self, other: &ParkingSpace) -> bool {
         let (a, b) = (self.corners(), other.corners());
         let axes = [forward(self.angle), right(self.angle), forward(other.angle), right(other.angle)];
@@ -62,6 +63,7 @@ pub fn bay_at(map: &Map, pos: Vec2) -> Option<&ParkingSpace> {
 }
 
 /// The nearest bay to `at` with none of `cars` (ground positions) in it.
+#[cfg(test)]
 pub fn nearest_free_bay<'a>(map: &'a Map, cars: &[Vec2], at: Vec2) -> Option<&'a ParkingSpace> {
     map.parking
         .iter()

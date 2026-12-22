@@ -14,14 +14,13 @@
 //! no passing car or stray pedestrian spoils the test.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, RespawnPoint, SpawnSettings, Wanted, Weapon, forward, right};
-use crate::damage::Wreck;
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, SpawnSettings, Wanted, Weapon, forward, right};
 use crate::editor::{MapFile, MapRes};
 use crate::map::CarSpawn;
 use crate::pedestrians::spawn_pedestrian;
 use crate::vehicles::spawn_car;
 use crate::events::{Busted, ShotFired};
-use crate::hud::{HudHealth, HudHealthIcon, HudMessage, HudSlot, HudSlotAmmo, HudSlotIcon, HudStars, SLOT_SELECTED, icon_path};
+use crate::hud::{HudHealthIcon, HudSlot, HudSlotAmmo, HudSlotIcon, SLOT_SELECTED, icon_path};
 use crate::map::Surface;
 use crate::pedestrians::Panic;
 use crate::police::{Officer, Police};

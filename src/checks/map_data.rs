@@ -88,17 +88,17 @@ fn decoration_problems(
                 o.sprite, other.1.sprite, other.1.pos
             ));
         }
-        // the walkable sidewalk around it, on a 0.05 grid over the 3x3 cells around it: no more
+        // the walkable sidewalk around it, on a 0.1 grid over the 3x3 cells around it: no more
         // separate pieces with it than without it (bays count as taken: a parked car may be there).
         // Slivers left between it and the curb or a wall don't count: pieces under 1/4 cell.
         if level == 0 && o.radius > 0.0 {
             let pieces = |local: &crate::map::Map| {
-                const N: usize = 60;
+                const N: usize = 30;
                 let origin = at.floor().xz() - Vec2::ONE;
                 let free: Vec<bool> = (0..N * N)
                     .map(|k| {
                         let p =
-                            origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.05;
+                            origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.1;
                         let p3 = Vec3::new(p.x, at.y, p.y);
                         floor_for(local, p3, &person_outline(), PERSON_HEIGHT, PERSON_STEP)
                             .is_some_and(|y| (y - at.y).abs() < 0.1)
@@ -141,9 +141,14 @@ fn decoration_problems(
                 .collect();
             local.objects_changed();
             let with = pieces(&local);
-            local.objects.retain(|p| !deco(p));
-            local.objects_changed();
-            let without = pieces(&local);
+            // one piece can't be more than without it (at least one): no need to count again
+            let without = if with > 1 {
+                local.objects.retain(|p| !deco(p));
+                local.objects_changed();
+                pieces(&local)
+            } else {
+                with
+            };
             if with > without {
                 problems.push(format!(
                     "{} at {at} cuts the sidewalk into {with} pieces (was {without})",

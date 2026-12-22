@@ -104,6 +104,7 @@ impl VehicleDamage {
         self.flame.map(|(_, big)| big)
     }
 
+    #[cfg(test)]
     pub fn dented(&self) -> bool {
         self.dents.is_some()
     }
