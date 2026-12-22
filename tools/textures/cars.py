@@ -25,7 +25,7 @@ def car(name, body, roof, stripe):
     r(d, (5, 61, 27, 63), 1, fill=NIGHT)
     for x in (6, 21):  # square lights
         r(d, (x, 3, x + 5, 6), fill=LAMP)
-        r(d, (x, 58, x + 5, 61), fill=RED)
+        r(d, (x, 57, x + 5, 61), fill=RED)
     save(img, name, (32, 64))
 
 

@@ -28,7 +28,7 @@ for group in GROUPS:
 from _base import OUT, T, Image, grade, np  # noqa: E402
 
 for f in sorted(OUT.glob("*.png")):  # one palette for everything, whatever a group drew with
-    if not f.name.startswith("player_parts_"):  # greys the game tints itself
+    if not f.name.startswith("player"):  # greys the game tints itself, and the default look they add up to
         Image.fromarray(grade(np.asarray(Image.open(f).convert("RGBA"))), "RGBA").save(f)
 
 if len(sys.argv) > 2:  # optional contact sheet for eyeballing

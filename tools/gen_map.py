@@ -287,7 +287,7 @@ for x in range(N):
                 plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8),
                       random.choice(("tree", "tree", "pine")), random.uniform(0.35, 0.6))
         elif top(x, z) == tile(IDX["sand"]) and random.random() < 0.06:
-            plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8), "pine", random.uniform(0.3, 0.45))
+            plant(x + random.uniform(0.2, 0.8), z + random.uniform(0.2, 0.8), "tree", random.uniform(0.3, 0.45))
         elif (x // STEP, z // STEP) in built and x % STEP in (1, 5) and z % STEP in (1, 5):
             plant(x + 0.5, z + 0.5, "tree", 0.5)  # street trees on the corners of each city block
 
@@ -1488,7 +1488,7 @@ for x, z in sorted((x, z) for x, y, z in blocks if y == 0 and top(x, z) == tile(
     for side in brng.choice(((-1,), (1,), (-1, 1))):
         obj(px + side * 0.24, pz + 0.12, brng.choice(("beach_towel", "beach_towel_blue")), 0.16, 0.32, angle=turn, lift=0.02)
     if brng.random() < 0.3:
-        obj(px, pz - 0.3, "surfboard", 0.09, 0.36, angle=PI / 2 + turn, lift=0.02)
+        obj(px, pz - 0.3, "surfboard", 0.09, 0.36, angle=PI / 2 + turn, lift=0.01)
     beach += 1
 print(f"{beach} beach umbrellas")
 assert beach >= 20, "hardly any umbrellas on the beaches"

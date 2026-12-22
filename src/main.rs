@@ -76,7 +76,7 @@ fn main() -> AppExit {
         .insert_resource(defs::Defs::load(defs::DEFS_DIR).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_DIR)))
         // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
         // (daynight.rs changes it with the time of day)
-        .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))
+        .insert_resource(ClearColor(Color::srgb_u8(78, 170, 183)))
         .add_systems(Update, toggle_play)
         .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
         .add_plugins(graphics::GraphicsPlugin)

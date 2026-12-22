@@ -95,7 +95,7 @@ const DAY: Light = Light {
     sun_colour: [1.0; 3],
     ambient: 300.0,
     ambient_colour: [1.0; 3],
-    sea: [79.0 / 255.0, 128.0 / 255.0, 187.0 / 255.0],
+    sea: [78.0 / 255.0, 170.0 / 255.0, 183.0 / 255.0],
     night: 0.0,
 };
 /// Moonlight: dark blue, still enough to play by.

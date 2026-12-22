@@ -23,14 +23,14 @@ def sports(name, body, stripe):  # 32x64: a low wedge, twin stripes, black louvr
     d.polygon([(v[0] * S, v[1] * S) for v in ((8, 2), (24, 2), (28, 14), (28, 62), (4, 62), (4, 14))],
               fill=body, outline=tuple(int(c * 0.6) for c in body))
     for sx in (8, 20):  # stripes
-        r(d, (sx, 3, sx + 4, 22), fill=stripe)
+        r(d, (sx, 7, sx + 4, 22), fill=stripe)
     d.polygon([(v[0] * S, v[1] * S) for v in ((10, 20), (22, 20), (24, 32), (8, 32))], fill=INK)  # raked windscreen
     d.polygon([(v[0] * S, v[1] * S) for v in ((11, 30), (17, 21), (20, 21), (14, 30))], fill=SKY)  # glint
     r(d, (8, 32, 24, 40), 1, fill=tuple(int(c * 0.8) for c in body))  # roof
     for y in range(40, 54, 4):  # louvres over the engine
         r(d, (8, y, 24, y + 3), fill=INK)
     r(d, (3, 55, 29, 59), 1, fill=INK)  # spoiler
-    lights(d, (8, 20), 4, 60)
+    lights(d, (6, 22), 3, 57)
     save(img, name, (32, 64))
 
 
