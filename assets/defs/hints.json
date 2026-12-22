@@ -1,0 +1,59 @@
+{
+  "hints": {
+    "start": {
+      "title": "Welcome to the city",
+      "text": "Walk with {walk} or the arrows, hold {run} to run, {jump} jumps. Walk up to a car and press {enter} to get in.",
+      "keys": "{walk} walk   {run} run   {jump} jump   {enter} get in"
+    },
+    "car": {
+      "title": "Driving",
+      "text": "{forward} drives, {back} brakes and reverses, hold {handbrake} for the handbrake. Let go of the steering and the car eases back to the road's direction. {enter} gets out.",
+      "keys": "{forward} gas   {back} brake   {handbrake} handbrake   {enter} get out"
+    },
+    "taxi": {
+      "title": "Taxi",
+      "text": "Press {duty} to start taxi duty. Stop next to a waving person to pick them up and drive them to the marker: the faster, the bigger the fare. {duty} again stops.",
+      "keys": "{duty} taxi duty"
+    },
+    "gun": {
+      "title": "A gun",
+      "text": "{fire} fires. Your weapons are on the bar top right: {slots} picks one, {prev}/{next} or the mouse wheel goes through them.",
+      "keys": "{fire} fire   {slots} weapon   {prev}/{next} or wheel: previous/next"
+    },
+    "wanted": {
+      "title": "Wanted",
+      "text": "A cop saw your crime. Crimes count only when a cop sees them, but one done unseen sends a patrol to look around. Stay out of sight and the stars go one by one.",
+      "keys": ""
+    },
+    "busted": {
+      "title": "Busted",
+      "text": "The police took your weapons and your wanted stars. You wake up at the hospital.",
+      "keys": ""
+    },
+    "wasted": {
+      "title": "Wasted",
+      "text": "You wake up at the hospital, and it costs you: up to {fee}, as far as your money goes.",
+      "keys": ""
+    },
+    "phone": {
+      "title": "A phone is ringing",
+      "text": "Someone has a job for you. Follow the arrow and walk up to the ringing phone to answer it.",
+      "keys": ""
+    },
+    "menu": {
+      "title": "Shopping",
+      "text": "{menu_up}/{menu_down} choose, {menu_ok} buys, {menu_back} closes the menu.",
+      "keys": "{menu_up}/{menu_down} choose   {menu_ok} buy   {menu_back} close"
+    },
+    "stamina": {
+      "title": "Out of breath",
+      "text": "You ran out of stamina (the bar top left). Walk for a bit and you can run again; pills top it up.",
+      "keys": ""
+    },
+    "alarm": {
+      "title": "Car alarm",
+      "text": "This car's alarm went off. If a cop sees it, you're wanted; if not, drive off quickly. A car you stole before is yours to get back into.",
+      "keys": ""
+    }
+  }
+}
