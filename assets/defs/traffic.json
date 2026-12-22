@@ -1,0 +1,22 @@
+{
+  "traffic": {
+    "target": 24,
+    "cells_per_car": 6,
+    "unseen": 12,
+    "mix": {
+      "car_yellow": 4,
+      "car_red": 2,
+      "car_blue": 2,
+      "car_white": 2,
+      "car_black": 2,
+      "car_old": 1,
+      "car_old_cream": 1,
+      "car_sport": 1,
+      "car_sport_yellow": 1,
+      "truck_cargo": 1,
+      "truck_blue": 1,
+      "motorbike": 1,
+      "motorbike_red": 1
+    }
+  }
+}
