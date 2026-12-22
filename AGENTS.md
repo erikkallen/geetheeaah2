@@ -9,7 +9,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/schedule.rs`: the stages every frame runs through, in order: Input, Ai, Movement, Combat, Damage, Deaths, Effects, Presentation. Also registers the events and shared resources.
 - `src/events.rs`: how features talk: `Damage`, `Died`, `Exploded`, `ShotFired`, `Crime`.
 - `src/common.rs`: shared components and helpers: `Player`, `Car`, `Pedestrian`, `Health`, `Armor`, `Money`, `Walk`, `Driving`, `Wanted`, `Weapon`, `Rng`, collision helpers.
-- Missions: Luau scripts in `assets/missions/` run by `src/script.rs` and `src/missions.rs`. `<chain>_<n>_<name>.luau` is mission n of a chain; any other script is a side job a feature starts with `Missions::start_side`. A new Lua function goes in `script::CALLS` plus one arm in `Ctx::call`.
+- Missions: Luau scripts in `assets/missions/` run by `src/script.rs` and `src/missions.rs`. `<chain>_<n>_<name>.luau` is mission n of a chain; any other script is a side job a feature starts with `Missions::start_side`. How to write a mission, every game function, and how to add one: **`docs/missions.md`**. A new Lua function also goes in that document's tables.
 - `src/sim_area.rs`: which cars and people are simulated (`Frozen` for those far from the player); systems that move things skip `Frozen`.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).

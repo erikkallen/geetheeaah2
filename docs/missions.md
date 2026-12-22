@@ -1,0 +1,138 @@
+# Writing missions in Lua
+
+Missions are [Luau](https://luau.org) scripts (Lua with optional types) in `assets/missions/`.
+`src/script.rs` runs them, and `src/missions.rs` carries out the game functions they call. A
+script reads top to bottom like a story: a call such as `wait_steal(...)` pauses the script
+until the player has done it, and then the next line runs.
+
+## Adding a mission
+
+| What you want | What to do |
+|---|---|
+| A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, every phone on the map rings for it. |
+| A new story chain | Use a new chain name: `<chain>_1_<name>.luau`. Each chain has its own phone call. |
+| A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
+| A new game function | See [Adding a game function](#adding-a-game-function). |
+
+No Rust change is needed for a new mission or chain. Scripts are loaded at startup.
+
+## An example
+
+```lua
+-- jake_2_cars.luau: steal an expensive car and bring it to a garage.
+dialog("Jake", {
+    "{name}, a buyer wants something fast.",
+    { by = "{name}", text = "Fine." },          -- a line said by someone else
+})
+objective("Steal an expensive car")
+local car, worth = wait_steal({ cars = { sports = 1500 }, upgraded = 1000, per_upgrade = 40 })
+objective("Deliver the car to the garage")
+reward(wait_deliver())                          -- pays what the car was worth
+```
+
+A side job that loops, like `assets/missions/taxi.luau`:
+
+```lua
+local d = defs("taxis").taxis                   -- numbers from assets/defs/taxis.json
+stay_in_car("You left the taxi")
+while true do
+    local pickup = kerb_near(player_pos(), 3, 10)
+    local fare = spawn_person(pickup.at, pickup.heading, true)
+    objective("Pick up the fare")
+    if not wait_pick_up(fare, 1) then fail("The fare is dead") end
+    -- ...drive them somewhere, then:
+    reward(100)
+    passed()                                    -- MISSION PASSED now; the loop goes on
+end
+```
+
+## Game functions
+
+Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is street level) and
+`x`, `z` are map cells (+0.5 is the middle of a cell). Cars and people are handles returned by
+`spawn_car`, `spawn_person` and `wait_steal`.
+
+### Waits (the script pauses until it is done)
+
+| Function | Done when | Returns |
+|---|---|---|
+| `dialog(speaker, lines)` | the player has read every line (Enter/E). Each line is a string said by `speaker`, or `{ by = "...", text = "..." }`. `{name}` becomes the player's name. Play is paused while it's open. | |
+| `wait_goto(pos, radius)` | the player (on foot or driving) is within `radius` (default 1) of `pos` | |
+| `wait_steal{ cars = { kind = value }, upgraded = v, per_upgrade = n }` | the player drives a car of one of those kinds (vehicle kinds from `assets/defs`), or any car with garage upgrades if `upgraded` is given (worth `upgraded` + `per_upgrade` per upgrade level). It becomes the **mission car**. | `car, worth` |
+| `wait_deliver(garage)` | the mission car stops in that garage (a position; leave it out for a random garage). The garage takes the car and the player gets out. | what the car was worth |
+| `wait_kill(kind, count)` | the **player** has killed `count` (default 1) of `kind`: `"cop"`, `"pedestrian"` or `"anyone"`. Kills by others don't count. | |
+| `wait_wanted(level)` | the wanted level is at most `level` (`wait_wanted(0)`: lose the police) | |
+| `wait_stop(pos, radius)` | the mission car has stopped within `radius` (default 1) of `pos` | |
+| `wait_pick_up(person, radius)` | the mission car has stopped within `radius` of `person` and they got in | `true`, or `false` if they died first |
+| `wait_frame()` | the next frame | the frame's seconds |
+| `wait_seconds(s)` | `s` game seconds have passed | |
+| `wait_until(fn)` | `fn()` returns true (checked once a frame) | |
+
+### At once (the script goes on)
+
+| Function | Does |
+|---|---|
+| `objective(text)` | the objective line at the bottom of the screen (`""` clears it) |
+| `target(pos or handle or nil)` | where the arrow points: a place, a car or person it follows, or nothing |
+| `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
+| `time_left()` | seconds left on the timer, or nil |
+| `reward(money)` | pays the player |
+| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`) |
+| `fail(reason)` | MISSION FAILED with `reason`; the script ends |
+| `passed(line)` | MISSION PASSED now (with `line`, or the money earned since the last one); the script goes on (for side jobs that loop) |
+| `stay_in_car(reason)` | from now on, getting out of the mission car fails the mission with `reason` |
+| `let_out()` | the passengers get out beside the mission car |
+| `player_name()` | the name from the character screen (default "Sam") |
+| `player_pos()` | where the player (or their car) is |
+| `nearest_garage()`, `nearest_phone()` | the nearest one's position, or nil |
+| `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from `from`: `{ at, road, heading, cells }`, or nil |
+| `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
+| `spawn_person(pos, heading, waving)` | a pedestrian; `waving = true` keeps them standing and waving (a fare). Returns its handle. |
+| `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
+
+A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise
+the banner shows the money earned.
+
+## When a mission fails
+
+The game fails a running mission by itself, with MISSION FAILED and a reason:
+
+- the player dies (WASTED) or is busted;
+- the mission car is destroyed (after `wait_steal`, until it is delivered);
+- the timer runs out (`timer`);
+- the player gets out of the mission car after `stay_in_car`;
+- the script calls `fail(reason)`;
+- the script has an error. The log shows `script error: <file>.luau:<line>: <message>` and the banner says "Script error". The game never crashes on a script.
+
+A failed story mission rings again on the phone. A failed side job just ends; the feature that
+started it decides what happens next.
+
+## What a script can't do
+
+Scripts run sandboxed: no `io`, `os`, `require` or `loadstring`, and the built-in libraries are
+read-only. A script that runs more than 200,000 steps without waiting (an endless loop with no
+`wait_...` in it) is stopped with a script error. Globals don't leak from one run to the next.
+
+## Testing a mission
+
+Missions are tested headless, in `cargo test`, within the test budget in AGENTS.md. Look at
+`missions::app_tests` in `src/missions.rs`:
+
+- `Game::new(...)` builds a small map in code and loads the scripts you give it. Use your real
+  file's source, or a short script for one function.
+- `side(&mut game, "name", frames)` runs a side job until it ends, and returns the banner.
+- `game.answer(KeyCode::Enter)` answers a dialog; `game.walk_to(pos)` moves the player.
+- Send messages such as `Died` or `Busted` to test the failures.
+
+Place the player and cars close to where things happen instead of driving across a map, and fold
+checks into one test where you can: each test has a start-up cost.
+
+## Adding a game function
+
+1. Add its name to `CALLS` in `src/script.rs` (under "waits" if the script should pause).
+2. Add one arm to `Ctx::call` in `src/missions.rs`. A function that answers at once returns
+   `ret(value)` or `none()`. A wait returns `wait(Wait::...)`, and you add that `Wait` variant
+   and the check for it in `advance()`, which decides each frame whether it is done.
+3. Bad arguments: return `Err(mlua::Error::runtime("..."))`. The script gets the error at its
+   own line.
+4. Add it to the tables above, and test it in `missions::app_tests`.
