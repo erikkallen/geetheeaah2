@@ -16,6 +16,8 @@ use bevy::prelude::*;
 const BOUNCE: f32 = 0.3;
 /// Knocking over a trash can or hydrant keeps this share of the car's speed.
 const KNOCK_SLOW: f32 = 0.85;
+/// Looking for things to knock over this far around a car's footprint (cells).
+const KNOCK_MARGIN: f32 = 0.3;
 
 pub struct VehiclesPlugin;
 
@@ -147,14 +149,16 @@ fn drive(
             // trash cans and hydrants in the way: knocked over (radius 0: no longer in the way)
             // rather than stopping the car; not a crash. The map file never changes: damage.rs
             // puts the radius back after play.
-            let knock: Vec<usize> = map.map.objects.iter().enumerate()
-                .filter(|(_, o)| {
-                    o.radius > 0.0
-                        && (o.pos[1] - c.pos.y).abs() < h.height
+            // the index lists each object by every cell its circle reaches; the margin covers
+            // `touches` reaching a little past the circle at the box's corners
+            let reach = Vec2::splat(c.half.length() + KNOCK_MARGIN);
+            let knock: Vec<usize> = map.map.objects_in(next - reach, next + reach).into_iter()
+                .filter(|&i| {
+                    let o = &map.map.objects[i];
+                    (o.pos[1] - c.pos.y).abs() < h.height
                         && touches((next, heading, c.half), Vec2::new(o.pos[0], o.pos[2]), o.radius)
                         && defs.object(&o.sprite).is_some_and(|d| d.knock.is_some())
                 })
-                .map(|(i, _)| i)
                 .collect();
             for &i in &knock {
                 let o = &mut map.map.objects[i];
