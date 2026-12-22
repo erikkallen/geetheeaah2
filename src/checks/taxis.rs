@@ -10,6 +10,7 @@ fn taxi_game() -> Game {
         app.init_resource::<crate::character::PlayerLook>().add_plugins((crate::missions::MissionsPlugin, crate::dialog::DialogPlugin, crate::taxis::TaxisPlugin));
     });
     game.res_mut::<Rng>().0 = 7;
+    game.res_mut::<TaxiDefs>().next_fare = 0.1; // no waiting between fares
     game
 }
 
@@ -41,7 +42,7 @@ fn a_whole_fare() {
     assert!(game.res::<Guidance>().target.is_some_and(|t| t.distance(at) < 0.01));
 
     // they wait where they are while you drive up and stop beside them
-    game.seconds(1.0);
+    game.frames(10);
     assert_eq!(game.get::<Pedestrian>(fare).pos, at);
     stop_at(&mut game, taxi, at);
     assert!(game.until(0.5, |g| g.res::<Duty>().aboard), "they don't get in");
@@ -68,7 +69,7 @@ fn a_whole_fare() {
     assert_eq!(game.res::<Missions>().done, vec![0; game.res::<Missions>().done.len()], "a fare is no story mission");
 
     // the next one waves; C ends duty and the fare
-    assert!(game.until(3.0, |g| g.res::<Duty>().fare.is_some()), "no next fare");
+    assert!(game.until(0.5, |g| g.res::<Duty>().fare.is_some()), "no next fare");
     game.tap(DUTY_KEY);
     assert!(!game.res::<Duty>().on && game.res::<Missions>().run.is_none());
 }
