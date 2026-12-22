@@ -7,6 +7,7 @@ Usage: python3 tools/gen_textures.py [--8bit] [out_dir] [preview.png]
 import random, sys
 from pathlib import Path
 from PIL import Image, ImageDraw
+from _palette import *  # noqa: F401,F403  (the colours by name)
 
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent.parent.parent / "assets/textures"  # the repo's assets/textures
 OUT.mkdir(parents=True, exist_ok=True)
@@ -47,5 +48,5 @@ def r(d, box, rad=0, **kw):  # rounded rect in unscaled pixels
 
 def lights(d, xs, front, back, w=4):
     for hx in xs:
-        r(d, (hx, front, hx + w, front + 2), 1, fill=(255, 245, 190))
-        r(d, (hx, back, hx + w, back + 1), fill=(200, 30, 30))
+        r(d, (hx, front, hx + w, front + 2), 1, fill=LAMP)
+        r(d, (hx, back, hx + w, back + 1), fill=RED)

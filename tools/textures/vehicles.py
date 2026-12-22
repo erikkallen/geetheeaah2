@@ -15,21 +15,22 @@ def truck(name, cab, box):  # 40x96: cab in front, cargo box behind
     save(img, name, (40, 96))
 
 
-def sports(name, body):  # 32x64: low, wide, long bonnet, racing stripes
+def sports(name, body, stripe):  # 32x64: a low wedge, twin stripes, black louvres and a big spoiler
     img, d = canvas(32, 64)
     for wx in (2, 26):
         for wy in (10, 44):
             r(d, (wx, wy, wx + 4, wy + 11), 1, fill=TYRE)
-    d.polygon([(v[0] * S, v[1] * S) for v in ((10, 2), (22, 2), (28, 12), (28, 58), (24, 62), (8, 62), (4, 58), (4, 12))],
+    d.polygon([(v[0] * S, v[1] * S) for v in ((8, 2), (24, 2), (28, 14), (28, 62), (4, 62), (4, 14))],
               fill=body, outline=tuple(int(c * 0.6) for c in body))
-    r(d, (8, 24, 24, 32), 3, fill=GLASS)
-    r(d, (9, 32, 23, 44), 2, fill=tuple(int(c * 0.8) for c in body))
-    r(d, (9, 44, 23, 48), 1, fill=GLASS)
-    for sx in (13, 17):  # stripes
-        d.rectangle([sx * S, 2 * S, (sx + 2) * S, 24 * S], fill=(240, 240, 240))
-        d.rectangle([sx * S, 48 * S, (sx + 2) * S, 62 * S], fill=(240, 240, 240))
-    r(d, (6, 59, 26, 61), fill=(30, 30, 30))  # spoiler
-    lights(d, (6, 22), 3, 57)
+    for sx in (8, 20):  # stripes
+        r(d, (sx, 3, sx + 4, 22), fill=stripe)
+    d.polygon([(v[0] * S, v[1] * S) for v in ((10, 20), (22, 20), (24, 32), (8, 32))], fill=INK)  # raked windscreen
+    d.polygon([(v[0] * S, v[1] * S) for v in ((11, 30), (17, 21), (20, 21), (14, 30))], fill=SKY)  # glint
+    r(d, (8, 32, 24, 40), 1, fill=tuple(int(c * 0.8) for c in body))  # roof
+    for y in range(40, 54, 4):  # louvres over the engine
+        r(d, (8, y, 24, y + 3), fill=INK)
+    r(d, (3, 55, 29, 59), 1, fill=INK)  # spoiler
+    lights(d, (8, 20), 4, 60)
     save(img, name, (32, 64))
 
 
@@ -43,7 +44,7 @@ def old_car(name, body):  # 32x64: round fenders, chrome bumpers, split windshie
     r(d, (6, 3, 26, 61), 8, fill=body, outline=tuple(int(c * 0.6) for c in body), width=S)
     r(d, (8, 20, 15, 26), 2, fill=GLASS)
     r(d, (17, 20, 24, 26), 2, fill=GLASS)
-    r(d, (8, 26, 24, 42), 4, fill=tuple(min(255, int(c * 1.15)) for c in body))
+    r(d, (8, 26, 24, 42), 4, fill=WHITE)  # two-tone
     r(d, (9, 42, 23, 46), 2, fill=GLASS)
     for y in (1, 61):
         r(d, (5, y, 27, y + 2), 1, fill=(205, 210, 215))  # chrome bumpers
@@ -66,11 +67,11 @@ def motorbike(name, body):  # 16x40: two wheels in line, tank, seat, handlebar
     save(img, name, (16, 40))
 
 
-truck("truck_cargo", (230, 230, 230), (190, 120, 50))
-truck("truck_blue", (40, 80, 190), (200, 200, 205))
-sports("car_sport", (220, 30, 30))
-sports("car_sport_yellow", (240, 200, 20))
-old_car("car_old", (120, 170, 160))
-old_car("car_old_cream", (225, 210, 170))
+truck("truck_cargo", WHITE, CORAL)
+truck("truck_blue", TURQUOISE, CREAM)
+sports("car_sport", HOT_PINK, WHITE)
+sports("car_sport_yellow", YELLOW, NEON_PINK)
+old_car("car_old", MINT)
+old_car("car_old_cream", PINK)
 motorbike("motorbike", (30, 30, 35))
-motorbike("motorbike_red", (200, 40, 40))
+motorbike("motorbike_red", HOT_PINK)

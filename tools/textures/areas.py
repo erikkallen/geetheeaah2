@@ -9,6 +9,8 @@ crane (gantry crane seen from above, 2 x 6 cells), hay_bale.
 """
 from _base import *  # noqa: F401,F403
 
+from buildings import pane  # noqa: E402
+
 rng = random.Random(53)
 
 
@@ -26,11 +28,11 @@ def shade(c, f):
 
 
 # --- ground ---
-dirt = noise((140, 110, 75, 255), 22, 9000)
+dirt = noise((196, 140, 108, 255), 10, 9000)
 d = ImageDraw.Draw(dirt)
 for _ in range(14):  # pebbles and ruts
     x, y = rng.randrange(T), rng.randrange(T)
-    d.ellipse([x, y, x + rng.randrange(2, 5), y + rng.randrange(2, 4)], fill=(110, 88, 60, 255))
+    d.ellipse([x, y, x + rng.randrange(2, 5), y + rng.randrange(2, 4)], fill=(160, 106, 84, 255))
 dirt.save(OUT / "dirt.png")
 
 
@@ -38,19 +40,19 @@ def field(name, soil, crop, tip):  # rows of crops running north-south, 8 rows a
     img = noise(soil, 16, 6000)
     d = ImageDraw.Draw(img)
     for x in range(0, T, 16):
-        d.rectangle([x + 3, 0, x + 12, T - 1], fill=crop)
+        d.rectangle([x + 4, 0, x + 15, T - 1], fill=crop)
         for y in range(0, T, 4):  # leaves along the row (wrap round, so the tile stays seamless)
             ox = rng.randrange(-2, 3)
-            d.ellipse([x + 4 + ox, y, x + 11 + ox, y + 3], fill=shade(crop, rng.uniform(0.8, 1.15)))
+            d.ellipse([x + 6 + ox, y, x + 13 + ox, y + 3], fill=shade(crop, rng.uniform(0.8, 1.15)))
             if rng.random() < 0.15:
-                d.point((x + 7 + ox, y + 1), fill=tip)
+                d.point((x + 9 + ox, y + 1), fill=tip)
     img.save(OUT / f"{name}.png")
 
 
-field("field_crops", (105, 80, 55, 255), (70, 125, 45, 255), (150, 190, 80, 255))
-field("field_wheat", (150, 120, 70, 255), (205, 175, 85, 255), (240, 215, 130, 255))
+field("field_crops", (136, 82, 68, 255), GREEN, LEAF)
+field("field_wheat", (186, 128, 92, 255), YELLOW, LEMON)
 
-concrete = noise((150, 150, 145, 255), 12, 7000)  # yard slabs with joints and stains
+concrete = noise(SILVER + (255,), 6, 7000)  # yard slabs with joints and stains
 d = ImageDraw.Draw(concrete)
 d.line([(0, 0), (T - 1, 0)], fill=(118, 118, 114, 255), width=2)
 d.line([(0, 0), (0, T - 1)], fill=(118, 118, 114, 255), width=2)
@@ -70,13 +72,13 @@ for y in range(0, T, 16):
 d.rectangle([0, 0, T - 1, T - 1], outline=(96, 100, 106, 255), width=2)
 plate.save(OUT / "metal_plate.png")
 
-tiles = Image.new("RGBA", (T, T), (150, 60, 45, 255))  # clay roof tiles, rows running east-west
+tiles = Image.new("RGBA", (T, T), (190, 70, 70, 255))  # clay roof tiles, rows running east-west
 d = ImageDraw.Draw(tiles)
 for row, y in enumerate(range(0, T, 16)):
     for x in range((row % 2) * 8, T + 16, 16):
-        c = shade((170, 70, 50), rng.uniform(0.85, 1.1))
+        c = shade((240, 112, 92), rng.uniform(0.85, 1.1))
         d.rounded_rectangle([x - 8, y, x + 7, y + 15], 5, fill=c)
-        d.line([(x - 7, y + 14), (x + 6, y + 14)], fill=(100, 40, 30, 255), width=2)
+        d.line([(x - 8, y + 13), (x + 7, y + 13)], fill=(180, 60, 66, 255), width=4)
 tiles.save(OUT / "roof_tiles.png")
 
 
@@ -92,16 +94,16 @@ def corrugated(base, ridge=8, vertical=True, size=(T, T)):  # ribs of light and 
     return img, d
 
 
-roof, d = corrugated((150, 155, 160, 255), vertical=False)  # metal sheet roof, ribs east-west
+roof, d = corrugated((150, 196, 204, 255), ridge=16, vertical=False)  # metal sheet roof, ribs east-west
 roof.save(OUT / "roof_metal.png")
 
-wall, d = corrugated((120, 135, 150, 255))  # warehouse cladding
-d.line([(0, T - 1), (T - 1, T - 1)], fill=(70, 78, 86, 255), width=3)
-d.rectangle([0, 6, T - 1, 9], fill=(90, 100, 110, 255))  # eaves rail
+wall, d = corrugated((160, 150, 196, 255), ridge=16)  # warehouse cladding
+d.line([(0, T - 1), (T - 1, T - 1)], fill=PLUM, width=4)
+d.rectangle([0, 4, T - 1, 11], fill=NEON_PINK)  # eaves rail
 wall.save(OUT / "wall_metal.png")
 
-for name, col in (("red", (170, 55, 40, 255)), ("blue", (40, 85, 150, 255)), ("green", (50, 120, 70, 255))):
-    img, d = corrugated(col, ridge=12)
+for name, col in (("red", CORAL + (255,)), ("blue", BLUE + (255,)), ("green", (20, 150, 150, 255))):
+    img, d = corrugated(col, ridge=16)
     d.rectangle([0, 0, T - 1, T - 1], outline=shade(col, 0.6), width=4)  # frame
     d.rectangle([4, 4, T - 5, 9], fill=shade(col, 0.75))
     for x in (30, 98):  # door bars
@@ -113,45 +115,43 @@ def planks(base):  # vertical boards
     img = noise(base, 10, 3000)
     d = ImageDraw.Draw(img)
     for x in range(0, T, 16):
-        d.line([(x, 0), (x, T - 1)], fill=shade(base, 0.65), width=2)
+        d.line([(x + 1, 0), (x + 1, T - 1)], fill=shade(base, 0.6), width=4)
     return img, d
 
 
-barn, d = planks((150, 45, 35, 255))
+barn, d = planks((200, 44, 60, 255))
 d.line([(0, T - 1), (T - 1, T - 1)], fill=(80, 30, 20, 255), width=3)
 barn.save(OUT / "wall_barn.png")
-barn, d = planks((150, 45, 35, 255))
-d.rectangle([14, 16, T - 15, T - 1], fill=(120, 35, 28, 255), outline=(235, 230, 220, 255), width=5)  # big door
+barn, d = planks((200, 44, 60, 255))
+d.rectangle([14, 16, T - 15, T - 1], fill=MAROON, outline=(235, 230, 220, 255), width=5)  # big door
 d.line([(19, 21), (T - 20, T - 6)], fill=(235, 230, 220, 255), width=5)  # the white cross
 d.line([(T - 20, 21), (19, T - 6)], fill=(235, 230, 220, 255), width=5)
 barn.save(OUT / "wall_barn_door.png")
 
 
-def house(name, base, door=False):  # siding with a window or two, a door on the front
-    img = noise(base, 6, 2000)
+def house(name, base, trim, door=False):  # pastel siding with a window or two, a door on the front
+    img = noise(base + (255,), 4, 2000)
     d = ImageDraw.Draw(img)
-    for y in range(0, T, 10):
-        d.line([(0, y), (T - 1, y)], fill=shade(base, 0.88))
-    d.line([(0, T - 1), (T - 1, T - 1)], fill=shade(base, 0.6), width=3)
-    glass, frame = (70, 100, 130, 255), (250, 250, 245, 255)
-    for x in ((16,) if door else (16, 76)):
-        d.rectangle([x - 3, 34, x + 38, 78], fill=frame)
-        d.rectangle([x, 37, x + 35, 75], fill=glass)
-        d.line([(x + 17, 37), (x + 17, 75)], fill=frame, width=2)
-        d.line([(x, 56), (x + 35, 56)], fill=frame, width=2)
-        d.rectangle([x - 6, 30, x - 1, 82], fill=shade(base, 0.55))  # shutters
-        d.rectangle([x + 36, 30, x + 41, 82], fill=shade(base, 0.55))
+    for y in range(0, T, 16):
+        d.rectangle([0, y, T - 1, y + 3], fill=shade(base, 0.88))
+    d.rectangle([0, T - 4, T - 1, T - 1], fill=shade(base, 0.6))
+    for x in ((20,) if door else (20, 80)):
+        pane(d, x, 36, 28, 40)
+        d.rectangle([x, 56, x + 27, 59], fill=WHITE)
+        for sx in (x - 12, x + 32):  # shutters
+            d.rectangle([sx, 32, sx + 7, 83], fill=trim)
     if door:
-        d.rectangle([76, 56, 108, T - 1], fill=(120, 50, 40, 255), outline=frame, width=3)
-        d.rectangle([82, 64, 102, 80], fill=glass)
-        d.ellipse([100, 98, 104, 102], fill=(220, 190, 80, 255))
+        d.rectangle([76, 56, 111, T - 1], fill=WHITE)
+        d.rectangle([80, 60, 107, T - 1], fill=trim)
+        d.rectangle([84, 64, 103, 79], fill=AQUA)
+        d.rectangle([100, 96, 103, 103], fill=YELLOW)
     img.save(OUT / f"{name}.png")
 
 
-house("wall_house", (225, 215, 185, 255))
-house("wall_house_door", (225, 215, 185, 255), door=True)
-house("wall_house_blue", (150, 185, 205, 255))
-house("wall_house_blue_door", (150, 185, 205, 255), door=True)
+house("wall_house", BLUSH, TURQUOISE)
+house("wall_house_door", BLUSH, TURQUOISE, door=True)
+house("wall_house_blue", AQUA, CORAL)
+house("wall_house_blue_door", AQUA, CORAL, door=True)
 
 
 # --- sprites (128 px a cell, facing north) ---

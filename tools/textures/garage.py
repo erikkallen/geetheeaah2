@@ -30,7 +30,7 @@ def hazard(img, box):  # yellow and black diagonal stripes filling box
     img.paste(stripes, (x0, y0))
 
 
-floor = noise((150, 150, 148, 255), 10, 5000)
+floor = noise(SILVER + (255,), 6, 5000)
 d = ImageDraw.Draw(floor)
 for _ in range(3):  # oil stains
     x, y, r = rng.randrange(30, 98), rng.randrange(30, 98), rng.randrange(6, 14)
@@ -43,13 +43,13 @@ ImageDraw.Draw(mask).rectangle([0, 0, T - 1, T - 1], outline=255, width=6)
 floor.paste(border, (0, 0), mask)
 floor.save(OUT / "garage_floor.png")
 
-door = noise((196, 186, 166, 255), 8, 3000)  # the concrete wall colour
+door = noise(PINK + (255,), 6, 3000)  # the concrete wall colour
 d = ImageDraw.Draw(door)
-d.line([(0, T - 1), (T - 1, T - 1)], fill=(118, 112, 100, 255), width=3)  # floor line
+d.line([(0, T - 1), (T - 1, T - 1)], fill=PLUM, width=4)  # floor line
 d.rectangle([10, 20, T - 11, T - 1], fill=(60, 60, 64, 255))  # door frame
-for y in range(24, T - 1, 7):  # shutter slats
-    d.rectangle([14, y, T - 15, y + 5], fill=(150, 155, 160, 255))
-    d.line([(14, y + 5), (T - 15, y + 5)], fill=(105, 110, 115, 255))
+for y in range(24, T - 1, 8):  # shutter slats
+    d.rectangle([14, y, T - 15, y + 6], fill=AQUA)
+    d.line([(14, y + 5), (T - 15, y + 5)], fill=SLATE, width=3)
 d.rectangle([10, 10, T - 11, 20], fill=(80, 80, 85, 255))  # shutter box
 hazard(door, (4, 20, 9, T - 2))
 hazard(door, (T - 10, 20, T - 5, T - 2))
