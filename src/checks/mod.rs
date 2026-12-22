@@ -15,6 +15,7 @@ mod hud;
 mod map_data;
 mod on_foot;
 mod pickups;
+mod taxis;
 mod police;
 mod vehicles;
 mod violence;
