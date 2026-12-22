@@ -111,7 +111,6 @@ pub fn effective(stock: &StockCar, up: &CarUpgrades, garage: &BTreeMap<String, G
         h.brake += g.brake * n;
         h.grip += g.grip * n;
         d.health += g.health * n;
-        d.crash_damage = (d.crash_damage + g.crash_damage * n).max(0.0);
     }
     (h, d)
 }
@@ -358,7 +357,6 @@ mod tests {
         assert_eq!(h.accel, s.handling.accel + 2.0 * engine.accel);
         assert_eq!(h.brake, s.handling.brake, "brakes not upgraded");
         assert_eq!(d.health, s.damage.health + armour.health);
-        assert!(d.crash_damage < s.damage.crash_damage && d.crash_damage >= 0.0);
     }
 
     #[test]

@@ -80,7 +80,7 @@ const SCENARIOS: [&str; 31] = [
     // a crime far from all police leaves wanted at 0; the same crime in front of a patrol car
     // raises it
     "witness",
-    // wanted 3, then the player dies: wanted is 0 again
+    // wanted 3 and a pistol, then the player dies: wanted is 0 again and the pistol is gone
     "wasted",
     // a burning car on a garage cell: the menu opens, driving out closes it; back in, repair, an
     // engine upgrade and a respray bought with the keys: health full, fire out, money paid,
@@ -1417,30 +1417,33 @@ fn witness(
 }
 
 fn wasted(
+    mut commands: Commands,
     time: Res<Time>,
     mut scenario: ResMut<Scenario>,
     mut wanted: ResMut<Wanted>,
-    player: Single<Entity, With<Player>>,
+    player: Single<(Entity, Has<Weapon>), With<Player>>,
     mut deaths: MessageReader<crate::events::Died>,
     mut damage: MessageWriter<crate::events::Damage>,
     mut step: Local<(u32, f32)>,
 ) {
     let t = scenario.clock(&time);
-    let died = deaths.read().any(|d| d.entity == *player);
+    let (pe, armed) = *player;
+    let died = deaths.read().any(|d| d.entity == pe);
     match step.0 {
         0 => {
             wanted.level = 3;
+            commands.entity(pe).insert(Weapon { kind: "pistol".into(), ammo: 12 });
             *step = (1, t);
         }
         1 if t > 3.0 => {
-            if wanted.level == 0 {
-                return scenario.finish(&time, false, "wanted dropped before dying".into());
+            if wanted.level == 0 || !armed {
+                return scenario.finish(&time, false, format!("before dying: wanted {}, armed {armed}", wanted.level));
             }
-            damage.write(crate::events::Damage { target: *player, amount: 10_000.0, source: None });
+            damage.write(crate::events::Damage { target: pe, amount: 10_000.0, source: None });
             *step = (2, t);
         }
         2 if died => *step = (3, t),
-        3 if t - step.1 > 1.0 => scenario.finish(&time, wanted.level == 0, format!("died at wanted 3; a second later wanted {}", wanted.level)),
+        3 if t - step.1 > 1.0 => scenario.finish(&time, wanted.level == 0 && !armed, format!("died at wanted 3 with a pistol; a second later wanted {}, armed {armed}", wanted.level)),
         _ if t > 20.0 => scenario.finish(&time, false, format!("stuck at step {}", step.0)),
         _ => {}
     }

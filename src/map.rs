@@ -6,7 +6,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
-use bevy::math::{IVec3, Vec3};
+use bevy::math::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::RwLock;
@@ -342,24 +342,40 @@ impl Map {
 
     /// Whether a blocking object's radius covers (x, z) within `body` of height `y`.
     fn in_object(&self, x: f32, y: f32, z: f32, body: f32) -> bool {
-        let hit = |cells: &HashMap<(i32, i32), Vec<u32>>| {
+        self.with_blocking(|cells| {
             cells.get(&(x.floor() as i32, z.floor() as i32)).is_some_and(|list| {
                 list.iter().map(|&i| &self.objects[i as usize]).any(|o| {
                     (o.pos[1] - y).abs() < body && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius
                 })
             })
-        };
+        })
+    }
+
+    /// Indices of the blocking objects (radius > 0) whose circle reaches a cell of the box
+    /// `lo`..`hi` (x, z), each once, in order.
+    pub fn objects_in(&self, lo: Vec2, hi: Vec2) -> Vec<usize> {
+        let mut found: Vec<usize> = self.with_blocking(|cells| {
+            let (lo, hi) = (lo.floor().as_ivec2(), hi.floor().as_ivec2());
+            (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).map(move |z| (x, z))).filter_map(|c| cells.get(&c)).flatten().map(|&i| i as usize).collect()
+        });
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// `f` on the blocking-object index, brought up to date first.
+    fn with_blocking<R>(&self, f: impl FnOnce(&HashMap<(i32, i32), Vec<u32>>) -> R) -> R {
         if let Some((n, cells)) = &*self.blocking.0.read().unwrap()
             && *n == self.objects.len()
         {
-            return hit(cells);
+            return f(cells);
         }
         let mut index = self.blocking.0.write().unwrap();
         let fresh = index.get_or_insert_with(|| (self.objects.len(), index_objects(&self.objects)));
         if fresh.0 != self.objects.len() {
             *fresh = (self.objects.len(), index_objects(&self.objects));
         }
-        hit(&fresh.1)
+        f(&fresh.1)
     }
 
     /// This map repeated `n` x `n` times side by side, east and south (bigger test maps).
@@ -1088,6 +1104,9 @@ mod tests {
         map.objects[0].radius = 0.1;
         map.objects_changed();
         assert!(map.in_object(4.05, 1.0, 0.5, 0.4), "stands again");
+        // on two cells, listed once; a box elsewhere finds nothing
+        assert_eq!(map.objects_in(Vec2::new(3.0, 0.0), Vec2::new(4.9, 0.9)), vec![0]);
+        assert!(map.objects_in(Vec2::new(5.0, 0.0), Vec2::new(6.0, 1.0)).is_empty());
         map.objects.clear();
         assert!(!map.in_object(4.0, 1.0, 0.5, 0.4), "removed");
     }
