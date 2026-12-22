@@ -128,6 +128,7 @@ pub fn placeholders(fee: Option<u32>) -> Vec<(&'static str, String)> {
         ("menu_ok", key_name(ok)),
         ("menu_back", key_name(back)),
         ("close", key_name(CLOSE_KEY)),
+        ("time", key_name(crate::daynight::TIME_KEY)),
         ("fee", fee.map_or("a".into(), |f| format!("${f}"))),
     ]
 }
