@@ -17,13 +17,16 @@ police in a fast car.
 
 "town": 96x96 cells (about 4x the island's area, for the `perf-town` scenario): a road every
 12 cells, a 4x4 building 1-4 storeys high in every block, four trees around each building.
+
+"missions": "plain" without the building and pickups, plus an open-air garage (garage floor,
+x 4..6, z 4..6) and a phone booth at (16.5, 12.5), north of the road: for the mission scenarios.
 """
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "assets/maps/test"
 # tile indices in assets/tiles.png (the ATLAS order in tools/gen_map.py)
-SIDEWALK, ROAD_NS, ROOF, WALL = 1, 5, 4, 11
+SIDEWALK, ROAD_NS, ROOF, WALL, GARAGE_FLOOR = 1, 5, 4, 11, 21
 
 
 def tile(index, rot=0):
@@ -108,7 +111,25 @@ def town():
     return "\n".join(lines)
 
 
+def missions():
+    n, road_z = 33, 16
+    lines = ["(", "    blocks: {"]
+    for x in range(n):
+        for z in range(n):
+            if z == road_z:
+                top, surface = tile(ROAD_NS, 1), ", surface: Road"
+            elif 4 <= x <= 6 and 4 <= z <= 6:
+                top, surface = tile(GARAGE_FLOOR), ", surface: Garage"
+            else:
+                top, surface = tile(SIDEWALK), ""
+            lines.append(f"        ({x}, 0, {z}): (faces: ({top}, None, None, None, None), collides: true{surface}),")
+    lines += ["    },", "    objects: [",
+              '        (pos: (16.5, 1.0, 12.5), sprite: "phone_booth", size: (0.3, 0.3), lift: 0.4, radius: 0.12),',
+              "    ],", ")", ""]
+    return "\n".join(lines)
+
+
 OUT.mkdir(parents=True, exist_ok=True)
-for name, make in [("plain", plain), ("escape", escape), ("strip", strip), ("town", town)]:
+for name, make in [("plain", plain), ("escape", escape), ("strip", strip), ("town", town), ("missions", missions)]:
     (OUT / f"{name}.ron").write_text(make())
     print(f"wrote {OUT / f'{name}.ron'}")
