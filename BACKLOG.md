@@ -8,6 +8,21 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/car-anatomy` (`vehicles.rs`, `alarms.rs`, `defs.rs`, `assets/defs/vehicles.json` and the other vehicle defs, `tools/textures/cars.py`): every vehicle def describes where its parts are on its sprite, and the game uses it.
+  - Lights: headlights, tail lights and indicators (and roof lights for police cars and ambulances), as positions relative to the car (length and width), read from where `tools/textures/*.py` draws them (ideally the texture generator writes or checks them, so sprite and defs can't drift apart).
+  - Wheels: front and rear axle positions and track width, replacing or deriving `wheelbase`, so the car turns around the right point (rear-axle steering pivots on the real rear axle).
+  - Light sprites: small glow quads at the light positions, children of the car, off by default; brake lights glow when braking, indicators can blink.
+  - The car alarm blinks only the indicators and headlights (orange), not the whole car (the user's screenshot: the alarm turned the entire taxi orange because it sets the car material's `emissive`).
+  - Police and ambulance roof lights flash while chasing or on a job.
+  - Ready for day and night: headlights and tail lights can be switched on by `feat/day-night` later.
+  - Tests: every vehicle def has its parts inside its sprite; the alarm changes only light sprites, never the car material; turning pivots on the rear axle.
+- `feat/sound` (new `audio.rs`, `assets/sounds/`, a generator like `tools/gen_textures.py` or CC0 sounds with their licence noted): sound through `bevy_audio`.
+  - Engine (pitch with speed), tyres when drifting, horn, crashes, explosions, gunshots and punches, footsteps, the car alarm, police and ambulance sirens, the phone ringing, dialog and menu clicks, MISSION PASSED / FAILED, WASTED / BUSTED.
+  - Sounds come from the place they happen: louder close to the player, quieter far away (spatial audio or simple distance volume), and only in the simulated area.
+  - Features send sound messages (an additive `Sound` event in events.rs) so audio.rs plays them; no feature plays audio itself.
+  - Volume settings (master, effects; mute with a key), kept with the hints' seen file.
+  - Off in tests and scenarios (no audio device on the headless screen); tests check that events ask for the right sounds.
+- `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
 
 
 
