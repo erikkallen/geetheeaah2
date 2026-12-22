@@ -13,7 +13,7 @@ use std::sync::RwLock;
 
 /// Tileset is a square grid of ATLAS_TILES x ATLAS_TILES tiles.
 // ponytail: fixed atlas layout, put it in the map file when tilesets differ
-pub const ATLAS_TILES: u32 = 8;
+pub const ATLAS_TILES: u32 = 16;
 /// Pixels per tile, and the border of copied edge pixels around each tile (must match tools/gen_map.py).
 pub const ATLAS_TILE_PX: u32 = 128;
 pub const ATLAS_GUTTER: u32 = 2;
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn rotate_and_flip_round_trip() {
-        let t = Tile { index: 9, rot: 0, flip: false };
+        let t = Tile { index: ATLAS_TILES as u16 + 1, rot: 0, flip: false };
         let p = tile_uv(t, 0.2, 0.7);
         assert_eq!(tile_uv(Tile { rot: 4, ..t }, 0.2, 0.7), p);
         // one clockwise turn: the top-left corner of the image lands top-right
@@ -789,10 +789,25 @@ mod tests {
         let tr = tile_uv(t, 1.0, 0.0);
         assert_eq!(tile_uv(Tile { rot: 1, ..t }, 1.0, 0.0), tl);
         assert_eq!(tile_uv(Tile { flip: true, ..t }, 0.0, 0.0), tr);
-        // tile 9 = column 1, row 1: its image starts past slot 0 and its own gutter
-        let size = 8.0 * 132.0;
+        // column 1, row 1: its image starts past slot 0 and its own gutter
+        let size = ATLAS_TILES as f32 * 132.0;
         assert_eq!(tl, [134.0 / size, 134.0 / size]);
         assert_eq!(tile_uv(t, 1.0, 1.0), [262.0 / size, 262.0 / size]);
+    }
+
+    #[test]
+    fn sample_map_roofs_have_borders() {
+        // plain roofs in tools/gen_map.py's ATLAS order: roof, roof_tiles, roof_metal, roof_tar,
+        // roof_gravel, roof_slate; their _edge/_corner versions go wherever a roof meets the sky
+        const PLAIN_ROOFS: [u16; 6] = [4, 28, 29, 50, 51, 52];
+        let map = Map::load("assets/map.ron").unwrap();
+        let has = |x: i32, y: i32, z: i32| map.blocks.contains_key(&[x, y, z]);
+        let bare: Vec<_> = (map.blocks.iter())
+            .filter(|([x, y, z], b)| *y > 0 && !has(*x, y + 1, *z) && b.faces[TOP].is_some_and(|t| PLAIN_ROOFS.contains(&t.index)))
+            .filter(|([x, y, z], _)| [(0, -1), (1, 0), (0, 1), (-1, 0)].iter().any(|(dx, dz)| !has(x + dx, *y, z + dz)))
+            .map(|(k, _)| *k)
+            .collect();
+        assert!(bare.is_empty(), "roof edges without a border at {:?}", &bare[..bare.len().min(5)]);
     }
 
     #[test]
