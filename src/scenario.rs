@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 42] = [
+const SCENARIOS: [&str; 38] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -145,19 +145,6 @@ const SCENARIOS: [&str; 42] = [
     // with its buttons' actions and a name typed, Enter: the player's sprite has the look and
     // the name is kept; opened again, Skip gives the default look and "Sam"
     "character",
-    // the phone rings; at it, Jake's intro call (with the player's name) pauses play; Enter
-    // through it and E for the last line (a car right there: not got into): MISSION PASSED, the
-    // phone rings for the next one
-    "mission-intro",
-    // the car mission: the arrow points at the sports car, not the ordinary one (which doesn't
-    // count), then at the garage; delivered: MISSION PASSED and $1,000-2,000
-    "mission-cars",
-    // the cop mission: the arrow at the officer, killed; still wanted the mission waits, at
-    // wanted 0 MISSION PASSED, $2,500 and the shotgun unlocked
-    "mission-cop",
-    // the car mission failing: the stolen car blown up (MISSION FAILED, destroyed), the phone
-    // rings for it again; answered, then dying: MISSION FAILED, WASTED
-    "mission-fail",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -191,10 +178,6 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("catch", "strip"),
     ("weapon-bar", "plain"),
     ("character", "plain"),
-    ("mission-intro", "missions"),
-    ("mission-cars", "missions"),
-    ("mission-cop", "missions"),
-    ("mission-fail", "missions"),
 ];
 
 #[derive(Resource)]
@@ -273,7 +256,6 @@ impl Plugin for ScenarioPlugin {
                     .before(wrap_up)
                     .run_if(in_state(AppState::Play)),
             )
-            .add_systems(Update, missions_play.run_if(|s: Res<Scenario>| s.name.starts_with("mission-")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(Update, character.run_if(is("character")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             // (the tuple below is full)
             .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
@@ -2916,230 +2898,6 @@ fn character(
             let ok = !open && !virtual_time.is_paused() && *look == PlayerLook::default() && look.name == "Sam" && worn && looks;
             scenario.finish(&time, ok, format!("picked {picked:?} and it was worn; Skip: look {:?}, sprite default {looks}, screen open {open}", *look));
             next(step, frames, 6);
-        }
-        _ => {}
-    }
-}
-
-#[derive(Default)]
-struct MissionTest {
-    step: u32,
-    all_frames: u32,
-    since: f32,
-    frames: u32,
-    money: u32,
-    car: Option<Entity>,
-    other: Option<Entity>,
-    officer: Option<Entity>,
-}
-
-/// The phone booth on the "missions" test map, where the player stands to answer it.
-const MISSION_PHONE: Vec3 = Vec3::new(16.5, 1.0, 12.75);
-
-/// The mission scenarios: answer the phone, read the dialog with Enter (E for the last line),
-/// then per scenario play the mission through.
-#[allow(clippy::too_many_arguments)]
-fn missions_play(
-    mut commands: Commands,
-    time: Res<Time>,
-    virtual_time: Res<Time<bevy::time::Virtual>>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    (mut missions, dialog, guidance): (ResMut<crate::missions::Missions>, Res<crate::dialog::Dialog>, Res<crate::missions::Guidance>),
-    (mut driving, money, mut wanted): (ResMut<crate::common::Driving>, Res<crate::common::Money>, ResMut<Wanted>),
-    player: Single<(Entity, &mut Player, &mut Visibility)>,
-    mut cars: Query<&mut Car>,
-    pedestrians: Query<&Pedestrian>,
-    banner: Query<(&crate::guidance::HudBanner, &Text, &Children)>,
-    spans: Query<&TextSpan>,
-    mut damage: MessageWriter<crate::events::Damage>,
-    mut test: Local<MissionTest>,
-) {
-    use crate::missions::StepKind;
-    if scenario.result.is_some() {
-        return;
-    }
-    let name = scenario.name.clone();
-    let t = scenario.clock(&time);
-    test.frames += 1;
-    test.all_frames += 1;
-    // the dialog pauses the clock: count frames too
-    if t > 40.0 || test.all_frames > 6000 {
-        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
-    }
-    let since = t - test.since;
-    let (pe, mut p, mut vis) = player.into_inner();
-    let run = missions.run.clone();
-    let on = run.as_ref().map(|r| r.step);
-    // the banner showing, with its second line
-    let shown = banner.iter().find(|(b, ..)| b.left > 0.0).map(|(_, text, children)| {
-        let second = children.iter().filter_map(|c| spans.get(c).ok()).map(|s| s.0.clone()).collect::<String>();
-        format!("{}{second}", text.0)
-    });
-    let next = |test: &mut MissionTest, step| (test.step, test.since) = (step, t);
-    match test.step {
-        0 if t > 1.0 => {
-            missions.done[0] = match name.as_str() {
-                "mission-intro" => 0,
-                "mission-cop" => 2,
-                _ => 1,
-            };
-            if name == "mission-intro" {
-                // a car right by the phone: the E that closes the dialog must not get you in
-                let at = MISSION_PHONE + Vec3::X * 0.3;
-                test.car = Some(spawn_car(&mut commands, CarSpawn { pos: at.into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false }));
-            }
-            test.money = money.0;
-            p.pos = MISSION_PHONE;
-            scenario.log(&format!("waiting for mission {}; to the phone", missions.done[0]));
-            next(&mut test, 1);
-        }
-        1 if dialog.is_open() => {
-            test.frames = 0;
-            let (who, line) = dialog.lines.front().cloned().unwrap_or_default();
-            scenario.log(&format!("dialog: {who}: {line}"));
-            if who != "Jake" || !dialog.lines.iter().any(|(w, l)| w == "Sam" || l.contains("Sam")) || on != Some(0) {
-                return scenario.finish(&time, false, format!("dialog by {who:?} without the player's name, or the mission not at step 0 ({on:?})"));
-            }
-            next(&mut test, 2);
-        }
-        1 if since > 3.0 => scenario.finish(&time, false, "standing at the phone, no dialog".into()),
-        2 if dialog.is_open() => {
-            if !virtual_time.is_paused() && test.frames % 2 == 0 {
-                return scenario.finish(&time, false, "the dialog doesn't pause play".into());
-            }
-            // the first line stays a moment, for the screenshot
-            if test.frames == 20 && name == "mission-intro" {
-                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-mission-dialog.png"));
-            }
-            if test.frames < 30 {
-                return;
-            }
-            let last = dialog.lines.len() == 1;
-            keys.press(if last { KeyCode::KeyE } else { KeyCode::Enter });
-        }
-        2 => {
-            scenario.log("dialog closed");
-            next(&mut test, 3);
-        }
-        // ---- the intro: passed, the next mission rings; the E didn't get into the car
-        3 if name == "mission-intro" && since > 1.0 => {
-            let ok = run.is_none() && missions.done[0] == 1 && missions.waiting() == Some((0, 1)) && guidance.phone && driving.0.is_none() && !virtual_time.is_paused();
-            scenario.finish(
-                &time,
-                ok && shown.as_ref().is_some_and(|s| s.starts_with("MISSION PASSED")),
-                format!("after the call: running {}, done {}, phone rings {}, driving {:?}, banner {shown:?}", run.is_some(), missions.done[0], guidance.phone, driving.0),
-            );
-        }
-        // ---- steal a car and deliver it
-        3 if name == "mission-cars" || name == "mission-fail" => {
-            let sports = Vec3::new(20.5, 1.0, 10.5);
-            test.car = Some(spawn_car(&mut commands, CarSpawn { pos: sports.into(), angle: 0.0, sprite: "car_sport".into(), parked: true, driver: false }));
-            test.other = Some(spawn_car(&mut commands, CarSpawn { pos: (sports - Vec3::X * 6.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false }));
-            next(&mut test, 4);
-        }
-        4 if name != "mission-cop" && since > 0.3 => {
-            let sports = test.car.and_then(|e| cars.get(e).ok()).map(|c| c.pos);
-            let objective = &guidance.objective;
-            let pointed = guidance.target.zip(sports).is_some_and(|(a, b)| a.distance(b) < 0.1);
-            scenario.log(&format!("objective {objective:?}, the arrow at the sports car {pointed}"));
-            if on != Some(1) || objective != "Steal an expensive car" || !pointed {
-                return scenario.finish(&time, false, format!("steal step {on:?}: objective {objective:?}, target {:?}, sports car at {sports:?}", guidance.target));
-            }
-            // an ordinary car doesn't count
-            driving.0 = test.other;
-            *vis = Visibility::Hidden;
-            next(&mut test, 5);
-        }
-        5 if name != "mission-cop" && since > 0.5 => {
-            if on != Some(1) {
-                return scenario.finish(&time, false, format!("an ordinary car counted as stolen (step {on:?})"));
-            }
-            driving.0 = test.car;
-            next(&mut test, 6);
-        }
-        6 if on == Some(2) && name == "mission-cars" && since > 0.3 => {
-            let Some(garage) = guidance.target else { return scenario.finish(&time, false, "deliver: no arrow".into()) };
-            scenario.log(&format!("stolen; deliver to the garage at {garage:.1} ({:?})", guidance.objective));
-            if !(4.0..7.0).contains(&garage.x) || !(4.0..7.0).contains(&garage.z) {
-                return scenario.finish(&time, false, format!("the arrow doesn't point at the garage: {garage}"));
-            }
-            if let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) {
-                (c.pos, c.vel) = (garage, Vec2::ZERO);
-            }
-            next(&mut test, 7);
-        }
-        7 if name == "mission-cars" && run.is_none() && shown.is_some() => {
-            let paid = money.0 - test.money;
-            let ok = missions.done[0] == 2 && (1000..=2000).contains(&paid) && shown.as_ref().is_some_and(|s| s.starts_with("MISSION PASSED"));
-            scenario.finish(&time, ok, format!("delivered: paid {paid}, done {}, banner {shown:?}", missions.done[0]));
-        }
-        // ---- failing: the car destroyed, then WASTED
-        6 if on == Some(2) && name == "mission-fail" => {
-            driving.0 = None;
-            *vis = Visibility::Inherited;
-            p.pos = Vec3::new(28.5, 1.0, 28.5);
-            if let Some(car) = test.car {
-                damage.write(crate::events::Damage { target: car, amount: 10_000.0, source: None });
-            }
-            scenario.log("out of the car, far away; blowing it up");
-            next(&mut test, 7);
-        }
-        7 if name == "mission-fail" && run.is_none() && shown.is_some() => {
-            scenario.log(&format!("banner {shown:?}"));
-            if !shown.as_ref().is_some_and(|s| s.starts_with("MISSION FAILED") && s.contains("destroyed")) || missions.done[0] != 1 || missions.waiting() != Some((0, 1)) {
-                return scenario.finish(&time, false, format!("car destroyed: banner {shown:?}, done {}, waiting {:?}", missions.done[0], missions.waiting()));
-            }
-            // the phone rings for it again
-            p.pos = MISSION_PHONE;
-            next(&mut test, 8);
-        }
-        8 if dialog.is_open() => keys.press(KeyCode::Enter),
-        8 if on == Some(1) => {
-            scenario.log("answered again; dying");
-            damage.write(crate::events::Damage { target: pe, amount: 10_000.0, source: None });
-            next(&mut test, 9);
-        }
-        9 if run.is_none() && shown.as_ref().is_some_and(|s| s.contains("WASTED")) => {
-            let ok = shown.as_ref().is_some_and(|s| s.starts_with("MISSION FAILED") && s.contains("WASTED")) && missions.done[0] == 1;
-            scenario.finish(&time, ok, format!("died: banner {shown:?}, done {}", missions.done[0]));
-        }
-        // ---- kill a cop, lose the wanted level
-        3 if name == "mission-cop" => {
-            let at = Vec3::new(20.5, 1.0, 12.5);
-            let cop = spawn_car(&mut commands, CarSpawn { pos: (at + Vec3::X * 2.0).into(), angle: 0.0, sprite: "police_car".into(), parked: true, driver: false });
-            commands.entity(cop).insert(Police::default());
-            test.officer = Some(crate::police::spawn_officer(&mut commands, at, 0.0, cop));
-            next(&mut test, 4);
-        }
-        4 if name == "mission-cop" && since > 0.3 => {
-            let officer = test.officer.and_then(|e| pedestrians.get(e).ok()).map(|o| o.pos);
-            let pointed = guidance.target.zip(officer).is_some_and(|(a, b)| a.distance(b) < 0.3);
-            if on != Some(1) || !pointed {
-                return scenario.finish(&time, false, format!("kill step {on:?}: target {:?}, officer at {officer:?}", guidance.target));
-            }
-            scenario.log(&format!("{:?}; the arrow at the officer; killing them", guidance.objective));
-            damage.write(crate::events::Damage { target: test.officer.unwrap(), amount: 1000.0, source: Some(pe) });
-            wanted.level = 2;
-            next(&mut test, 5);
-        }
-        5 if name == "mission-cop" && on == Some(2) => {
-            scenario.log(&format!("cop dead; {:?}", guidance.objective));
-            next(&mut test, 6);
-        }
-        6 if name == "mission-cop" && since > 1.0 => {
-            let lose = run.as_ref().map(|r| matches!(missions.chains[0].missions[r.mission].steps[r.step].kind, StepKind::LoseWanted));
-            if lose != Some(true) {
-                return scenario.finish(&time, false, format!("still wanted, the mission isn't waiting for that: {lose:?}"));
-            }
-            // ponytail: the police losing you is tested by the escape scenarios; here it just drops
-            wanted.level = 0;
-            next(&mut test, 7);
-        }
-        7 if name == "mission-cop" && run.is_none() && shown.is_some() => {
-            let paid = money.0 - test.money;
-            let ok = missions.done[0] == 3 && paid == 2500 && missions.unlocked.contains("gunshop:shotgun") && shown.as_ref().is_some_and(|s| s.starts_with("MISSION PASSED"));
-            scenario.finish(&time, ok, format!("lost the police: paid {paid}, done {}, unlocked {:?}, banner {shown:?}", missions.done[0], missions.unlocked));
         }
         _ => {}
     }

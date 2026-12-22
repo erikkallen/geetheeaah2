@@ -700,3 +700,258 @@ mod tests {
         assert_eq!(missions.waiting(), None, "all done");
     }
 }
+
+/// Headless: the missions, dialog and core plugins in a `MinimalPlugins` app on a tiny map built
+/// here, one frame = 1/60 s, playing Jake's missions through like the game would.
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use crate::common::tests::car_at;
+    use crate::map::{Block, FULL, Map, Object, Tile};
+    use bevy::state::app::StatesPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    /// Where the player stands to answer the phone (at x 5.5, z 5.5).
+    const PHONE: Vec3 = Vec3::new(5.5, 1.0, 5.75);
+    const AWAY: Vec3 = Vec3::new(1.5, 1.0, 1.5);
+
+    /// 12x12 cells of ground, the corner from (9, 9) a garage, a phone booth in the middle.
+    fn map() -> Map {
+        let mut map = Map::default();
+        for x in 0..12 {
+            for z in 0..12 {
+                let surface = if x >= 9 && z >= 9 { Surface::Garage } else { Surface::Ground };
+                map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface, flow: 0 });
+            }
+        }
+        map.objects.push(Object { pos: [5.5, 1.0, 5.5], angle: 0.0, sprite: "phone_booth".into(), size: [0.3, 0.3], lift: 0.4, radius: 0.0, trunk: 0.0 });
+        map
+    }
+
+    struct Game {
+        app: App,
+        player: Entity,
+    }
+
+    impl Game {
+        /// Play mode with `done` missions of Jake's chain done, the player away from the phone.
+        fn new(done: usize) -> Game {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, StatesPlugin, bevy::asset::AssetPlugin::default()))
+                .init_asset::<Image>()
+                .init_asset::<StandardMaterial>()
+                .init_asset::<Mesh>()
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_state::<AppState>()
+                .insert_resource(Defs::load(crate::defs::DEFS_DIR).unwrap())
+                .insert_resource(MapRes { map: map(), generation: 0 })
+                .init_resource::<PlayerLook>()
+                .add_plugins((crate::schedule::CorePlugin, MissionsPlugin, crate::dialog::DialogPlugin));
+            app.world_mut().resource_mut::<Missions>().done[0] = done;
+            app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
+            let player = app.world_mut().spawn(Player { pos: AWAY, heading: 0.0, vy: 0.0 }).id();
+            let mut game = Game { app, player };
+            game.frames(2);
+            game
+        }
+
+        fn frames(&mut self, n: u32) {
+            for _ in 0..n {
+                self.app.update();
+            }
+        }
+
+        fn world(&mut self) -> &mut World {
+            self.app.world_mut()
+        }
+
+        fn missions(&self) -> &Missions {
+            self.app.world().resource::<Missions>()
+        }
+
+        fn guidance(&self) -> &Guidance {
+            self.app.world().resource::<Guidance>()
+        }
+
+        /// The step of the mission on, `None`: none on.
+        fn step(&self) -> Option<usize> {
+            self.missions().run.as_ref().map(|r| r.step)
+        }
+
+        fn walk_to(&mut self, p: Vec3) {
+            let player = self.player;
+            self.world().get_mut::<Player>(player).unwrap().pos = p;
+        }
+
+        fn paused(&self) -> bool {
+            self.app.world().resource::<Time<Virtual>>().is_paused()
+        }
+
+        /// Walks to the phone and reads the dialog to the end, pressing `key` a frame for each
+        /// line. Returns the first line.
+        fn answer(&mut self, key: KeyCode) -> (String, String) {
+            self.walk_to(PHONE);
+            self.frames(3);
+            let dialog = self.app.world().resource::<Dialog>();
+            assert!(dialog.is_open(), "no dialog at the phone");
+            let first = dialog.lines.front().cloned().unwrap();
+            self.frames(1);
+            assert!(self.paused(), "the dialog pauses play");
+            for _ in 0..20 {
+                if !self.app.world().resource::<Dialog>().is_open() {
+                    break;
+                }
+                self.world().resource_mut::<ButtonInput<KeyCode>>().press(key);
+                self.frames(1);
+            }
+            assert!(!self.app.world().resource::<Dialog>().is_open(), "the dialog doesn't close");
+            self.frames(1);
+            assert!(!self.paused(), "play goes on after the dialog");
+            first
+        }
+
+        /// A parked car with `sprite`'s texture (its kind comes from it).
+        fn car(&mut self, sprite: &str, x: f32, z: f32) -> Entity {
+            let texture = self.world().resource::<AssetServer>().load::<Image>(format!("textures/{sprite}.png"));
+            let material = self.world().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(texture), ..default() });
+            self.world().spawn((car_at(x, z, 0.0), MeshMaterial3d(material))).id()
+        }
+
+        fn drive(&mut self, car: Option<Entity>) {
+            self.world().resource_mut::<Driving>().0 = car;
+            self.frames(2);
+        }
+
+        fn money(&self) -> u32 {
+            self.app.world().resource::<Money>().0
+        }
+
+        fn banner(&mut self) -> Option<(bool, String)> {
+            self.world().resource_mut::<Guidance>().banner.take()
+        }
+    }
+
+    #[test]
+    fn the_intro_call() {
+        let mut game = Game::new(0);
+        assert!(game.guidance().phone && game.guidance().target.is_some_and(|t| t.distance(PHONE) < 0.5), "the arrow points to the ringing phone");
+        let (who, said) = game.answer(KeyCode::KeyE);
+        assert_eq!(who, "Jake");
+        assert!(said.contains("Sam"), "{said}");
+        // the E that closed it is gone before the game sees it
+        let keys = game.app.world().resource::<ButtonInput<KeyCode>>();
+        assert!(!keys.pressed(KeyCode::KeyE) && !keys.just_pressed(KeyCode::KeyE));
+        assert_eq!(game.banner(), Some((true, "Jake calls".into())));
+        assert_eq!((game.missions().done[0], game.step()), (1, None));
+        // the phone rings for the next one, but not while you're still standing at it
+        assert_eq!(game.missions().waiting(), Some((0, 1)));
+        game.frames(30);
+        assert_eq!(game.step(), None);
+        game.walk_to(AWAY);
+        game.frames(2);
+        game.walk_to(PHONE);
+        game.frames(2);
+        assert_eq!(game.step(), Some(0), "back at the phone: the car mission");
+    }
+
+    #[test]
+    fn steal_a_car_and_deliver_it() {
+        let mut game = Game::new(1);
+        let red = game.car("car_red", 3.5, 2.5);
+        let sports = game.car("car_sport", 7.5, 2.5);
+        game.answer(KeyCode::Enter);
+        assert_eq!(game.step(), Some(1));
+        assert_eq!(game.guidance().objective, "Steal an expensive car");
+        assert!(game.guidance().target.is_some_and(|t| t.distance(Vec3::new(7.5, 1.0, 2.5)) < 0.01), "the arrow at the sports car: {:?}", game.guidance().target);
+        game.drive(Some(red));
+        game.frames(10);
+        assert_eq!(game.step(), Some(1), "an ordinary car doesn't count");
+        game.drive(Some(sports));
+        assert_eq!(game.step(), Some(2));
+        let garage = game.guidance().target.expect("an arrow to the garage");
+        assert!(garage.x > 9.0 && garage.z > 9.0, "{garage}");
+        // driven onto the garage, it's delivered
+        let before = game.money();
+        game.world().get_mut::<Car>(sports).unwrap().pos = garage;
+        game.frames(2);
+        assert_eq!(game.step(), None);
+        assert_eq!(game.missions().done[0], 2);
+        assert_eq!(game.money() - before, 1500);
+        assert_eq!(game.banner(), Some((true, "$ 1,500".into())));
+    }
+
+    #[test]
+    fn an_upgraded_car_counts_too() {
+        let mut game = Game::new(1);
+        let red = game.car("car_red", 3.5, 2.5);
+        game.world().entity_mut(red).insert(CarUpgrades { engine: 2, grip: 1, ..default() });
+        game.answer(KeyCode::Enter);
+        game.drive(Some(red));
+        assert_eq!(game.missions().run.as_ref().and_then(|r| r.car), Some((red, 1000 + 3 * 40)));
+    }
+
+    #[test]
+    fn kill_a_cop_and_lose_the_police() {
+        let mut game = Game::new(2);
+        game.answer(KeyCode::Enter);
+        assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(1), "Kill a cop"));
+        let ped = game.world().spawn((Pedestrian { pos: Vec3::new(2.5, 1.0, 8.5), heading: 0.0, turn_in: 1.0, look: 0 }, crate::common::Health::new(10.0))).id();
+        let car = game.world().spawn_empty().id();
+        let cop_at = Vec3::new(8.5, 1.0, 3.5);
+        let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
+        game.frames(1);
+        assert!(game.guidance().target.is_some_and(|t| t.distance(cop_at) < 0.01), "the arrow at the officer");
+        game.world().write_message(Died { entity: ped, source: None });
+        game.frames(2);
+        assert_eq!(game.step(), Some(1), "a pedestrian isn't a cop");
+        game.world().write_message(Died { entity: cop, source: None });
+        game.world().resource_mut::<Wanted>().level = 2;
+        game.frames(2);
+        assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(2), "Lose the police"));
+        game.frames(60);
+        assert_eq!(game.step(), Some(2), "still wanted");
+        let before = game.money();
+        game.world().resource_mut::<Wanted>().level = 0;
+        game.frames(2);
+        assert_eq!(game.step(), None);
+        assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
+        assert!(game.missions().unlocked.contains("gunshop:shotgun"));
+        assert_eq!(game.missions().waiting(), None, "the chain is done");
+    }
+
+    #[test]
+    fn failing_rings_again_for_the_same_mission() {
+        let mut game = Game::new(1);
+        let sports = game.car("car_sport", 7.5, 2.5);
+        game.answer(KeyCode::Enter);
+        game.drive(Some(sports));
+        assert_eq!(game.step(), Some(2));
+        // the stolen car burns out
+        game.drive(None);
+        game.world().entity_mut(sports).insert(Wreck);
+        game.frames(2);
+        assert_eq!(game.step(), None);
+        assert_eq!(game.banner(), Some((false, "The car was destroyed".into())));
+        assert_eq!((game.missions().done[0], game.missions().waiting()), (1, Some((0, 1))));
+        // again; WASTED
+        game.walk_to(AWAY);
+        game.frames(2);
+        game.answer(KeyCode::Enter);
+        assert_eq!(game.step(), Some(1));
+        let player = game.player;
+        game.world().write_message(Died { entity: player, source: None });
+        game.frames(2);
+        assert_eq!(game.banner(), Some((false, "WASTED".into())));
+        // again; BUSTED
+        game.walk_to(AWAY);
+        game.frames(2);
+        game.answer(KeyCode::Enter);
+        game.world().write_message(Busted { player });
+        game.frames(2);
+        assert_eq!(game.banner(), Some((false, "BUSTED".into())));
+        assert_eq!(game.missions().done[0], 1);
+    }
+}
