@@ -32,7 +32,6 @@ Update this list when you start or finish something; one owner per file.
 
 - `feat/island-group`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`, `src/checks/map_data.rs`.
 - `feat/crowds`: `pedestrians.rs`, `sim_area.rs` (and `Died` in `events.rs`, additive).
-- `fix/player-name-shops`: `hud.rs`, `character.rs`, `shops.rs`.
 - `fix/mission-gaps`, `fix/sim-area-cars`, `test/speed`: `missions.rs`, `traffic.rs`, `map.rs` (tests).
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.

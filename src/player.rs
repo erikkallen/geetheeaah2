@@ -209,7 +209,7 @@ fn spawn_player(
 ) {
     driving.0 = None;
     let (pos, heading) = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or((ed.focus, 0.0));
-    // ponytail: respawn where play started; a hospital comes later
+    // ponytail: respawn where play started; shops.rs then moves the player to the hospital
     commands.insert_resource(RespawnPoint(pos));
     let frames = walk_frames(&mut meshes);
     commands.spawn((
