@@ -61,7 +61,8 @@ fn officers_shoot_from_four_stars() {
     assert!(game.has::<Officer>(officer));
 }
 
-/// was `witness`: a crime no cop sees leaves you unwanted; in front of a patrol car it counts.
+/// was `witness`: a crime no cop sees leaves you unwanted, also while wanted; in front of a
+/// patrol car it counts.
 #[test]
 fn only_crimes_the_police_see_count() {
     let mut game = Game::new(maps::strip(80));
@@ -69,13 +70,39 @@ fn only_crimes_the_police_see_count() {
     let car = police_car(&mut game, Vec3::new(10.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
     game.frame();
     let by = game.player;
-    game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at: Vec3::new(60.5, 1.0, 1.5) });
+    let far = Vec3::new(70.5, 1.0, 1.5);
+    game.world().write_message(Crime { by, kind: CrimeKind::Assault, at: far });
     game.frames(5);
     assert_eq!(game.wanted(), 0, "an unseen crime made you wanted");
     let at = game.get::<Car>(car).pos + Vec3::X;
-    game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at });
+    game.world().write_message(Crime { by, kind: CrimeKind::Assault, at });
     game.frames(5);
-    assert!(game.wanted() > 0, "a crime in front of a patrol car didn't count");
+    assert_eq!(game.wanted(), 1, "a crime in front of a patrol car didn't count");
+    game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at: far });
+    game.frames(5);
+    assert_eq!(game.wanted(), 1, "an unseen crime counted while wanted");
+}
+
+/// An unseen crime doesn't make you wanted, but the nearest patrol drives to the scene and sees
+/// you standing there (round the corner of a wall on the sidewalk).
+#[test]
+fn an_unseen_crime_draws_the_nearest_patrol() {
+    let mut map = maps::strip(40);
+    maps::wall(&mut map, 24..25, 0..2);
+    let mut game = Game::new(map);
+    let at = Vec3::new(25.5, 1.0, 1.5);
+    game.place(at);
+    let car = police_car(&mut game, Vec3::new(19.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
+    game.frame();
+    assert!(game.has::<crate::traffic::CarAi>(car), "not patrolling");
+    assert!(!crate::police::sees_player(game.world()), "seen from the start");
+    let by = game.player;
+    game.world().write_message(Crime { by, kind: CrimeKind::Assault, at });
+    game.frames(3);
+    assert!(!game.has::<crate::traffic::CarAi>(car), "still patrolling: not on its way");
+    let seen = game.until(8.0, |g| crate::police::sees_player(g.world()));
+    assert!(seen, "the patrol didn't come and see you");
+    assert_eq!(game.wanted(), 0, "an unseen crime made you wanted");
 }
 
 /// The "escape" map: sidewalk with a ring road (x and z 6..8 and 40..42) and a walled yard in
