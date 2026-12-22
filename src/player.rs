@@ -1,4 +1,5 @@
-//! The player: walking (A/D turn, W/S walk, Shift run, Space jump), getting in and out of
+//! The player: walking (W/A/S/D or the arrows move up/left/down/right on screen, diagonals
+//! too, facing the way you go; Shift run, Space jump), getting in and out of
 //! vehicles (E), riding on motorbikes, dying and respawning. Also animates every walker.
 //! E at a car with a `Driver`: a carjacking (`Jacking`): step to the driver's door, pull them
 //! out (pedestrians::throw_out), get in. A police car's crew isn't pulled out: they get out
@@ -21,10 +22,6 @@ use crate::sprite;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-/// Walking backwards is slower.
-const BACK_FACTOR: f32 = 0.6;
-/// Turning on the spot with A/D, radians per second.
-const PERSON_TURN: f32 = 3.5;
 /// Distance per walk-cycle frame.
 const STRIDE: f32 = 0.12;
 /// How close to a car's side the player has to be to get in.
@@ -244,10 +241,11 @@ fn walk(
         stamina.step(&defs.player, false, dt);
         return;
     }
-    // left/right turn on the spot, up/down walk forward/back along the facing direction
-    let (ahead, turn) = movement(&keys);
-    p.heading += turn * PERSON_TURN * dt;
-    let throttle = if ahead < 0.0 { ahead * BACK_FACTOR } else { ahead };
+    // move by direction on screen (the camera looks down with -z up), facing the way you go
+    let dir = walk_dir(movement(&keys));
+    if dir != Vec2::ZERO {
+        p.heading = dir.x.atan2(-dir.y);
+    }
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
     let cars = blocking_cars(&map.map, &all_cars, p.pos, &outline);
@@ -256,9 +254,9 @@ fn walk(
     if on_floor && keys.just_pressed(KeyCode::Space) {
         p.vy = JUMP_SPEED;
     }
-    let run = stamina.step(&defs.player, throttle != 0.0 && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]), dt);
-    if throttle != 0.0 {
-        let step = forward(p.heading) * throttle * if run { RUN_SPEED } else { WALK_SPEED } * dt;
+    let run = stamina.step(&defs.player, dir != Vec2::ZERO && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]), dt);
+    if dir != Vec2::ZERO {
+        let step = dir * if run { RUN_SPEED } else { WALK_SPEED } * dt;
         // one axis at a time, so you slide along walls instead of sticking to them
         for delta in [Vec3::new(step.x, 0.0, 0.0), Vec3::new(0.0, 0.0, step.y)] {
             let next = p.pos + delta;
@@ -282,6 +280,12 @@ fn walk(
     if map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
         commands.entity(*e).insert(Sinking(0.0));
     }
+}
+
+/// The walking direction for `movement`'s (up/down, right/left): x east, y south (+z), length
+/// 1 or 0. Up on screen is north (-z).
+fn walk_dir((ahead, side): (f32, f32)) -> Vec2 {
+    Vec2::new(side, -ahead).normalize_or_zero()
 }
 
 /// Spots to stand beside a car, on the ground: the driver's door first (left), then the other
@@ -554,6 +558,57 @@ mod tests {
         let n = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap().player;
         // a full run gets you out of the sight of an officer right behind you
         assert!((RUN_SPEED - OFFICER_SPEED) * n.max / n.drain > crate::police::SIGHT);
+    }
+
+    #[test]
+    fn walking_by_direction() {
+        // (up/down, right/left) -> direction, and the heading it faces
+        for ((ahead, side), dir) in [((1.0, 0.0), Vec2::NEG_Y), ((-1.0, 0.0), Vec2::Y), ((0.0, 1.0), Vec2::X), ((0.0, -1.0), Vec2::NEG_X)] {
+            let d = walk_dir((ahead, side));
+            assert_eq!(d, dir);
+            assert!((forward(d.x.atan2(-d.y)) - d).length() < 1e-5);
+        }
+        let diag = walk_dir((1.0, 1.0));
+        assert!((diag.length() - 1.0).abs() < 1e-5 && diag.x > 0.0 && diag.y < 0.0, "up-right, not faster");
+        assert_eq!(walk_dir((0.0, 0.0)), Vec2::ZERO);
+    }
+
+    /// Headless: the keys walk the player that way on the play camera's screen, facing it.
+    #[test]
+    fn keys_walk_that_way_on_screen() {
+        use bevy::time::TimeUpdateStrategy;
+        use KeyCode::{ArrowLeft, ArrowRight, KeyD, KeyS, KeyW};
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        // keys, and the way they should go on screen: (right, up)
+        let moves: [(&[KeyCode], Vec2); 5] = [(&[KeyW], Vec2::Y), (&[ArrowLeft], Vec2::NEG_X), (&[KeyS], Vec2::NEG_Y), (&[ArrowRight], Vec2::X), (&[KeyW, KeyD], Vec2::new(d, d))];
+        let defs = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap();
+        let start = Vec3::new(5.5, 1.0, 5.5);
+        for (ks, want) in moves {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / 60.0)))
+                .insert_resource(MapRes { map: street(), generation: 0 })
+                .insert_resource(defs.clone())
+                .init_resource::<Driving>()
+                .init_resource::<crate::editor::MeshView>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .add_systems(Update, (walk, crate::camera::follow_camera).chain());
+            let player = app.world_mut().spawn((Player { pos: start, heading: 0.0, vy: 0.0 }, Walk { frames: default(), walked: 0.0, moving: false }, Transform::default(), Stamina::full(&defs.player))).id();
+            let cam = app.world_mut().spawn((Camera3d::default(), Transform::from_translation(start + Vec3::Y * 6.0))).id();
+            for &k in ks {
+                app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(k);
+            }
+            for _ in 0..31 {
+                app.update();
+            }
+            let p = app.world().get::<Player>(player).unwrap();
+            let c = app.world().get::<Transform>(cam).unwrap();
+            let delta = p.pos - start;
+            let screen = Vec2::new(delta.dot(*c.right()), delta.dot(*c.up()));
+            assert!(screen.normalize_or_zero().dot(want) > 0.999, "{ks:?}: {screen} on screen, want {want}");
+            assert!((delta.length() - WALK_SPEED * 0.5).abs() < 0.02, "{ks:?}: walked {} in 0.5 s", delta.length());
+            assert!(forward(p.heading).dot(delta.xz().normalize()) > 0.999, "{ks:?}: faces the way it walks");
+        }
     }
 
     #[test]
