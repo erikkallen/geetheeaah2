@@ -7,9 +7,6 @@
 one small two-storey building against the road (x 24..26, z 13..15: a wall to stand against),
 a pistol and an SMG pickup. No cars: scenarios place what they need themselves.
 
-"strip": a 240 cells long straight east-west road (z = 2) with sidewalk either side: to outrun the
-police in a fast car.
-
 "town": 96x96 cells (about 4x the island's area, for the `perf-town` scenario): a road every
 12 cells, a 4x4 building 1-4 storeys high in every block, four trees around each building.
 """
@@ -38,14 +35,6 @@ def wall(x, level, z):
 
 def done(lines):
     return "\n".join(lines + ["    },", "    objects: [],", ")", ""])
-
-
-def strip():
-    lines = ["(", "    blocks: {"]
-    for x in range(240):
-        for z in range(5):
-            lines.append(ground(x, z, 1 if z == 2 else None))
-    return done(lines)
 
 
 def plain():
@@ -89,6 +78,6 @@ def town():
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name, make in [("plain", plain), ("strip", strip), ("town", town)]:
+for name, make in [("plain", plain), ("town", town)]:
     (OUT / f"{name}.ron").write_text(make())
     print(f"wrote {OUT / f'{name}.ron'}")

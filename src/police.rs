@@ -697,6 +697,7 @@ fn officer(looks: &OfficerLooks, pos: Vec3, heading: f32, car: Entity, shoot_in:
 }
 
 /// For scenarios: an officer on foot at `pos`, out of police car `car` (which then waits for them).
+#[cfg(test)]
 pub fn spawn_officer(commands: &mut Commands, pos: Vec3, heading: f32, car: Entity) -> Entity {
     let e = commands.spawn_empty().id();
     commands.queue(move |world: &mut World| {

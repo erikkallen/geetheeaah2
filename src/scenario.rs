@@ -14,39 +14,27 @@
 //! no passing car or stray pedestrian spoils the test.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, SpawnSettings, Wanted, Weapon, forward};
+use crate::common::{Car, Health, PERSON_HEIGHT, PERSON_STEP, Player, SpawnSettings, Wanted, Weapon};
 use crate::editor::{MapFile, MapRes};
-use crate::map::CarSpawn;
-use crate::pedestrians::spawn_pedestrian;
-use crate::vehicles::spawn_car;
-use crate::events::{Busted, ShotFired};
-use crate::hud::{HudHealthIcon, HudSlot, HudSlotAmmo, HudSlotIcon, SLOT_SELECTED, icon_path};
+use crate::hud::{HudHealthIcon, HudSlot, HudSlotIcon, SLOT_SELECTED, icon_path};
 use crate::map::Surface;
-use crate::pedestrians::Panic;
-use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 15] = [
+const SCENARIOS: [&str; 9] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
     // (screenshot; the values are checked in checks::hud)
     "hud",
-    // a car in front can't be punched; a pedestrian punched once falls and gets up; punched on,
-    // they die after 3-5 punches and lie on the beaten sprite
-    "punching",
     // one of each preset in assets/defs/decorations.json on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
     // the generated map's busiest roof, its decorations drawn (screenshot; where they stand is
     // checked in checks::map_data)
     "decorations-map",
-    // wanted 2, standing in a park away from the roads: officers get out and bust the player on
-    // foot within 30 s
-    "police-foot",
     // the island in the normal look (screenshot target/scenario-8bit-normal.png), then 8-bit:
     // nearly every texture shows other pixels; back to normal: all exactly as before; then
     // 8-bit again for the screenshot
@@ -59,44 +47,19 @@ const SCENARIOS: [&str; 15] = [
     "perf-big",
     // the same on the "town" test map (96x96 cells, nothing random spawned)
     "perf-town",
-    // wanted 1 on the long road, an officer on foot 1.5 cells behind: walking away the gap
-    // doesn't grow; running it does, out of their sight before the stamina is gone
-    "outrun-foot",
-    // running round a small square: the stamina (and its HUD bar) runs dry after max / drain s,
-    // then only walking with Shift held, running again once some is back; standing, it fills up
-    "stamina",
-    // a pedestrian fleeing 1.5 cells ahead on the long road: running after them, the player
-    // catches up and punches them
-    "catch",
-    // onto a pistol and an SMG pickup: both in the weapon bar, the pistol still in hand; X to
-    // the SMG and fire it (only its ammo goes down), 1 to the fists and punch a pedestrian (no
-    // shots), the wheel to the pistol, Z back to the fists, 3 to the SMG: the HUD bar shows
-    // fists, pistol and SMG, the SMG highlighted with its ammo
-    "weapon-bar",
     // the character screen (screenshot target/scenario-character-screen.png): a look picked
     // with its buttons' actions and a name typed, Enter: the player's sprite has the look and
     // the name is kept; opened again, Skip gives the default look and "Sam"
     "character",
 ];
 
-/// Slow scenarios still to be turned into tests in `cargo test` (src/checks); walking changed
-/// under them, so they come next. `tools/scenario.sh all` leaves them out, like `perf*`.
-#[allow(dead_code)]
-const PENDING: [&str; 6] = ["punching", "police-foot", "outrun-foot", "stamina", "catch", "weapon-bar"];
-
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
 /// tools/gen_test_maps.py), with nothing random spawned (`SpawnSettings::none`). The others
 /// run on the island with everything, like the game.
 const TEST_MAPS: &[(&str, &str)] = &[
     ("hud", "plain"),
-    ("punching", "plain"),
     ("decorations", "plain"),
-    ("police-foot", "plain"),
     ("perf-town", "town"),
-    ("outrun-foot", "strip"),
-    ("stamina", "plain"),
-    ("catch", "strip"),
-    ("weapon-bar", "plain"),
     ("character", "plain"),
 ];
 
@@ -159,25 +122,14 @@ impl Plugin for ScenarioPlugin {
         }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
-            // presses keys before the weapon bar reads them
-            .add_systems(Update, weapon_bar.run_if(is("weapon-bar")).run_if(in_state(AppState::Play)).before(Stage::Input))
-            .add_systems(
-                Update,
-                (outrun_foot.run_if(is("outrun-foot")), stamina.run_if(is("stamina")), catch.run_if(is("catch")))
-                    .after(Stage::Presentation)
-                    .before(wrap_up)
-                    .run_if(in_state(AppState::Play)),
-            )
             .add_systems(Update, character.run_if(is("character")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
                 Update,
                 (
                     smoke.run_if(is("smoke")),
                     hud.run_if(is("hud")),
-                    punching.run_if(is("punching")),
                     decorations.run_if(is("decorations")),
                     decorations_map.run_if(is("decorations-map")),
-                    police_foot.run_if(is("police-foot")),
                     eight_bit.run_if(is("8bit")),
                     wrap_up,
                 )
@@ -302,132 +254,6 @@ fn hud(
 /// Seconds at most before the hud scenario checks, if the textures it waits for don't load.
 const SETTLE: f32 = 10.0;
 
-/// Fire (Left Ctrl) at a target in front of the player: `dist` ahead, along the first of the
-/// four directions with no wall that close. The heading, or `None` if walls are everywhere.
-fn clear_heading(map: &crate::map::Map, p: &Player, dist: f32) -> Option<f32> {
-    let hand = p.pos + Vec3::Y * crate::weapons::HAND_HEIGHT;
-    (0..4).map(|i| i as f32 * std::f32::consts::FRAC_PI_2).find(|&h| crate::weapons::wall_distance(map, hand, forward(h), dist + 0.5) > dist + 0.4)
-}
-
-/// Steps of the punching scenario.
-#[derive(Default, PartialEq, Clone, Copy, Debug)]
-enum Punch {
-    #[default]
-    Settle,
-    AtCar,
-    Once,
-    GettingUp,
-    ToDeath,
-}
-
-/// What the punching scenario tracks: the target, punches landed on it, when the step began.
-#[derive(Default)]
-struct PunchTest {
-    step: Punch,
-    heading: f32,
-    car: Option<Entity>,
-    ped: Option<Entity>,
-    punches: u32,
-    since: f32,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn punching(
-    mut commands: Commands,
-    time: Res<Time>,
-    map: Res<MapRes>,
-    assets: Res<AssetServer>,
-    materials: Res<Assets<StandardMaterial>>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut player: Single<&mut Player>,
-    mut pedestrians: Query<(Entity, &mut Pedestrian, &Health, Has<Dead>, Has<crate::pedestrians::Down>, &MeshMaterial3d<StandardMaterial>)>,
-    mut cars: Query<(Entity, &mut Car, &Health)>,
-    mut punched: MessageReader<crate::events::Punched>,
-    mut test: Local<PunchTest>,
-) {
-    let t = scenario.clock(&time);
-    if t > 40.0 {
-        return scenario.finish(&time, false, format!("stuck at {:?} after {} punches", test.step, test.punches));
-    }
-    let landed: Vec<Entity> = punched.read().map(|p| p.target).collect();
-    test.punches += landed.iter().filter(|&&e| Some(e) == test.ped).count() as u32;
-    // one press per punch: press, and let go the next frame
-    let punch = |keys: &mut ButtonInput<KeyCode>| {
-        if keys.pressed(crate::weapons::FIRE_KEY) {
-            keys.release(crate::weapons::FIRE_KEY);
-        } else {
-            keys.press(crate::weapons::FIRE_KEY);
-        }
-    };
-    let fwd = forward(test.heading);
-    let ahead = |p: &Player, d: f32| p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * d;
-    let since = t - test.since;
-    match test.step {
-        Punch::Settle if test.car.is_none() => {
-            // a parked car and a pedestrian a few cells away; the steps below move them into place
-            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false };
-            test.car = Some(spawn_car(&mut commands, car));
-            test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
-        }
-        Punch::Settle => {
-            let Some(h) = clear_heading(&map.map, &player, 1.0) else {
-                return scenario.finish(&time, false, "walls all around the player".into());
-            };
-            test.heading = h;
-            player.heading = h;
-            (test.step, test.since) = (Punch::AtCar, t);
-        }
-        Punch::AtCar => {
-            let Some((_, mut car, h)) = test.car.and_then(|e| cars.get_mut(e).ok()) else {
-                return scenario.finish(&time, false, "no car".into());
-            };
-            // side on, its near side just in front of the player
-            (car.pos, car.heading, car.vel, car.input) = (ahead(&player, 0.12 + car.half.y), test.heading + std::f32::consts::FRAC_PI_2, Vec2::ZERO, default());
-            if since < 1.5 {
-                return punch(&mut keys);
-            }
-            keys.release(crate::weapons::FIRE_KEY);
-            if !landed.is_empty() || h.hp < h.max {
-                return scenario.finish(&time, false, format!("the car got punched (hp {}/{})", h.hp, h.max));
-            }
-            scenario.log("the car in front wasn't hurt");
-            car.pos += Vec3::new(fwd.x, 0.0, fwd.y) * 3.0; // out of the way
-            (test.step, test.since) = (Punch::Once, t);
-        }
-        Punch::Once | Punch::ToDeath => {
-            let Some((_, mut ped, h, dead, down, mat)) = test.ped.and_then(|e| pedestrians.get_mut(e).ok()) else {
-                return scenario.finish(&time, false, "no pedestrian".into());
-            };
-            if dead {
-                keys.release(crate::weapons::FIRE_KEY);
-                let path = materials.get(&mat.0).and_then(|m| m.base_color_texture.as_ref()).and_then(|t| assets.get_path(t)).map(|p| p.to_string()).unwrap_or_default();
-                let ok = (3..=5).contains(&test.punches) && test.punches as f32 == h.max && path.ends_with("_beaten.png");
-                return scenario.finish(&time, ok, format!("dead after {} punches (health {}), lying on {path}", test.punches, h.max));
-            }
-            if test.step == Punch::Once && down {
-                keys.release(crate::weapons::FIRE_KEY);
-                scenario.log(&format!("one punch: down (hp {}/{})", h.hp, h.max));
-                (test.step, test.since) = (Punch::GettingUp, t);
-                return;
-            }
-            if !down {
-                ped.pos = ahead(&player, 0.25).with_y(player.pos.y);
-            }
-            punch(&mut keys);
-        }
-        Punch::GettingUp => {
-            let Some((_, _, _, _, down, _)) = test.ped.and_then(|e| pedestrians.get(e).ok()) else { return };
-            if !down {
-                scenario.log(&format!("got up after {since:.1} s"));
-                (test.step, test.since) = (Punch::ToDeath, t);
-            } else if since > 6.0 {
-                return scenario.finish(&time, false, "still down after 6 s".into());
-            }
-        }
-    }
-}
-
 /// What the decorations scenario placed, and the textures it waits for.
 #[derive(Default)]
 struct DecorationTest {
@@ -540,59 +366,6 @@ fn decorations_map(
     let t = scenario.clock(&time);
     if loaded && t > 0.5 || t > 10.0 {
         scenario.finish(&time, loaded, format!("on the busiest roof; textures loaded {loaded} after {t:.1} s"));
-    }
-}
-
-/// The open ground cell (sky above) on the player's level nearest to them with no road within
-/// 3 cells: a park where police cars can't drive up.
-fn park_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
-    let y = at.y.round() as i32 - 1;
-    let road = |x: i32, z: i32| map.blocks.get(&[x, y, z]).is_some_and(|b| b.surface.drivable());
-    map.blocks
-        .iter()
-        .filter(|&(&[x, by, z], b)| {
-            by == y
-                && b.surface == Surface::Ground
-                && (by + 1..by + 16).all(|l| !map.blocks.contains_key(&[x, l, z]))
-                && (-3..=3).all(|dx| (-3..=3).all(|dz| !road(x + dx, z + dz)))
-        })
-        .filter_map(|(k, _)| {
-            let p = Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5);
-            Some(p.with_y(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)?))
-        })
-        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn police_foot(
-    time: Res<Time>,
-    map: Res<MapRes>,
-    mut scenario: ResMut<Scenario>,
-    mut wanted: ResMut<Wanted>,
-    mut events: MessageReader<Busted>,
-    mut player: Single<&mut Player>,
-    officers: Query<&Pedestrian, (With<Officer>, Without<Dead>)>,
-    mut last: Local<Option<Vec3>>,
-) {
-    let Some(was) = *last else {
-        let Some(park) = park_near(&map.map, player.pos) else {
-            return scenario.finish(&time, false, "no park near the player".into());
-        };
-        wanted.level = 2;
-        player.pos = park;
-        *last = Some(park);
-        scenario.log(&format!("standing in a park at {park:.1}"));
-        return;
-    };
-    let t = scenario.clock(&time);
-    if events.read().count() > 0 {
-        // where the player stood before being sent home
-        let by_officer = officers.iter().any(|o| o.pos.xz().distance(was.xz()) < 0.5);
-        return scenario.finish(&time, by_officer, format!("busted after {t:.1} s, by an officer on foot: {by_officer}"));
-    }
-    *last = Some(player.pos);
-    if t > 30.0 {
-        scenario.finish(&time, false, format!("not busted in 30 s ({} officers on foot)", officers.iter().count()));
     }
 }
 
@@ -738,401 +511,6 @@ fn perf(
         // ponytail: only a gross regression fails; the numbers are for reading
         let ok = pm < 100.0 && ew < 2000.0;
         scenario.finish(&time, ok, format!("play mean {pm:.2} ms, worst {pw:.1} ms; editor edit worst {ew:.1} ms"));
-    }
-}
-
-/// Where the stamina scenarios start on the long road (strip): beside it, facing east.
-const STRIP_START: Vec3 = Vec3::new(20.5, 1.0, 1.5);
-
-#[derive(Default)]
-struct Outrun {
-    step: u32,
-    since: f32,
-    officer: Option<Entity>,
-    /// Widest gap while walking.
-    walk_gap: f32,
-}
-
-/// Walk away from an officer on foot (the gap stays), then run (it grows out of sight).
-#[allow(clippy::too_many_arguments)]
-fn outrun_foot(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut wanted: ResMut<Wanted>,
-    mut busted: MessageReader<Busted>,
-    player: Single<(&mut Player, &crate::player::Stamina)>,
-    officers: Query<&Pedestrian, With<Officer>>,
-    mut test: Local<Outrun>,
-) {
-    let t = scenario.clock(&time);
-    let (mut p, stamina) = player.into_inner();
-    if busted.read().count() > 0 {
-        return scenario.finish(&time, false, format!("busted at step {} after {t:.1} s", test.step));
-    }
-    let east = std::f32::consts::FRAC_PI_2;
-    if test.step == 0 {
-        let cop = spawn_car(&mut commands, CarSpawn { pos: (STRIP_START - Vec3::X * 10.0 + Vec3::Z * 2.0).into(), angle: east, sprite: "police_car".into(), parked: true, driver: false });
-        commands.entity(cop).insert(Police::default());
-        test.officer = Some(crate::police::spawn_officer(&mut commands, STRIP_START - Vec3::X * 1.5, east, cop));
-        (p.pos, p.heading, wanted.level) = (STRIP_START, east, 1);
-        keys.press(KeyCode::KeyD);
-        (test.step, test.since) = (1, t);
-        scenario.log("wanted 1, an officer on foot 1.5 cells behind: walking east");
-        return;
-    }
-    let Some(o) = test.officer.and_then(|e| officers.get(e).ok()) else { return };
-    let gap = p.pos.x - o.pos.x;
-    let since = t - test.since;
-    match test.step {
-        1 => {
-            test.walk_gap = test.walk_gap.max(gap);
-            if since > 8.0 {
-                scenario.log(&format!("walked 8 s: gap {gap:.2}, at most {:.2}", test.walk_gap));
-                if test.walk_gap > 1.8 {
-                    return scenario.finish(&time, false, format!("got away walking: gap up to {:.2}", test.walk_gap));
-                }
-                keys.press(KeyCode::ShiftLeft);
-                (test.step, test.since) = (2, t);
-            }
-        }
-        _ => {
-            if gap > crate::police::SIGHT + 0.5 {
-                keys.release_all();
-                let ok = stamina.left < stamina.max;
-                return scenario.finish(&time, ok, format!("ran {since:.1} s: {gap:.1} cells ahead, out of sight (stamina {:.0}/{:.0})", stamina.left, stamina.max));
-            }
-            if since > 20.0 {
-                scenario.finish(&time, false, format!("still only {gap:.1} cells ahead after 20 s of running (stamina {:.0})", stamina.left));
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-struct StaminaTest {
-    step: u32,
-    since: f32,
-    last: Option<Vec3>,
-    /// Path walked and seconds since the speed was last measured.
-    path: f32,
-    window: f32,
-}
-
-/// Run round a small square until the stamina is gone; walk; run again; stand until it is full.
-#[allow(clippy::too_many_arguments)]
-fn stamina(
-    time: Res<Time>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    defs: Res<crate::player::StaminaDefs>,
-    player: Single<(&mut Player, &crate::player::Stamina)>,
-    hud: Single<&Node, With<crate::hud::HudStamina>>,
-    mut test: Local<StaminaTest>,
-) {
-    use crate::common::{RUN_SPEED, WALK_SPEED};
-    let t = scenario.clock(&time);
-    let (mut p, s) = player.into_inner();
-    let n = defs.player;
-    if t > 60.0 {
-        return scenario.finish(&time, false, format!("stuck at step {} (stamina {:.0})", test.step, s.left));
-    }
-    // the speed over the last half second (each step is straight)
-    let step = test.last.map_or(0.0, |l| l.xz().distance(p.pos.xz()));
-    test.last = Some(p.pos);
-    test.path += step;
-    test.window += time.delta_secs();
-    let speed = (test.window >= 0.5).then(|| {
-        let v = test.path / test.window;
-        (test.path, test.window) = (0.0, 0.0);
-        v
-    });
-    let since = t - test.since;
-    let bar = match hud.width {
-        Val::Percent(w) => w,
-        _ => -1.0,
-    };
-    // round a 1.5-cell square while running or walking: up, right, down, left, a second each
-    if matches!(test.step, 1 | 2) {
-        let side = [KeyCode::KeyW, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyA];
-        let now = side[(since as usize) % 4];
-        for k in side.into_iter().filter(|&k| k != now) {
-            keys.release(k);
-        }
-        keys.press(now);
-    }
-    match test.step {
-        0 => {
-            p.pos = Vec3::new(8.5, 1.0, 8.5);
-            (test.last, test.path, test.window) = (Some(p.pos), 0.0, 0.0);
-            keys.press(KeyCode::ShiftLeft);
-            (test.step, test.since) = (1, t);
-            scenario.log("running round a small square");
-        }
-        1 => {
-            if let Some(v) = speed.filter(|_| since < 3.0 && !s.spent)
-                && (v - RUN_SPEED).abs() > 0.1
-            {
-                return scenario.finish(&time, false, format!("running at {v:.2}, not {RUN_SPEED}"));
-            }
-            if s.spent {
-                let expected = n.max / n.drain;
-                scenario.log(&format!("stamina gone after {since:.1} s of running (expected {expected:.1}); bar {bar:.0}%"));
-                if (since - expected).abs() > 0.5 || bar > 1.0 {
-                    return scenario.finish(&time, false, format!("ran {since:.1} s, expected {expected:.1}; bar {bar:.0}%"));
-                }
-                (test.step, test.since) = (2, t);
-                (test.path, test.window) = (0.0, 0.0);
-            }
-        }
-        2 => {
-            // Shift still held: walking only, until `run_again` is back
-            if let Some(v) = speed.filter(|_| s.spent)
-                && (v - WALK_SPEED).abs() > 0.1
-            {
-                return scenario.finish(&time, false, format!("out of stamina but going {v:.2}, not {WALK_SPEED}"));
-            }
-            if !s.spent {
-                let expected = n.run_again / n.regen;
-                scenario.log(&format!("running again after {since:.1} s (expected {expected:.1})"));
-                if (since - expected).abs() > 0.5 {
-                    return scenario.finish(&time, false, format!("ran again after {since:.1} s, expected {expected:.1}"));
-                }
-                keys.release_all();
-                (test.step, test.since) = (3, t);
-            }
-        }
-        _ => {
-            if s.left >= s.max {
-                let expected = (n.max - n.run_again) / n.regen;
-                let ok = (since - expected).abs() < 1.0 && (bar - 100.0).abs() < 0.01;
-                return scenario.finish(&time, ok, format!("standing: full again after {since:.1} s (expected about {expected:.1}), bar {bar:.0}%"));
-            }
-            if since > 30.0 {
-                scenario.finish(&time, false, format!("standing 30 s: stamina only {:.0}", s.left));
-            }
-        }
-    }
-}
-
-/// Run after a fleeing pedestrian (holding the punch key) until a punch lands on them.
-#[allow(clippy::too_many_arguments)]
-fn catch(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut punched: MessageReader<crate::events::Punched>,
-    player: Single<(&mut Player, &crate::player::Stamina)>,
-    pedestrians: Query<&Pedestrian>,
-    mut test: Local<(Option<Entity>, f32)>,
-) {
-    let t = scenario.clock(&time);
-    let (mut p, s) = player.into_inner();
-    let Some(ped) = test.0 else {
-        let east = std::f32::consts::FRAC_PI_2;
-        (p.pos, p.heading) = (STRIP_START, east);
-        let e = spawn_pedestrian(&mut commands, STRIP_START + Vec3::X * 1.5, east);
-        commands.entity(e).insert(Panic { from: STRIP_START.xz(), left: 60.0 });
-        *test = (Some(e), t);
-        keys.press(KeyCode::KeyD);
-        keys.press(KeyCode::ShiftLeft);
-        keys.press(crate::weapons::FIRE_KEY);
-        scenario.log("a pedestrian flees 1.5 cells ahead: running after them");
-        return;
-    };
-    let since = t - test.1;
-    let gap = pedestrians.get(ped).map_or(f32::NAN, |o| o.pos.xz().distance(p.pos.xz()));
-    if punched.read().any(|h| h.target == ped) {
-        keys.release_all();
-        return scenario.finish(&time, true, format!("caught and punched after {since:.1} s of running (stamina {:.0}/{:.0})", s.left, s.max));
-    }
-    if since > 15.0 {
-        scenario.finish(&time, false, format!("not caught in 15 s: {gap:.2} cells ahead (stamina {:.0})", s.left));
-    }
-}
-
-#[derive(Default, Debug, PartialEq, Clone, Copy)]
-enum BarStep {
-    #[default]
-    Settle,
-    Pistol,
-    Smg,
-    Next,
-    Fire,
-    Fists,
-    Punch,
-    Wheel,
-    Back,
-    Hud,
-}
-
-#[derive(Default)]
-struct BarTest {
-    step: BarStep,
-    since: f32,
-    start: Vec3,
-    heading: f32,
-    ped: Option<Entity>,
-    shots: u32,
-    ammo: (u32, u32),
-}
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn weapon_bar(
-    mut commands: Commands,
-    time: Res<Time>,
-    map: Res<MapRes>,
-    mut scenario: ResMut<Scenario>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut scroll: ResMut<bevy::input::mouse::AccumulatedMouseScroll>,
-    mut player: Single<(&mut Player, Option<&Weapon>, Option<&crate::weapons::WeaponBar>)>,
-    mut pedestrians: Query<&mut Pedestrian>,
-    slots: Query<(&HudSlot, &Node, &BackgroundColor, &Children)>,
-    slot_icons: Query<&ImageNode, With<HudSlotIcon>>,
-    slot_ammo: Query<&Text, With<HudSlotAmmo>>,
-    assets: Res<AssetServer>,
-    mut shots: MessageReader<ShotFired>,
-    mut punched: MessageReader<crate::events::Punched>,
-    mut test: Local<BarTest>,
-) {
-    use crate::weapons::{FIRE_KEY, NEXT_KEY, PREV_KEY, SLOT_KEYS};
-    let t = scenario.clock(&time);
-    if scenario.result.is_some() {
-        return;
-    }
-    if t > 30.0 {
-        keys.release_all();
-        return scenario.finish(&time, false, format!("stuck at {:?}", test.step));
-    }
-    test.shots += shots.read().count() as u32;
-    let hit = punched.read().any(|p| Some(p.target) == test.ped);
-    let since = t - test.since;
-    let (p, weapon, bar) = &mut *player;
-    let kind = weapon.map(|w| w.kind.as_str());
-    let carried = bar.map_or(0, |b| b.guns.len());
-    let gun_ammo = |k: &str| bar.and_then(|b| b.guns.iter().find(|g| g.kind == k)).map_or(0, |g| g.ammo);
-    let fwd = forward(test.heading);
-    match test.step {
-        BarStep::Settle if t > 0.5 => {
-            test.start = p.pos;
-            let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_pistol") else {
-                return scenario.finish(&time, false, "no gun_pistol pickup on the map".into());
-            };
-            p.pos = Vec3::from(gun.pos);
-            (test.step, test.since) = (BarStep::Pistol, t);
-        }
-        BarStep::Pistol if kind == Some("pistol") => {
-            let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
-                return scenario.finish(&time, false, "no gun_smg pickup on the map".into());
-            };
-            p.pos = Vec3::from(gun.pos);
-            (test.step, test.since) = (BarStep::Smg, t);
-        }
-        BarStep::Smg if carried == 2 => {
-            if kind != Some("pistol") {
-                return scenario.finish(&time, false, format!("the SMG pickup put {kind:?} in hand instead of keeping the pistol"));
-            }
-            scenario.log("both guns in the bar, the pistol still in hand");
-            p.pos = test.start;
-            let Some(h) = clear_heading(&map.map, p, 1.0) else {
-                return scenario.finish(&time, false, "walls all around the start".into());
-            };
-            (test.heading, p.heading) = (h, h);
-            keys.press(NEXT_KEY);
-            (test.step, test.since) = (BarStep::Next, t);
-        }
-        BarStep::Next => {
-            keys.release(NEXT_KEY);
-            if kind == Some("smg") {
-                test.ammo = (gun_ammo("pistol"), gun_ammo("smg"));
-                test.shots = 0;
-                keys.press(FIRE_KEY);
-                (test.step, test.since) = (BarStep::Fire, t);
-            } else if since > 1.0 {
-                return scenario.finish(&time, false, format!("{NEXT_KEY:?} left {kind:?} in hand"));
-            }
-        }
-        BarStep::Fire if since > 0.5 => {
-            keys.release(FIRE_KEY);
-            let (pistol, smg) = (gun_ammo("pistol"), gun_ammo("smg"));
-            scenario.log(&format!("{} SMG shots: ammo pistol {} -> {pistol}, SMG {} -> {smg}", test.shots, test.ammo.0, test.ammo.1));
-            if test.shots == 0 || pistol != test.ammo.0 || smg + test.shots != test.ammo.1 {
-                return scenario.finish(&time, false, "firing the SMG didn't take (only) its ammo".into());
-            }
-            keys.press(SLOT_KEYS[0]);
-            (test.step, test.since) = (BarStep::Fists, t);
-        }
-        BarStep::Fists => {
-            keys.release(SLOT_KEYS[0]);
-            if weapon.is_none() {
-                test.ped = Some(spawn_pedestrian(&mut commands, p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * 0.25, 0.0));
-                test.shots = 0;
-                (test.step, test.since) = (BarStep::Punch, t);
-            } else if since > 1.0 {
-                return scenario.finish(&time, false, format!("1 left {kind:?} in hand"));
-            }
-        }
-        BarStep::Punch => {
-            if let Some(mut ped) = test.ped.and_then(|e| pedestrians.get_mut(e).ok()) {
-                ped.pos = p.pos + Vec3::new(fwd.x, 0.0, fwd.y) * 0.25;
-            }
-            if !hit {
-                // one press per punch: press, and let go the next frame
-                if keys.pressed(FIRE_KEY) {
-                    keys.release(FIRE_KEY);
-                } else {
-                    keys.press(FIRE_KEY);
-                }
-                return;
-            }
-            keys.release(FIRE_KEY);
-            if test.shots > 0 || weapon.is_some() {
-                return scenario.finish(&time, false, format!("punching with the fists fired {} shots", test.shots));
-            }
-            scenario.log("the fists punched the pedestrian");
-            scroll.delta.y = -1.0;
-            (test.step, test.since) = (BarStep::Wheel, t);
-        }
-        BarStep::Wheel => {
-            if kind == Some("pistol") {
-                keys.press(PREV_KEY);
-                (test.step, test.since) = (BarStep::Back, t);
-            } else if since > 1.0 {
-                return scenario.finish(&time, false, format!("the wheel left {kind:?} in hand"));
-            }
-        }
-        BarStep::Back => {
-            keys.release(PREV_KEY);
-            if weapon.is_none() && bar.is_some_and(|b| b.selected == 0) {
-                keys.press(SLOT_KEYS[2]);
-                (test.step, test.since) = (BarStep::Hud, t);
-            } else if since > 1.0 {
-                return scenario.finish(&time, false, format!("{PREV_KEY:?} left {kind:?} in hand"));
-            }
-        }
-        BarStep::Hud => {
-            keys.release(SLOT_KEYS[2]);
-            if kind != Some("smg") || since < 0.3 {
-                return;
-            }
-            let ammo = gun_ammo("smg").to_string();
-            let mut shown = Vec::new();
-            let mut list: Vec<_> = slots.iter().collect();
-            list.sort_by_key(|(slot, ..)| slot.0);
-            for (slot, node, bg, children) in list {
-                if node.display == Display::None {
-                    continue;
-                }
-                let icon = children.iter().find_map(|c| slot_icons.get(c).ok()).and_then(|i| assets.get_path(&i.image)).map(|p| p.to_string()).unwrap_or_default();
-                let text = children.iter().find_map(|c| slot_ammo.get(c).ok()).map_or(String::new(), |t| t.0.clone());
-                shown.push(format!("{}:{icon}{}{}", slot.0, if bg.0 == SLOT_SELECTED { "*" } else { "" }, if text.is_empty() { String::new() } else { format!("({text})") }));
-            }
-            let want = [format!("0:{}", icon_path("icon_fist")), format!("1:{}", icon_path("icon_pistol")), format!("2:{}*({ammo})", icon_path("icon_smg"))];
-            scenario.finish(&time, shown == want, format!("HUD bar {shown:?}"));
-        }
-        _ => {}
     }
 }
 

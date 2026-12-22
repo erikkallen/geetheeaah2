@@ -3,7 +3,7 @@
 # agents can run checks at the same time.
 #
 #   tools/scenario.sh smoke hud        # these scenarios
-#   tools/scenario.sh all              # every scenario in src/scenario.rs but perf* and PENDING
+#   tools/scenario.sh all              # every scenario in src/scenario.rs but perf*
 #
 # Most checks are tests in `cargo test` (src/checks); scenarios are for what needs the screen.
 # Prints each scenario's PASS/FAIL line and the real seconds it took, saves target/scenario-<name>.png, and exits 1 if any
@@ -12,9 +12,8 @@ set -u
 cd "$(dirname "$0")/.."
 
 if [ "${1:-}" = "all" ]; then
-    # the names in the SCENARIOS list, without the measurements (perf*) and the slow PENDING ones
-    pending=$(grep -oP '^const PENDING.*' src/scenario.rs | grep -oP '"\K[a-z0-9_-]+(?=")')
-    set -- $(sed -n '/^const SCENARIOS/,/^];/p' src/scenario.rs | grep -oP '^\s*"\K[a-z0-9_-]+(?=",)' | grep -v '^perf' | grep -vxF "$pending")
+    # the names in the SCENARIOS list, without the measurements (perf*)
+    set -- $(sed -n '/^const SCENARIOS/,/^];/p' src/scenario.rs | grep -oP '^\s*"\K[a-z0-9_-]+(?=",)' | grep -v '^perf')
 fi
 [ $# -gt 0 ] || { echo "usage: tools/scenario.sh <scenario>... | all"; exit 2; }
 
