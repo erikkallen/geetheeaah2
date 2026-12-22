@@ -10,7 +10,9 @@ out=$(mktemp)
 "$bin" --list 2>/dev/null | sed -n 's/: test$//p' | while read -r t; do
     if command -v perf >/dev/null; then
         # one line per core type (performance and efficiency cores): add them up
-        perf stat -x, -e instructions:u -o "$out" "$bin" --exact "$t" --test-threads=1 >/dev/null 2>&1
+        # pinned to one core: on a hybrid CPU a test moving between core types gets two scaled
+        # estimates added up (669 M pinned vs 1,000-1,600 M unpinned for the same test)
+        perf stat -x, -e instructions:u -o "$out" taskset -c 0 "$bin" --exact "$t" --test-threads=1 >/dev/null 2>&1
         echo "$(awk -F, '/instructions/ { n += $1 } END { printf "%d", n / 1000000 }' "$out") M  $t"
     else
         s=$(date +%s%N); "$bin" --exact "$t" >/dev/null 2>&1; echo "$(( ($(date +%s%N) - s) / 1000000 )) ms  $t"

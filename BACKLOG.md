@@ -27,14 +27,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
 - `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
 - `test/speed` (after the branches now in progress): bring every test under 1,000 M instructions (`tools/test-times.sh`). Heaviest outside the running branches: `traffic::tests::traffic_keeps_its_lane...` (3,895 M), `map::tests::chunks_add_up_to_the_whole_mesh` (2,848 M), `map::tests::object_index_matches_a_scan` (1,575 M), `map::tests::sample_map_loads` (1,207 M). Share the loaded map.ron between tests.
-- `feat/island-group` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, map-data tests in `src/checks/map_data.rs`): replace the square mainland ring with a natural island group, loosely inspired by a small real archipelago (not a copy of one).
-  - The city island stays recognisable. Around it a few islands of different sizes with organic, irregular coastlines (noise, bays, headlands, small islets), not square on the inside. Some islands join by land (an isthmus or a narrow strip), others by bridges.
-  - The suburbs, industry and farms are spread over the islands; roads follow the land.
-  - Roads must be correct everywhere: no sidewalk cells breaking a road, crossings only across a straight road and turned to match it, junctions complete. The user found an east-west road on the mainland broken up by sidewalk strips, with the crossings turned the wrong way. Add map-data tests: every road is continuous, every crossing matches its road's direction, and every road cell can be reached.
-  - Also: at least one garage, a shop or two on the outer islands; pills placed as pickups (`sprite: "pill"`); fences and bridge railings block cars and people (no driving off a bridge); phone booths on the side of the block that `gen_map.py`'s comment says.
 
 ## Done
 
+- `feat/island-group`: the square mainland ring is replaced by four islands with natural coasts around the city island (farms north, suburbs west and south, industry east), an isthmus and a causeway, four bridges, 8 islets; 156x156 cells. Crossings on the mainland were laid without their turn (the broken road): one `lay_road` now lays every road and crossing. Fences and railings block (invisible barrier posts). Map-data tests for continuous roads, complete junctions, crossings turned to match, reachability, island parts and blocking railings. `python3 tools/gen_map.py <png>` writes a preview.
 - `feat/crowds`: 60 pedestrians kept in the simulated area around the player (far ones reused, new ones out of sight; `assets/defs/crowd.json`); `Died` has a position and the player's death scares people; panicking people stay in the area; sim_area tests 24 G -> 1.3 G instructions.
 - `fix/player-name-shops`: the player's name in the HUD; keys typed on the character screen no longer reach the game; colour picker in the clothes shop; BUSTED wakes you at the hospital (no police building on the map), free.
 - `feat/taxis`: yellow cars carry a taxi sign; C starts and stops taxi duty; a fare waves at a kerb 3-10 road cells away, gets in when you stop beside them, pays `20 + 4 x road cells` plus `2 x seconds left` at the marker; failures: out of time, taxi wrecked, you get out, the fare dies; built on the mission steps and arrow.
@@ -81,6 +77,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs; traffic, police and pedestrians not yet watched on the islands.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
 - Instruction counts of tests with many threads (the `sim_area` tests) still vary by thousands of M between runs.
