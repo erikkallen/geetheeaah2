@@ -3,6 +3,7 @@
 
 use crate::AppState;
 use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, changed_cells, chunk_cells, chunk_of, chunks_touched, raycast};
+use crate::daynight::{EditorClock, TIME_KEY, TimeOfDay, clock_text};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -307,7 +308,10 @@ fn setup(
     commands.insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() });
 }
 
-fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor>, mut map: ResMut<MapRes>) {
+fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor>, mut map: ResMut<MapRes>, mut tod: ResMut<TimeOfDay>) {
+    if input.just_pressed(TIME_KEY) {
+        tod.hours = (tod.hours + tod.step).rem_euclid(24.0);
+    }
     let mut pan = Vec3::ZERO;
     for (k, d) in [
         (KeyCode::KeyW, Vec3::NEG_Z),
@@ -876,6 +880,7 @@ fn ui(
     mut next: ResMut<NextState<AppState>>,
     defs: Res<crate::defs::Defs>,
     mut graphics: ResMut<crate::graphics::Graphics>,
+    (mut tod, mut clock): (ResMut<TimeOfDay>, ResMut<EditorClock>),
 ) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
@@ -912,6 +917,24 @@ fn ui(
             ui.checkbox(&mut ed.hide_above, "hide above");
             ui.checkbox(&mut ed.textures, "textures (X)");
             ui.checkbox(&mut graphics.eight_bit, "8-bit (F8)");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Time:");
+            let mut h = tod.hours;
+            if ui.add(egui::Slider::new(&mut h, 0.0..=24.0).custom_formatter(|v, _| clock_text(v as f32))).changed() {
+                tod.hours = h.rem_euclid(24.0);
+            }
+            let label = if clock.running { "⏸" } else { "▶" };
+            if ui.button(label).on_hover_text("Run or stop the clock in the editor (N: an hour on)").clicked() {
+                clock.running = !clock.running;
+            }
+        });
+        ui.horizontal(|ui| {
+            for (name, h) in [("dawn", 6.5), ("noon", 12.0), ("dusk", 19.5), ("midnight", 0.0)] {
+                if ui.button(name).clicked() {
+                    tod.hours = h;
+                }
+            }
         });
         ui.separator();
 

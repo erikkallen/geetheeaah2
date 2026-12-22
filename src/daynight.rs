@@ -9,13 +9,15 @@
 //! - Street lights: a glow on each lamp head and a pool of light on the ground under it, one
 //!   shared mesh per lamp kind and one additive material, so they batch.
 //!
-//! `TIME_KEY` jumps an hour ahead; `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
+//! `TIME_KEY` jumps an hour ahead; the editor panel sets the time and runs or stops the clock
+//! there (`EditorClock`); one `TimeOfDay` for both, so the time carries over with F5. `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
 //! screenshots. Without it the day starts late in the morning, which looks as the game did
 //! before day and night.
 
 use crate::car_lights::LightsOn;
 use crate::editor::{MapMaterial, MapRes, ObjectSprite};
 use crate::map::{ATLAS_TILE_PX, ATLAS_TILES};
+use crate::AppState;
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -23,7 +25,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Jumps the clock `step` hours ahead (play mode).
+/// Jumps the clock `step` hours ahead (in play and in the editor).
 pub const TIME_KEY: KeyCode = KeyCode::KeyN;
 /// The sun's place at late morning (and its shadows): what the map's object lifts are tuned to.
 const SUN: Vec3 = Vec3::new(6.0, 6.0, 3.0);
@@ -39,7 +41,9 @@ impl Plugin for DayNightPlugin {
         app.insert_resource(TimeOfDay { hours: start.rem_euclid(24.0), day_minutes: defs.day_minutes, step: defs.step })
             .init_resource::<LightsOn>()
             .init_resource::<Windows>()
+            .init_resource::<EditorClock>()
             .add_systems(Update, (keys, tick).chain().in_set(Stage::Effects))
+            .add_systems(Update, (editor_tick.run_if(in_state(AppState::Editor)), lights).chain().after(Stage::Effects).before(Stage::Presentation))
             .add_systems(Update, (apply, window_mask, window_glow, street_lights).chain());
     }
 }
@@ -68,6 +72,12 @@ impl TimeOfDay {
     pub fn advance(&mut self, secs: f32) {
         self.hours = (self.hours + secs * 24.0 / (self.day_minutes * 60.0)).rem_euclid(24.0);
     }
+}
+
+/// Whether the clock runs in the editor (the editor panel's play/pause); in play it always runs.
+#[derive(Resource, Default)]
+pub struct EditorClock {
+    pub running: bool,
 }
 
 /// "21:30".
@@ -162,22 +172,26 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut time: ResMut<TimeOfDay>) {
     }
 }
 
-fn tick(
-    time: Res<Time>,
-    mut tod: ResMut<TimeOfDay>,
-    mut lights: ResMut<LightsOn>,
-    hint_settings: Option<Res<crate::hints::HintSettings>>,
-    hints: Option<ResMut<crate::hints::Hints>>,
-) {
+fn tick(time: Res<Time>, mut tod: ResMut<TimeOfDay>, hint_settings: Option<Res<crate::hints::HintSettings>>, hints: Option<ResMut<crate::hints::Hints>>) {
     tod.advance(time.delta_secs());
-    let on = light_at(tod.hours).night > 0.5;
-    if lights.0 != on {
-        lights.0 = on;
-    }
-    if on && hint_settings.is_some_and(|s| s.enabled) {
+    if light_at(tod.hours).night > 0.5 && hint_settings.is_some_and(|s| s.enabled) {
         if let Some(mut h) = hints {
             h.first("night");
         }
+    }
+}
+
+fn editor_tick(time: Res<Time>, clock: Res<EditorClock>, mut tod: ResMut<TimeOfDay>) {
+    if clock.running {
+        tod.advance(time.delta_secs());
+    }
+}
+
+/// Car and street lights on at night (in play and in the editor).
+fn lights(tod: Res<TimeOfDay>, mut lights: ResMut<LightsOn>) {
+    let on = light_at(tod.hours).night > 0.5;
+    if lights.0 != on {
+        lights.0 = on;
     }
 }
 
