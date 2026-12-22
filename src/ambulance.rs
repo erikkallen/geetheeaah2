@@ -8,9 +8,15 @@
 //!
 //! An ambulance is an ordinary car ("ambulance" in assets/defs/ambulance.json): the player can
 //! steal one, and a stolen (or wrecked) one drops its job. Numbers: assets/defs/ambulance.json.
+//!
+//! Driving one, `DUTY_KEY` (the taxi's) starts and stops ambulance duty: the side job
+//! assets/missions/ambulance.luau (its numbers: "ambulance_job" in ambulance.json). Its patients
+//! are alive, never a `Corpse`, so no AI ambulance comes for them; any failure ends the shift.
 
 use crate::common::{Car, Dead, Driving, Pedestrian, Player, right};
+use crate::damage::Wreck;
 use crate::editor::MapRes;
+use crate::missions::Missions;
 use crate::map::{CarSpawn, Dir, Map};
 use crate::police::Officer;
 use crate::schedule::Stage;
@@ -25,7 +31,9 @@ pub struct AmbulancePlugin;
 impl Plugin for AmbulancePlugin {
     fn build(&self, app: &mut App) {
         let defs = AmbulanceDefs::load(crate::defs::DEFS_DIR).unwrap_or_else(|e| panic!("{e}"));
-        app.insert_resource(defs).add_systems(Update, (mark_bodies, age_bodies, dispatch, ambulances).chain().in_set(Stage::Ai)).add_systems(Update, fade.in_set(Stage::Effects));
+        app.insert_resource(defs)
+            .add_systems(Update, toggle_duty.in_set(Stage::Input))
+            .add_systems(Update, (mark_bodies, age_bodies, dispatch, ambulances).chain().in_set(Stage::Ai)).add_systems(Update, fade.in_set(Stage::Effects));
     }
 }
 
@@ -55,6 +63,29 @@ impl AmbulanceDefs {
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["ambulance"].clone()).map_err(|e| format!("{file}: ambulance: {e}"))
+    }
+}
+
+/// The side job's script.
+pub const SCRIPT: &str = "ambulance";
+/// Starts and stops ambulance duty in an ambulance you drive: the taxi's key, duty in a service
+/// vehicle.
+pub const DUTY_KEY: KeyCode = crate::taxis::DUTY_KEY;
+
+/// The duty key: on (not in the middle of another mission) or off. The job ends by itself when it
+/// fails, and with it the shift.
+fn toggle_duty(keys: Res<ButtonInput<KeyCode>>, driving: Res<Driving>, ambulances: Query<(), (With<Ambulance>, Without<Wreck>)>, missions: Option<ResMut<Missions>>) {
+    // no missions (some tests): no duty
+    let (Some(car), Some(mut missions)) = (driving.0.filter(|&e| ambulances.contains(e)), missions) else { return };
+    if !keys.just_pressed(DUTY_KEY) {
+        return;
+    }
+    if missions.side_job() == Some(SCRIPT) {
+        if let Some(run) = &mut missions.run {
+            run.stop = true;
+        }
+    } else if missions.run.is_none() {
+        missions.start_side(SCRIPT, Some(car));
     }
 }
 
