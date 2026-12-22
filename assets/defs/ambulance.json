@@ -1,0 +1,30 @@
+{
+  "vehicles": {
+    "ambulance": {
+      "extends": "car",
+      "sprites": ["ambulance"],
+      "size": [0.28125, 0.5625],
+      "hitbox": [0.26, 0.54],
+      "damage": { "health": 150 },
+      "handling": {
+        "max_speed": 3.6,
+        "accel": 2.4,
+        "wheelbase": 0.4,
+        "max_steer": 0.55,
+        "height": 0.4
+      }
+    }
+  },
+  "ambulance": {
+    "sprite": "ambulance",
+    "max": 2,
+    "dispatch_after": 3.0,
+    "retry": 5.0,
+    "unseen": 12.0,
+    "reach": 1.6,
+    "collect_radius": 3.0,
+    "load_time": 2.0,
+    "fade_after": 60.0,
+    "fade_time": 1.0
+  }
+}

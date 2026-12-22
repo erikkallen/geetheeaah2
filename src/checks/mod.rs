@@ -10,6 +10,7 @@
 //! of waiting for it to build up. One file per area.
 
 mod alarms;
+mod ambulance;
 mod character;
 mod crowds;
 mod garage;
