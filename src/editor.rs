@@ -204,7 +204,7 @@ struct MapMesh;
 
 /// The material of the map's chunks.
 #[derive(Resource)]
-struct MapMaterial(Handle<StandardMaterial>);
+pub struct MapMaterial(pub Handle<StandardMaterial>);
 
 #[derive(Component)]
 struct MapGlass;
