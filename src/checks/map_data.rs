@@ -355,9 +355,14 @@ fn parked_cars_stand_in_bays_off_the_road() {
         .iter()
         .filter(|c| c.sprite == "police_car" && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
         .count();
-    assert_eq!(cops, 2, "police cars in the bays in front of the station at {desk}");
+    assert_eq!(
+        cops, 2,
+        "police cars in the bays in front of the station at {desk}"
+    );
     let open = |c: IVec2| {
-        map.blocks.get(&[c.x, 0, c.y]).is_some_and(|b| b.surface != Surface::Water)
+        map.blocks
+            .get(&[c.x, 0, c.y])
+            .is_some_and(|b| b.surface != Surface::Water)
             && !map.blocks.contains_key(&[c.x, 1, c.y])
     };
     let start = desk.xz().floor().as_ivec2();
@@ -369,7 +374,10 @@ fn parked_cars_stand_in_bays_off_the_road() {
             }
         }
     }
-    assert!(seen.contains(&IVec2::new(24, 24)), "can't walk from the police station's desk to the middle of the city");
+    assert!(
+        seen.contains(&IVec2::new(24, 24)),
+        "can't walk from the police station's desk to the middle of the city"
+    );
 }
 
 /// Tile indices from `ATLAS` in tools/gen_map.py (its order is the atlas's: append only).
@@ -482,7 +490,9 @@ fn crossings_sit_on_straight_roads_turned_to_match() {
 }
 
 /// Every road cell can be reached by road from the middle of the city (the city's island is
-/// 0..55 in gen_map.py).
+/// 0..55 in gen_map.py). In the same pass: no road runs under a building, and every dead end has
+/// room to turn round: the cell past its end and the two beside that one are ground, not water,
+/// with no block on level 1 and no solid object (fence or railing post, hay bale) in them.
 #[test]
 fn every_road_can_be_reached_from_the_city() {
     let map = &*MAP;
@@ -503,6 +513,45 @@ fn every_road_can_be_reached_from_the_city() {
         .filter(|(k, b)| k[1] == 0 && b.surface.drivable())
         .map(|(k, _)| IVec3::from(*k))
         .collect();
+    let solid: HashSet<IVec2> = map
+        .objects
+        .iter()
+        .filter(|o| o.radius >= 0.15)
+        .map(|o| IVec2::new(o.pos[0].floor() as i32, o.pos[2].floor() as i32))
+        .collect();
+    let blocked = |c: IVec3| {
+        map.blocks
+            .get(&c.to_array())
+            .is_none_or(|b| b.surface == Surface::Water)
+            || map.blocks.contains_key(&(c + IVec3::Y).to_array())
+            || solid.contains(&c.xz())
+    };
+    let (mut dead_ends, mut bad) = (0, Vec::new());
+    for &c in &roads {
+        let ways: Vec<_> = crate::map::Dir::ALL
+            .iter()
+            .filter(|d| map.is_road(c + d.step()))
+            .collect();
+        if map.blocks.contains_key(&(c + IVec3::Y).to_array()) {
+            bad.push(c);
+        } else if let [d] = ways[..] {
+            dead_ends += 1;
+            let (past, side) = (c - d.step(), IVec3::new(d.step().z, 0, d.step().x));
+            if [past - side, past, past + side].into_iter().any(blocked) {
+                bad.push(c);
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} roads under a building or dead ends with no room to turn round: {:?}",
+        bad.len(),
+        &bad[..bad.len().min(10)]
+    );
+    assert!(
+        dead_ends <= 15,
+        "{dead_ends} dead ends: join roads up instead"
+    );
     let cut_off: Vec<_> = roads.iter().filter(|c| !seen.contains(c)).collect();
     let outside = seen
         .iter()
