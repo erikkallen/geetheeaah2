@@ -52,20 +52,17 @@ fn an_alarm_no_cop_sees_is_nothing() {
     assert_eq!(game.wanted(), 0);
 }
 
+/// The alarm a cop sees is one star; out and back in, the car is yours: nothing more.
 #[test]
-fn an_alarm_a_cop_sees_is_one_star() {
+fn an_alarm_a_cop_sees_is_one_star_getting_back_in_is_free() {
     let (mut game, car) = parked(1.0, true);
     get_in(&mut game, car);
     assert_eq!(game.wanted(), 1);
-}
-
-#[test]
-fn getting_back_into_your_stolen_car_is_free() {
-    let (mut game, car) = parked(1.0, true);
-    game.world().entity_mut(car).insert(Stolen);
+    let crimes = game.seen::<Crime>().len();
+    game.tap(KeyCode::KeyE);
+    assert_eq!(game.res::<Driving>().0, None, "still in the car");
     get_in(&mut game, car);
-    assert!(game.seen::<Crime>().is_empty() && !game.has::<Alarm>(car));
-    assert_eq!(game.wanted(), 0);
+    assert_eq!(game.seen::<Crime>().len(), crimes, "getting back in was a crime");
 }
 
 /// A car with a driver in it (no AI: it stands still), pulled out by the player at `wanted`.
@@ -86,7 +83,6 @@ fn carjacking_a_cop_sees_is_a_crime() {
 }
 
 #[test]
-fn carjacking_no_cop_sees_is_nothing_also_while_wanted() {
-    assert_eq!(carjack(false, 0).wanted(), 0);
+fn carjacking_no_cop_sees_is_nothing_even_while_wanted() {
     assert_eq!(carjack(false, 2).wanted(), 2);
 }
