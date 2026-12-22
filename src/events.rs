@@ -22,6 +22,8 @@ pub struct Damage {
 pub struct Died {
     pub entity: Entity,
     pub source: Option<Entity>,
+    /// Where they died (for the player: before the respawn moved them).
+    pub at: Vec3,
 }
 
 /// A vehicle blew up here.

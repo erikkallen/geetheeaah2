@@ -376,7 +376,7 @@ fn die(
         if h.hp <= 0.0 {
             let sprite = if punched.contains(&e) { "beaten" } else { "dead" };
             kill(&mut commands, &assets, &mut meshes, &mut materials, e, p, sprite);
-            died.write(Died { entity: e, source: None });
+            died.write(Died { entity: e, source: None, at: p.pos });
         }
     }
 }

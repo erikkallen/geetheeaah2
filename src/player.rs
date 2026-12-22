@@ -408,12 +408,14 @@ fn player_death(
     respawn: Res<RespawnPoint>,
     mut driving: ResMut<Driving>,
     mut died: MessageWriter<Died>,
+    cars: Query<&Car>,
     player: Single<(Entity, &mut Player, &mut Health, &mut Stamina, &mut Visibility)>,
 ) {
     let (e, mut p, mut h, mut stamina, mut vis) = player.into_inner();
     if h.hp > 0.0 {
         return;
     }
+    let at = driving.0.and_then(|c| cars.get(c).ok()).map_or(p.pos, |c| c.pos);
     driving.0 = None;
     p.pos = respawn.0;
     p.vy = 0.0;
@@ -421,7 +423,7 @@ fn player_death(
     (stamina.left, stamina.spent) = (stamina.max, false);
     *vis = Visibility::Inherited;
     commands.entity(e).remove::<(Sinking, Jacking)>();
-    died.write(Died { entity: e, source: None });
+    died.write(Died { entity: e, source: None, at });
 }
 
 /// On a motorbike (a vehicle with a rider) you stay visible, sitting on it.
