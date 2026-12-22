@@ -39,8 +39,8 @@ Play mode (F5 from the editor, Esc or F5 to go back):
 
 | Key | On foot | In a vehicle |
 |---|---|---|
-| ↑ / ↓ (or W / S) | walk forward / back | accelerate / brake and reverse |
-| ← / → (or A / D) | turn | steer |
+| ↑ / ↓ (or W / S) | walk up / down the screen (two keys at once: diagonally; you face the way you walk) | accelerate / brake and reverse |
+| ← / → (or A / D) | walk left / right | steer |
 | Shift | run | |
 | Space | jump | handbrake |
 | E | get into the nearest vehicle (pulling its driver out; a police crew gets out and arrests you) | get out |
