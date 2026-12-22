@@ -9,6 +9,7 @@ mod car_lights;
 mod character;
 mod common;
 mod damage;
+mod daynight;
 mod defs;
 mod dialog;
 mod editor;
@@ -74,6 +75,7 @@ fn main() -> AppExit {
         .init_resource::<common::SpawnSettings>()
         .insert_resource(defs::Defs::load(defs::DEFS_DIR).unwrap_or_else(|e| panic!("{}: {e}", defs::DEFS_DIR)))
         // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
+        // (daynight.rs changes it with the time of day)
         .insert_resource(ClearColor(Color::srgb_u8(79, 128, 187)))
         .add_systems(Update, toggle_play)
         .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
@@ -109,6 +111,7 @@ fn main() -> AppExit {
             car_lights::CarLightsPlugin,
             hints::HintsPlugin,
             tracks::TracksPlugin,
+            daynight::DayNightPlugin,
             audio::SoundPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);

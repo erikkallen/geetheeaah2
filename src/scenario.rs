@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 11] = [
+const SCENARIOS: [&str; 12] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -56,6 +56,9 @@ const SCENARIOS: [&str; 11] = [
     "alarm",
     // a handbrake turn on the road: fresh tyre marks behind the car (screenshot)
     "skid",
+    // a street on the island at noon (target/scenario-daynight-noon.png), then at 22:00: windows,
+    // street lights and car lights on (screenshot)
+    "daynight",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -143,6 +146,7 @@ impl Plugin for ScenarioPlugin {
                     eight_bit.run_if(is("8bit")),
                     alarm.run_if(is("alarm")),
                     skid.run_if(is("skid")),
+                    daynight.run_if(is("daynight")),
                     wrap_up,
                 )
                     .chain()
@@ -331,6 +335,42 @@ fn skid(
             let n = marks.marks.len();
             scenario.finish(&time, n > 0, format!("{n} tyre marks after the handbrake turn"));
         }
+    }
+}
+
+/// Noon, a screenshot, then 22:00 for the verdict's screenshot.
+fn daynight(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    assets: Res<AssetServer>,
+    mut tod: ResMut<crate::daynight::TimeOfDay>,
+    lit: Res<crate::car_lights::LightsOn>,
+    glows: Query<&Visibility, With<crate::daynight::StreetGlow>>,
+    mut step: Local<(u32, f32)>,
+) {
+    let clock = scenario.clock(&time);
+    let (step, since) = &mut *step;
+    if clock > 30.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step}"));
+    }
+    match *step {
+        0 => {
+            tod.hours = 12.0;
+            if clock > 3.0 && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) {
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-daynight-noon.png"));
+                (*step, *since) = (1, clock);
+            }
+        }
+        1 if clock > *since + 0.5 => {
+            tod.hours = 22.0;
+            (*step, *since) = (2, clock);
+        }
+        2 if clock > *since + 0.2 => {
+            let shown = glows.iter().filter(|v| **v != Visibility::Hidden).count();
+            scenario.finish(&time, lit.0 && shown > 0, format!("22:00: car lights {}, {shown} street lights glow", lit.0));
+        }
+        _ => {}
     }
 }
 

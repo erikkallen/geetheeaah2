@@ -59,6 +59,11 @@
       "title": "Car alarm",
       "text": "This car's alarm went off. If a cop sees it, you're wanted; if not, drive off quickly. A car you stole before is yours to get back into.",
       "keys": ""
+    },
+    "night": {
+      "title": "Night falls",
+      "text": "Street lights and windows come on and cars drive with their lights. The time is under your name; {time} jumps an hour ahead.",
+      "keys": "{time} an hour later"
     }
   }
 }

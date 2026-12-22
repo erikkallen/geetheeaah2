@@ -1,4 +1,4 @@
-//! The heads-up display in play mode: the player's name (`PlayerLook.name`), health bar, armor bar (while wearing any), stamina bar, wanted stars
+//! The heads-up display in play mode: the player's name (`PlayerLook.name`), the time of day, health bar, armor bar (while wearing any), stamina bar, wanted stars
 //! (while wanted; blinking while the police are losing track) and money (top left), the weapon bar (top right: fists and the guns
 //! carried, the one in hand highlighted with its ammo under it), speed while driving
 //! (bottom right) and a big "WASTED" when the player dies.
@@ -54,6 +54,8 @@ const MESSAGE_SIZE: f32 = 96.0;
 /// The weapon bar slot in hand.
 pub const SLOT_SELECTED: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
 const AMMO_SIZE: f32 = 16.0;
+const CLOCK_SIZE: f32 = 16.0;
+const CLOCK_COLOR: Color = Color::srgb(0.75, 0.8, 0.9);
 
 /// The player's name, over the health bar.
 #[derive(Component)]
@@ -106,6 +108,10 @@ pub struct HudSlotAmmo;
 #[derive(Component)]
 pub struct HudSpeed;
 
+/// The time of day, "21:30", under the name.
+#[derive(Component)]
+pub struct HudClock;
+
 /// The big centred message, and how many seconds it has left.
 #[derive(Component)]
 pub struct HudMessage {
@@ -118,7 +124,7 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerLook>()
             .add_systems(OnEnter(AppState::Play), spawn_hud)
-            .add_systems(Update, (name, health, armor, stamina, money, stars, weapon, speed, message).in_set(Stage::Presentation));
+            .add_systems(Update, (name, clock, health, armor, stamina, money, stars, weapon, speed, message).in_set(Stage::Presentation));
     }
 }
 
@@ -181,6 +187,7 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, 
         BackgroundColor(PANEL),
         children![
             (HudName, Text::new(""), TextFont::from_font_size(TEXT_SIZE), TextColor(Color::WHITE)),
+            (HudClock, Text::new(""), TextFont::from_font_size(CLOCK_SIZE), TextColor(CLOCK_COLOR)),
             icon_row((HudHealthIcon, icon_node(assets.load(icon_path("icon_health")))), bar(HudHealth, BAR_EMPTY, BAR_FULL)),
             (
                 HudArmorRow,
@@ -275,6 +282,15 @@ fn name(look: Res<PlayerLook>, mut text: Query<&mut Text, With<HudName>>) {
     for mut text in &mut text {
         if text.0 != look.name {
             text.0.clone_from(&look.name);
+        }
+    }
+}
+
+fn clock(tod: Option<Res<crate::daynight::TimeOfDay>>, mut text: Query<&mut Text, With<HudClock>>) {
+    let now = tod.map(|t| crate::daynight::clock_text(t.hours)).unwrap_or_default();
+    for mut text in &mut text {
+        if text.0 != now {
+            text.0.clone_from(&now);
         }
     }
 }
