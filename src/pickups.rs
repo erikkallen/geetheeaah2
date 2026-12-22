@@ -5,6 +5,9 @@
 //!
 //! Dead pedestrians drop money where they lie (a `MoneyDrop`, not a map object), which stays
 //! for `DROP_SECS`. The player's armor goes when they die.
+//!
+//! Every item, map pickup or dropped money, bobs gently up and down over a soft pulsing glow
+//! (a `Glow` child: an unlit additive disc on the ground, no texture), in play and the editor.
 
 use crate::AppState;
 use crate::common::{Armor, Driving, Health, InPlay, Money, Pedestrian, Player, Rng, Sinking, Weapon};
@@ -13,6 +16,10 @@ use crate::editor::{MapRes, ObjectSprite};
 use crate::events::Died;
 use crate::schedule::Stage;
 use crate::sprite;
+use crate::world::Faded;
+use bevy::asset::RenderAssetUsages;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 pub struct PickupsPlugin;
@@ -20,11 +27,12 @@ pub struct PickupsPlugin;
 impl Plugin for PickupsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickedUp>()
+            .init_resource::<GlowLook>()
             .add_systems(OnEnter(AppState::Play), |mut money: ResMut<Money>| money.0 = 0)
             .add_systems(Update, (pick_up, pick_up_money).in_set(Stage::Combat))
             .add_systems(Update, (drop_money, lose_armor, expire_drops).in_set(Stage::Effects))
             // in the editor too: shows the picked-up items again after playing
-            .add_systems(Update, hide_picked)
+            .add_systems(Update, (hide_picked, glow_pickups, bob).chain())
             .add_systems(OnExit(AppState::Play), |mut picked: ResMut<PickedUp>| picked.0.clear());
     }
 }
@@ -42,6 +50,14 @@ const DROP_SECS: f32 = 60.0;
 const DROP_SPRITE: &str = "cash";
 const DROP_SIZE: f32 = 0.2;
 const DROP_LIFT: f32 = 0.03;
+/// Items bob this high (cells) above where they lie, this fast (radians per second).
+const BOB_HEIGHT: f32 = 0.05;
+const BOB_SPEED: f32 = 3.0;
+/// The glow under an item: radius (cells), colour in the middle (fading out to the rim), and
+/// how much it grows and shrinks with the bob.
+const GLOW_RADIUS: f32 = 0.24;
+const GLOW_COLOR: [f32; 4] = [1.0, 0.85, 0.35, 0.8];
+const GLOW_PULSE: f32 = 0.25;
 
 /// Map objects (index into `Map::objects`) picked up this session, and the play time (seconds
 /// since startup) when each comes back. Cleared when going back to the editor.
@@ -54,6 +70,97 @@ pub struct MoneyDrop {
     pub pos: Vec3,
     pub amount: u32,
     pub left: f32,
+}
+
+/// An item sprite bobbing up and down: its resting height and where in the cycle it is at 0 s.
+#[derive(Component)]
+pub struct Bob {
+    rest: f32,
+    phase: f32,
+}
+
+/// The soft light on the ground under an item, a child of its sprite: it stays on the ground
+/// (`depth` below the sprite's rest) and pulses with the bob.
+#[derive(Component)]
+pub struct Glow {
+    depth: f32,
+    phase: f32,
+}
+
+/// How high above its rest an item is at time `t`: 0 to `BOB_HEIGHT`.
+fn bob_at(t: f32, phase: f32) -> f32 {
+    BOB_HEIGHT * (0.5 + 0.5 * (t * BOB_SPEED + phase).sin())
+}
+
+/// The glow's disc and material, shared by every item.
+#[derive(Resource)]
+struct GlowLook(Handle<Mesh>, Handle<StandardMaterial>);
+
+impl FromWorld for GlowLook {
+    fn from_world(world: &mut World) -> Self {
+        // a fan of triangles: full colour in the middle, clear at the rim
+        const N: u32 = 24;
+        let mut pos = vec![[0.0, 0.0, 0.0]];
+        let mut col = vec![GLOW_COLOR];
+        for k in 0..N {
+            let a = k as f32 / N as f32 * std::f32::consts::TAU;
+            pos.push([GLOW_RADIUS * a.cos(), 0.0, GLOW_RADIUS * a.sin()]);
+            col.push([GLOW_COLOR[0], GLOW_COLOR[1], GLOW_COLOR[2], 0.0]);
+        }
+        let idx = (0..N).flat_map(|k| [0, 1 + (k + 1) % N, 1 + k]).collect();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; N as usize + 1])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+            .with_inserted_indices(Indices::U32(idx));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        let mat = StandardMaterial { unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, ..default() };
+        GlowLook(mesh, world.resource_mut::<Assets<StandardMaterial>>().add(mat))
+    }
+}
+
+/// Makes the item drawn by `e` (resting at height `rest`, at `pos`) bob over a glow `depth` below it.
+fn make_glow(commands: &mut Commands, look: &GlowLook, e: Entity, rest: f32, pos: Vec3, depth: f32) {
+    let phase = pos.x * 1.7 + pos.z * 2.3; // not all in step
+    let (mesh, mat) = (look.0.clone(), look.1.clone());
+    // silenced: the editor may respawn the sprites in the same frame
+    commands.entity(e).queue_silenced(move |mut item: EntityWorldMut| {
+        item.insert(Bob { rest, phase }).with_child((
+            Glow { depth, phase },
+            Mesh3d(mesh),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(0.0, -depth, 0.0),
+            NotShadowCaster,
+            NotShadowReceiver,
+        ));
+    });
+}
+
+/// Map pickups (sprites the editor just drew) get their bob and glow.
+fn glow_pickups(mut commands: Commands, map: Res<MapRes>, defs: Res<Defs>, look: Res<GlowLook>, added: Query<(Entity, &ObjectSprite, &Transform), Added<ObjectSprite>>) {
+    for (e, o, t) in &added {
+        let Some(obj) = map.map.objects.get(o.0) else { continue };
+        if defs.pickup(&obj.sprite).is_some() && obj.trunk == 0.0 {
+            // the glow lies just above the ground, under the sprite
+            make_glow(&mut commands, &look, e, t.translation.y, t.translation, t.translation.y - obj.pos[1] - 0.01);
+        }
+    }
+}
+
+/// Items move up and down; their glow stays on the ground, grows and shrinks with them, and
+/// goes when the item is drawn faint (on a see-through building, world.rs).
+fn bob(time: Res<Time>, mut items: Query<(&Bob, &mut Transform, Has<Faded>)>, mut glows: Query<(&Glow, &ChildOf, &mut Transform, &mut Visibility), Without<Bob>>) {
+    let t = time.elapsed_secs();
+    for (b, mut tr, _) in &mut items {
+        tr.translation.y = b.rest + bob_at(t, b.phase);
+    }
+    for (g, parent, mut tr, mut vis) in &mut glows {
+        let up = bob_at(t, g.phase);
+        tr.translation.y = -g.depth - up;
+        tr.scale = Vec3::splat(1.0 - GLOW_PULSE / 2.0 + GLOW_PULSE * up / BOB_HEIGHT);
+        let faded = items.get(parent.parent()).is_ok_and(|(_, _, f)| f);
+        vis.set_if_neq(if faded { Visibility::Hidden } else { Visibility::Inherited });
+    }
 }
 
 /// What the player carries, for `take`.
@@ -177,6 +284,7 @@ fn drop_money(
     mut look: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    glow: Res<GlowLook>,
 ) {
     for d in died.read() {
         let Ok(p) = bodies.get(d.entity) else { continue };
@@ -187,13 +295,9 @@ fn drop_money(
             })
             .clone();
         let amount = DROP_MONEY.0 + rng.pick((DROP_MONEY.1 - DROP_MONEY.0 + 1) as usize) as u32;
-        commands.spawn((
-            InPlay,
-            MoneyDrop { pos: p.pos, amount, left: DROP_SECS },
-            Mesh3d(mesh),
-            MeshMaterial3d(mat),
-            sprite::transform(p.pos, 0.0, DROP_LIFT),
-        ));
+        let at = sprite::transform(p.pos, 0.0, DROP_LIFT);
+        let e = commands.spawn((InPlay, MoneyDrop { pos: p.pos, amount, left: DROP_SECS }, Mesh3d(mesh), MeshMaterial3d(mat), at)).id();
+        make_glow(&mut commands, &glow, e, at.translation.y, p.pos, DROP_LIFT - 0.01);
     }
 }
 

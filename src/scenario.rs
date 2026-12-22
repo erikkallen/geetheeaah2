@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 21] = [
+const SCENARIOS: [&str; 22] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -92,6 +92,10 @@ const SCENARIOS: [&str; 21] = [
     // CarAi); later the driver gets up and runs. Then E at a patrol car's door: no getting in, the
     // player is wanted and the crew gets out
     "carjacking",
+    // the generated map has pickups of every kind; none stands on a road, crossing, garage,
+    // doorway or parking bay or overlaps another object; they bob up and down over a glow
+    // (screenshot: the player beside one)
+    "pickups-map",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -155,6 +159,8 @@ impl Plugin for ScenarioPlugin {
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
+            // (the tuple below is full)
+            .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
                 Update,
                 (
@@ -1166,6 +1172,61 @@ mod tests {
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
     }
+}
+
+/// What `pickups_map` saw: the pickup sprites' heights at the first look, and when.
+#[derive(Default)]
+struct BobTest {
+    first: Vec<(Entity, f32)>,
+    at: f32,
+}
+
+#[allow(clippy::type_complexity)]
+fn pickups_map(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    items: Query<(Entity, &crate::editor::ObjectSprite, &Transform), With<crate::pickups::Bob>>,
+    glows: Query<(), With<crate::pickups::Glow>>,
+    mut test: Local<BobTest>,
+) {
+    let t = scenario.clock(&time);
+    let map = &map.map;
+    if scenario.result.is_some() {
+        return;
+    }
+    if test.first.is_empty() {
+        if t < 1.0 || items.is_empty() {
+            return; // the sprites are drawn a frame or two into play
+        }
+        let sprites: std::collections::BTreeSet<String> = defs.pickups.values().map(|p| p.sprite.clone()).collect();
+        let (counts, _, _, problems) = decoration_problems(map, &sprites);
+        let kinds: std::collections::BTreeSet<_> = map.objects.iter().filter_map(|o| defs.pickup(&o.sprite)).map(|p| format!("{:?}", p.kind)).collect();
+        scenario.log(&format!("pickups {counts:?}, kinds {kinds:?}"));
+        for p in problems.iter().take(10) {
+            scenario.log(p);
+        }
+        let n: usize = counts.values().sum();
+        if counts.len() < sprites.len() || kinds.len() < 5 || n < 30 || !problems.is_empty() {
+            return scenario.finish(&time, false, format!("{n} pickups, {}/{} sprites, {} kinds, {} problems", counts.len(), sprites.len(), kinds.len(), problems.len()));
+        }
+        // stand beside a health pack (full health: it stays there) for the screenshot
+        if let Some(o) = map.objects.iter().find(|o| o.sprite == "health_pack") {
+            player.pos = Vec3::from(o.pos) + Vec3::new(0.45, 0.0, 0.2);
+        }
+        test.first = items.iter().map(|(e, _, tr)| (e, tr.translation.y)).collect();
+        test.at = t;
+        return;
+    }
+    if t - test.at < 3.0 {
+        return;
+    }
+    let moved = test.first.iter().filter(|(e, y)| items.get(*e).is_ok_and(|(_, _, tr)| (tr.translation.y - y).abs() > 0.005)).count();
+    let glowing = glows.iter().count();
+    let n = test.first.len();
+    scenario.finish(&time, moved * 10 >= n * 8 && glowing >= n, format!("{moved}/{n} pickup sprites moved up or down, {glowing} glows"));
 }
 
 /// The open ground cell (sky above) on the player's level nearest to them with no road within
