@@ -3,6 +3,7 @@
     "police": {
       "extends": "car",
       "sprites": ["police_car"],
+      "parts": { "roof_lights": [[12.5, 32], [19.5, 32]] },
       "damage": { "health": 140 },
       "handling": {
         "max_speed": 2.125,

@@ -656,7 +656,7 @@ fn traffic(
 /// ahead on the path; and the angle to that point.
 fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
     let (h, speed) = (c.handling, c.speed());
-    let rear = c.pos.xz() - forward(c.heading) * h.wheelbase / 2.0;
+    let rear = c.pos.xz() - forward(c.heading) * h.rear_axle;
     let to = path.at(near.s + LOOK_MIN + LOOK_TIME * speed.abs()) - rear;
     let alpha = wrap(to.x.atan2(-to.y) - c.heading);
     let wheel = (2.0 * h.wheelbase * alpha.sin() / to.length().max(0.05)).atan();

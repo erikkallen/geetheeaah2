@@ -5,12 +5,19 @@
       "sprites": ["ambulance"],
       "size": [0.28125, 0.5625],
       "hitbox": [0.26, 0.54],
+      "parts": {
+        "headlights": [[9, 4], [27, 4]],
+        "tail_lights": [[9, 68.5], [27, 68.5]],
+        "indicators": [[6.5, 6], [29.5, 6], [6.5, 67], [29.5, 67]],
+        "roof_lights": [[13.5, 19], [22.5, 19]],
+        "axles": [17, 57],
+        "track": 26
+      },
       "damage": { "health": 150 },
       "handling": {
         "max_speed": 1.8,
         "accel": 1.2,
-        "wheelbase": 0.4,
-        "max_steer": 0.55,
+        "max_steer": 0.447,
         "height": 0.4
       }
     }
