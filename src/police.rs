@@ -1,8 +1,13 @@
-//! The police: crimes (`Crime` events) raise the wanted level (`Wanted`, 0..=5), which slowly
-//! drops again when nobody sees you. Not wanted yet, a crime only counts when a cop sees it
-//! (`witnessed`: close, nothing in between); once wanted, every crime counts. A few police cars
-//! patrol with the normal traffic AI; while you're wanted they chase you along the roads: they
-//! ram your car, and stop next to you when you're on foot. Close by and (nearly) stopped, or
+//! The police: crimes (`Crime` events) raise the wanted level (`Wanted`, 0..=5). Not wanted yet,
+//! a crime only counts when a cop sees it (`witnessed`: close, nothing in between); once wanted,
+//! every crime counts and is reported where it happened. The police only know where you are
+//! while a cop (a manned police car or an officer on foot) sees you; otherwise they go to where
+//! you were last seen (a bit on the way you were going) and search the roads around it
+//! (`Heat::known`). Unseen for `BLINK_SECS` the stars blink, `DROP_SECS` later one goes and the
+//! clock starts again; at 5 stars they never give up. A few police cars patrol with the normal
+//! traffic AI; while you're wanted they chase you along the roads: they ram your car, and stop
+//! next to you when you're on foot. Police cars are slower than fast cars: get out of sight and
+//! they lose you. Close by and (nearly) stopped, or
 //! stuck where the car can't follow, the officers get out and chase you on foot; from 3 stars
 //! they shoot. Caught (an officer or a stopped police car next to you on foot, or boxed in in
 //! your car) = busted: back at the respawn point, on foot, not wanted and without a weapon
@@ -36,13 +41,28 @@ use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 pub const MAX_WANTED: u32 = 5;
-/// Seconds without crimes, and without a police car close by, for the level to drop by one.
-const DECAY_SECS: f32 = 20.0;
-/// A police car this close (cells) sees you: the wanted level doesn't drop.
-const SEEN_RANGE: f32 = 6.0;
+/// Unseen this long (s), the stars blink...
+const BLINK_SECS: f32 = 20.0;
+/// ...and this much longer, a star goes (not at `MAX_WANTED`) and the clock starts again.
+const DROP_SECS: f32 = 10.0;
+/// A police car sees this far (cells); officers on foot see `SIGHT`.
+const CAR_SIGHT: f32 = 10.0;
+/// Lost you: they first try where you were heading, this many seconds on from where you were seen...
+const GUESS_SECS: f32 = 2.0;
+/// ...then road cells this close (cells) to where you were seen, a new one when there or after
+/// `SEARCH_SPOT_SECS`, within `SEARCH_REACHED` cells. Officers on foot search `OFFICER_SEARCH`
+/// cells around it, a new spot every `OFFICER_SPOT_SECS`.
+const SEARCH_RADIUS: f32 = 8.0;
+const SEARCH_SPOT_SECS: f32 = 8.0;
+const SEARCH_REACHED: f32 = 2.0;
+/// Searching, police cars go at most this fast (cells/s).
+const SEARCH_SPEED: f32 = 2.0;
+const OFFICER_SEARCH: f32 = 4.0;
+const OFFICER_SPOT_SECS: f32 = 5.0;
 /// At most this many police cars at once (fewer at low levels: one per star).
 const MAX_POLICE: usize = 4;
-/// Police cars turn up on road cells this far from the player (cells): out of view.
+/// Police cars turn up on road cells this far from where the player was last seen (cells),
+/// and at least `SPAWN_NEAR` from where they are: out of view.
 const SPAWN_NEAR: f32 = 8.0;
 const SPAWN_FAR: f32 = 14.0;
 /// Seconds between two police cars turning up.
@@ -138,13 +158,21 @@ pub struct Police {
     wedged: f32,
     /// Seconds of backing up left.
     backing: f32,
+    /// Searching (you're out of sight): the spot it's heading for, its road cell and seconds left.
+    search: Option<(Vec3, IVec3, f32)>,
 }
 
-/// Timers behind the wanted level and getting busted.
+/// What the police know, and the timers behind the wanted level and getting busted.
 #[derive(Resource, Default)]
 struct Heat {
-    /// Seconds without a crime and unseen, towards the next drop.
-    quiet: f32,
+    /// Seconds since a cop last saw you (or a crime of yours was reported), towards the next drop.
+    unseen: f32,
+    /// Where you were last seen (or a crime was reported), and your velocity then (cells/s).
+    known: Option<(Vec3, Vec2)>,
+    /// A cop sees you right now.
+    seen: bool,
+    /// The level last frame: raised from elsewhere (a script) counts as reported where you are.
+    level: u32,
     /// Seconds caught (police stopped next to you, or boxed in).
     caught: f32,
     /// Seconds until the next police car may turn up.
@@ -159,6 +187,8 @@ pub struct Officer {
     walked: f32,
     /// Seconds until the next shot.
     shoot_in: f32,
+    /// Searching (you're out of sight): the spot they walk to, and seconds left.
+    search: Option<(Vec3, f32)>,
 }
 
 /// Officer sprites and the tracer of their shots, made once.
@@ -207,14 +237,14 @@ fn after_seen_crime(level: u32, kind: CrimeKind, witnessed: bool) -> u32 {
     if level == 0 && !witnessed { 0 } else { after_crime(level, kind) }
 }
 
-/// Whether a cop at one of `cops` (feet or wheels) sees something happen at `at`: within
-/// `SIGHT`, and no block in between. Indoors, behind buildings or round a corner goes unseen.
-fn witnessed(map: &Map, cops: &[Vec3], at: Vec3) -> bool {
+/// Whether one of `cops` (feet or wheels, and how far they see) sees something at `at`: within
+/// sight, and no block in between. Indoors, behind buildings or round a corner goes unseen.
+fn witnessed(map: &Map, cops: &[(Vec3, f32)], at: Vec3) -> bool {
     let to = at + Vec3::Y * EYE;
-    cops.iter().any(|&cop| {
+    cops.iter().any(|&(cop, sight)| {
         let from = cop + Vec3::Y * EYE;
         let dist = from.distance(to);
-        dist < 0.01 || (dist < SIGHT && raycast(map, from, (to - from) / dist, None).is_none_or(|h| h.point.distance(from) >= dist))
+        dist < 0.01 || (dist < sight && raycast(map, from, (to - from) / dist, None).is_none_or(|h| h.point.distance(from) >= dist))
     })
 }
 
@@ -229,14 +259,44 @@ fn crew(level: u32) -> usize {
     if level >= 2 { 2 } else { 1 }
 }
 
-/// One frame of cooling down: the quiet time grows while unseen, and every `DECAY_SECS` of it
-/// takes a star off. Returns the new level and quiet time.
-fn cool_down(level: u32, quiet: f32, dt: f32, seen: bool) -> (u32, f32) {
+/// One frame of cooling down: the unseen time grows, and `BLINK_SECS + DROP_SECS` of it takes
+/// a star off (never at `MAX_WANTED`). Returns the new level and unseen time.
+fn cool_down(level: u32, unseen: f32, dt: f32, seen: bool) -> (u32, f32) {
     if level == 0 || seen {
         return (level, 0.0);
     }
-    let quiet = quiet + dt;
-    if quiet >= DECAY_SECS { (level - 1, 0.0) } else { (level, quiet) }
+    let unseen = unseen + dt;
+    if level < MAX_WANTED && unseen >= BLINK_SECS + DROP_SECS { (level - 1, 0.0) } else { (level, unseen) }
+}
+
+/// The stars blink: unseen long enough that one is about to go.
+fn blinking(level: u32, unseen: f32) -> bool {
+    level > 0 && level < MAX_WANTED && unseen >= BLINK_SECS
+}
+
+impl Heat {
+    /// One frame of what the police know: `seen` = where a cop sees you now and how fast you
+    /// go, `reported` = where a crime of yours was reported. Returns the new wanted level.
+    fn track(&mut self, level: u32, seen: Option<(Vec3, Vec2)>, reported: Option<Vec3>, dt: f32) -> u32 {
+        if level == 0 {
+            (self.known, self.unseen, self.seen) = (None, 0.0, false);
+            return 0;
+        }
+        if seen.is_some() {
+            self.known = seen;
+        } else if let Some(at) = reported {
+            self.known = Some((at, Vec2::ZERO));
+        }
+        self.seen = seen.is_some();
+        let new;
+        (new, self.unseen) = cool_down(level, self.unseen, dt, seen.is_some() || reported.is_some());
+        new
+    }
+
+    /// Where to look first having lost you: on from where you were seen, the way you were going.
+    fn guess(&self) -> Option<Vec3> {
+        self.known.map(|(at, v)| at + Vec3::new(v.x, 0.0, v.y) * GUESS_SECS)
+    }
 }
 
 /// How many police cars should be out at this wanted level.
@@ -244,15 +304,15 @@ fn wanted_cars(level: u32) -> usize {
     (level as usize).min(MAX_POLICE)
 }
 
-/// Where a police car can turn up: the middle of open road cells (nothing on top) between
-/// `SPAWN_NEAR` and `SPAWN_FAR` from `at`, as ground positions.
-// ponytail: scans every block once per spawn; bucket roads by area if maps get big
-fn spawn_spots(map: &Map, at: Vec2, height: f32, step: f32) -> Vec<Vec3> {
+/// Where a police car can turn up or search: the middle of open road cells (nothing on top) at a
+/// distance in `range` from `at`, as ground positions.
+// ponytail: scans every block once per spawn or search spot; bucket roads by area if maps get big
+fn spawn_spots(map: &Map, at: Vec2, range: std::ops::RangeInclusive<f32>, height: f32, step: f32) -> Vec<Vec3> {
     map.blocks
         .iter()
         .filter(|(_, b)| b.surface == Surface::Road)
         .map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5))
-        .filter(|p| (SPAWN_NEAR..=SPAWN_FAR).contains(&p.xz().distance(at)))
+        .filter(|p| range.contains(&p.xz().distance(at)))
         .filter_map(|p| {
             let floor = map.ground_at(p.x, p.y, p.z, height, step)?;
             (map.surface_at(p.x, p.y, p.z, height, step) == Some(Surface::Road)).then(|| p.with_y(floor))
@@ -323,15 +383,16 @@ fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(2.0 * PI) - PI
 }
 
-/// What a police driver presses to get to `target`: steer at it, slow down for sharp turns,
-/// and on foot (`stop` = true) brake to stand right next to it. Ramming a car is the plan.
-fn pursue(car: &Car, target: Vec2, stop: bool) -> Pedals {
+/// What a police driver presses to get to `target` going at most `top` (cells/s): steer at it,
+/// slow down for sharp turns, and on foot (`stop` = true) brake to stand right next to it.
+/// Ramming a car is the plan.
+fn pursue(car: &Car, target: Vec2, stop: bool, top: f32) -> Pedals {
     let to = target - car.pos.xz();
     let turn = wrap(heading_of(to) - car.heading);
     let steer = (turn * 2.0).clamp(-1.0, 1.0);
     let dist = to.length();
     // full speed straight on, a crawl for a U-turn
-    let mut wanted_speed = car.handling.max_speed * (1.0 - turn.abs() / PI).max(0.2);
+    let mut wanted_speed = top.min(car.handling.max_speed) * (1.0 - turn.abs() / PI).max(0.2);
     if stop {
         // ease in: about 2 cells per second per cell left, stopped at STOP_AT
         wanted_speed = wanted_speed.min(((dist - STOP_AT) * 2.0).max(0.0));
@@ -347,7 +408,8 @@ fn pursue(car: &Car, target: Vec2, stop: bool) -> Pedals {
     Pedals { throttle, steer }
 }
 
-/// Crimes the police see raise the level, quiet time lowers it; dying ends it.
+/// Crimes the police see raise the level, time unseen lowers it; dying ends it. Keeps track of
+/// where the police last saw you.
 #[allow(clippy::too_many_arguments)]
 fn wanted_level(
     time: Res<Time>,
@@ -363,22 +425,27 @@ fn wanted_level(
     officers: Query<&Pedestrian, (With<Officer>, Without<Dead>, Without<Down>)>,
 ) {
     let (pe, p) = *player;
+    let (at, vel) = driving.0.and_then(|e| cars.get(e).ok()).map_or((p.pos, Vec2::ZERO), |c| (c.pos, c.vel));
+    // raised by something else than a crime: as good as reported where you are
+    let mut reported = (wanted.level > heat.level).then_some(at);
     // who can see: officers on foot, and police cars with their officers in them
-    let cops: Vec<Vec3> = police.iter().filter(|(_, p)| !p.out).map(|(c, _)| c.pos).chain(officers.iter().map(|o| o.pos)).collect();
-    let mut crime = false;
+    let cops: Vec<(Vec3, f32)> = police.iter().filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).chain(officers.iter().map(|o| (o.pos, SIGHT))).collect();
     for c in crimes.read().filter(|c| c.by == pe) {
-        let seen = wanted.level > 0 || witnessed(&map.map, &cops, c.at);
-        wanted.level = after_seen_crime(wanted.level, c.kind, seen);
-        crime |= seen;
+        let counts = wanted.level > 0 || witnessed(&map.map, &cops, c.at);
+        wanted.level = after_seen_crime(wanted.level, c.kind, counts);
+        if counts {
+            reported = Some(c.at);
+        }
     }
-    let at = focus(p, &driving, &cars).xz();
-    let seen = crime || cops.iter().any(|c| c.xz().distance(at) < SEEN_RANGE);
-    (wanted.level, heat.quiet) = cool_down(wanted.level, heat.quiet, time.delta_secs(), seen);
+    let seen = witnessed(&map.map, &cops, at).then_some((at, vel));
+    wanted.level = heat.track(wanted.level, seen, reported, time.delta_secs());
     // WASTED: a fresh start, like BUSTED
     if deaths.read().any(|d| d.entity == pe) {
         wanted.level = 0;
         *heat = Heat::default();
     }
+    heat.level = wanted.level;
+    wanted.blinking = blinking(wanted.level, heat.unseen);
 }
 
 /// Police cars turn up around the player (a few patrols when not wanted, more while wanted) and
@@ -403,6 +470,8 @@ fn dispatch(
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
+    // police cars go where they think you are, and stay while near there or near you
+    let known = heat.known.map_or(at, |k| k.0.xz());
     let patrols = if settings.police_patrols { PATROL_CARS } else { 0 };
     let needed = if wanted.level == 0 { patrols } else { wanted_cars(wanted.level) };
     let mut active = 0;
@@ -424,7 +493,7 @@ fn dispatch(
                 commands.entity(e).insert(Driver);
             }
         }
-        if dist > DESPAWN_FAR && !crew_on_foot {
+        if dist.min(c.pos.xz().distance(known)) > DESPAWN_FAR && !crew_on_foot {
             commands.entity(e).despawn();
         } else if wreck || sinking {
         } else if active >= needed && !p.out && dist > SPAWN_NEAR {
@@ -446,19 +515,20 @@ fn dispatch(
     heat.spawn_in = SPAWN_EVERY;
     let def = defs.vehicles["police"].clone();
     let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
-    // a free spot: no car within a cell
-    let spots: Vec<Vec3> = spawn_spots(&map.map, at, def.handling.height, def.handling.step)
+    // a free spot (no car within a cell) around where you were seen, out of your view: no
+    // turning up right on top of you while they don't know where you are
+    let spots: Vec<Vec3> = spawn_spots(&map.map, known, SPAWN_NEAR..=SPAWN_FAR, def.handling.height, def.handling.step)
         .into_iter()
-        .filter(|s| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0))
+        .filter(|s| s.xz().distance(at) >= SPAWN_NEAR && cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0))
         .collect();
     if spots.is_empty() {
         return;
     }
     let pos = spots[rng.pick(spots.len())];
-    // a patrol drives off the way the road's traffic goes; a chase starts facing the player
+    // a patrol drives off the way the road's traffic goes; a chase starts facing where you were seen
     let exits = map.map.exits(IVec3::new(pos.x.floor() as i32, pos.y.round() as i32 - 1, pos.z.floor() as i32));
     let patrol = wanted.level == 0 && !exits.is_empty();
-    let heading = if patrol { exits[rng.pick(exits.len())] as usize as f32 * FRAC_PI_2 } else { heading_of(at - pos.xz()) };
+    let heading = if patrol { exits[rng.pick(exits.len())] as usize as f32 * FRAC_PI_2 } else { heading_of(known - pos.xz()) };
     // ponytail: same bundle as vehicles::spawn_cars; share a helper once traffic settles
     let mut car = commands.spawn((
         InPlay,
@@ -477,53 +547,86 @@ fn dispatch(
 }
 
 /// Police drivers head for the player along the roads (straight at them when close), backing
-/// up when wedged against something. Patrols (traffic AI) and empty cars don't chase.
+/// up when wedged against something. Out of sight, they drive to where you were last seen and
+/// search the roads around it. Patrols (traffic AI) and empty cars don't chase.
 #[allow(clippy::too_many_arguments)]
 fn chase(
     time: Res<Time>,
     map: Res<MapRes>,
-    mut routes: Local<(HashMap<IVec3, u32>, f32)>,
+    mut rng: ResMut<Rng>,
+    // routes to road cells, by goal; and the player's road cell with seconds until it's updated
+    mut routes: Local<HashMap<IVec3, HashMap<IVec3, u32>>>,
+    mut player_road: Local<(Option<IVec3>, f32)>,
     wanted: Res<Wanted>,
+    heat: Res<Heat>,
     driving: Res<Driving>,
     player: Single<&Player>,
     others: Query<&Car, Without<Police>>,
     mut police: Query<(&mut Car, &mut Police), (Without<Wreck>, Without<Sinking>, Without<CarAi>)>,
 ) {
     let dt = time.delta_secs();
+    let map = &map.map;
     let on_foot = driving.0.is_none();
     let target3 = driving.0.and_then(|e| others.get(e).ok()).map_or(player.pos, |c| c.pos);
-    let target = target3.xz();
-    routes.1 -= dt;
-    if routes.1 <= 0.0 && !police.is_empty() {
-        routes.1 = ROUTE_EVERY;
-        routes.0 = nearest_road(&map.map, target3).map_or_else(HashMap::default, |goal| road_steps(&map.map, goal));
+    player_road.1 -= dt;
+    if player_road.1 <= 0.0 && heat.seen && !police.is_empty() {
+        *player_road = (nearest_road(map, target3), ROUTE_EVERY);
+    }
+    // ponytail: routes kept until 16 goals pile up; the map doesn't change in play
+    if routes.len() > 16 {
+        routes.clear();
     }
     for (mut c, mut p) in &mut police {
-        if wanted.level == 0 || p.out {
+        let known = heat.known.filter(|_| wanted.level > 0 && !p.out);
+        let Some((seen_at, _)) = known else {
             // not wanted any more, or nobody at the wheel: stop (dispatch makes it a patrol again)
             c.input = Pedals { throttle: if c.speed() > STOPPED { -1.0 } else { 0.0 }, steer: 0.0 };
-            (p.best, p.stalled) = (0.0, 0.0);
+            (p.best, p.stalled, p.search) = (0.0, 0.0, None);
             continue;
-        }
-        let dist = c.pos.xz().distance(target);
-        if p.best == 0.0 || dist < p.best - STALL_PROGRESS {
-            (p.best, p.stalled) = (dist, 0.0);
+        };
+        // where to go: you while seen, else the search spot (first where you were heading)
+        let (aim, goal, stop) = if heat.seen {
+            p.search = None;
+            let dist = c.pos.xz().distance(target3.xz());
+            if p.best == 0.0 || dist < p.best - STALL_PROGRESS {
+                (p.best, p.stalled) = (dist, 0.0);
+            } else {
+                p.stalled += dt;
+            }
+            (target3, player_road.0, on_foot)
         } else {
-            p.stalled += dt;
-        }
-        let direct = dist < DIRECT_RANGE;
-        // on the road the player is nearest to (or off the routes), it's straight at them
-        let next = road_under(&map.map, c.pos)
-            .filter(|cell| !direct && routes.0.get(cell).is_some_and(|&s| s > 0))
-            .and_then(|cell| waypoint(&map.map, &routes.0, cell));
-        // a road cell to head for, or the player themself
-        let (aim, stop) = next.map_or((target, on_foot), |w| (Vec2::new(w.x as f32 + 0.5, w.z as f32 + 0.5), false));
+            (p.best, p.stalled) = (0.0, 0.0);
+            let done = p.search.is_none_or(|(spot, _, left)| left <= 0.0 || c.pos.xz().distance(spot.xz()) < SEARCH_REACHED);
+            if done {
+                let spot = match p.search {
+                    None => heat.guess().unwrap_or(seen_at),
+                    Some(_) => {
+                        let spots = spawn_spots(map, seen_at.xz(), 0.0..=SEARCH_RADIUS, c.handling.height, c.handling.step);
+                        if spots.is_empty() { seen_at } else { spots[rng.pick(spots.len())] }
+                    }
+                };
+                p.search = Some((spot, nearest_road(map, spot).unwrap_or_default(), SEARCH_SPOT_SECS));
+            }
+            let (spot, cell, left) = p.search.as_mut().expect("just set");
+            *left -= dt;
+            (*spot, Some(*cell), false)
+        };
+        let target = aim.xz();
+        let direct = c.pos.xz().distance(target) < DIRECT_RANGE;
+        let steps = goal.map(|g| &*routes.entry(g).or_insert_with(|| road_steps(map, g)));
+        // on the goal's road cell (or off the routes), it's straight at the aim
+        let next = road_under(map, c.pos)
+            .filter(|cell| !direct && steps.is_some_and(|s| s.get(cell).is_some_and(|&n| n > 0)))
+            .and_then(|cell| waypoint(map, steps?, cell));
+        // searching, they cruise: looking around, and not crashing into each other
+        let top = if heat.seen { c.handling.max_speed } else { SEARCH_SPEED };
+        let (aim, stop) = next.map_or((target, stop), |w| (Vec2::new(w.x as f32 + 0.5, w.z as f32 + 0.5), false));
         if p.backing > 0.0 {
             p.backing -= dt;
-            c.input = Pedals { throttle: -1.0, steer: -pursue(&c, aim, stop).steer };
+            c.input = Pedals { throttle: -1.0, steer: -pursue(&c, aim, stop, top).steer };
             continue;
         }
-        let pedals = pursue(&c, aim, stop);
+        let pedals = pursue(&c, aim, stop, top);
         p.wedged = if pedals.throttle > 0.0 && c.speed().abs() < STOPPED { p.wedged + dt } else { 0.0 };
         if p.wedged > WEDGED_SECS {
             p.wedged = 0.0;
@@ -534,19 +637,20 @@ fn chase(
 }
 
 /// Chasing you on foot, the officers get out by the doors when the car is close and stopped,
-/// or can't get any closer. The car stays, empty.
+/// or can't get any closer, while they see you. The car stays, empty.
 #[allow(clippy::too_many_arguments)]
 fn get_out(
     mut commands: Commands,
     map: Res<MapRes>,
     wanted: Res<Wanted>,
+    heat: Res<Heat>,
     driving: Res<Driving>,
     looks: Res<OfficerLooks>,
     mut rng: ResMut<Rng>,
     player: Single<&Player>,
     mut police: Query<(Entity, &Car, &mut Police), (Without<Wreck>, Without<Sinking>, Without<CarAi>)>,
 ) {
-    if wanted.level == 0 || driving.0.is_some() {
+    if wanted.level == 0 || driving.0.is_some() || !heat.seen {
         return;
     }
     for (e, c, mut p) in &mut police {
@@ -568,7 +672,7 @@ fn get_out(
                 sprite::transform(pos, c.heading, 0.03),
                 Pedestrian { pos, heading: c.heading, turn_in: 0.0, look: 0 },
                 Health::new(OFFICER_HEALTH),
-                Officer { car: e, walked: 0.0, shoot_in: rng.range(0.3, SHOOT_EVERY) },
+                Officer { car: e, walked: 0.0, shoot_in: rng.range(0.3, SHOOT_EVERY), search: None },
             ));
         }
     }
@@ -585,14 +689,16 @@ fn walk_step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32
     Some(next.with_y(settle(next.y, floor, dt)))
 }
 
-/// Officers on foot: after you (to arrest you, or from 3 stars to shoot at you from a few cells
-/// off), and back to their car when you're not wanted any more.
+/// Officers on foot: after you while they see you (to arrest you, or from 3 stars to shoot at
+/// you from a few cells off), searching around where you were last seen while not, and back to
+/// their car when you're not wanted any more.
 #[allow(clippy::too_many_arguments)]
 fn officers_on_foot(
     mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     wanted: Res<Wanted>,
+    heat: Res<Heat>,
     driving: Res<Driving>,
     looks: Res<OfficerLooks>,
     mut rng: ResMut<Rng>,
@@ -621,7 +727,8 @@ fn officers_on_foot(
         let dir = to_target.normalize_or_zero();
         // a clear line to you (to the side of your car)
         let margin = in_car.map_or(0.0, |(_, c)| c.half.y) + 0.1;
-        let shooting = wanted.level >= SHOOT_LEVEL
+        let shooting = heat.seen
+            && wanted.level >= SHOOT_LEVEL
             && dist < SHOOT_RANGE
             && (target.y - ped.pos.y).abs() < LEVEL_REACH
             && wall_distance(map, hand, dir, SHOOT_RANGE) >= dist - margin;
@@ -634,6 +741,19 @@ fn officers_on_foot(
                     continue;
                 }
             }
+        } else if let Some((seen_at, _)) = heat.known.filter(|_| !heat.seen) {
+            // lost you: where you were heading, then spots around where you were seen
+            let done = o.search.is_none_or(|(spot, left)| left <= 0.0 || (spot - ped.pos).xz().length() < 0.3);
+            if done {
+                let spot = match o.search {
+                    None => heat.guess().unwrap_or(seen_at),
+                    Some(_) => seen_at + Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * OFFICER_SEARCH,
+                };
+                o.search = Some((spot, OFFICER_SPOT_SECS));
+            }
+            let (spot, left) = o.search.as_mut().expect("just set");
+            *left -= dt;
+            (*spot, 0.0)
         } else if shooting {
             (target, SHOOT_STAND)
         } else if let Some((_, c)) = in_car {
@@ -654,8 +774,11 @@ fn officers_on_foot(
                 o.walked += stride;
                 moving = true;
             }
-        } else if wanted.level > 0 && dist > 1e-3 {
+        } else if heat.seen && wanted.level > 0 && dist > 1e-3 {
             ped.heading = heading_of(to_target);
+        }
+        if heat.seen {
+            o.search = None;
         }
         o.shoot_in -= dt;
         if shooting && o.shoot_in <= 0.0 {
@@ -783,19 +906,52 @@ mod tests {
     }
 
     #[test]
-    fn the_level_drops_only_when_unseen() {
-        let (mut level, mut quiet) = (2, 0.0);
-        for _ in 0..(DECAY_SECS as usize - 1) {
-            (level, quiet) = cool_down(level, quiet, 1.0, false);
+    fn unseen_the_stars_blink_then_one_goes() {
+        let mut heat = Heat::default();
+        let me = (Vec3::new(3.0, 1.0, 4.0), Vec2::new(2.0, 0.0));
+        let mut level = heat.track(2, Some(me), None, 0.1);
+        assert!(heat.seen && heat.known == Some(me));
+        // unseen, a second at a time
+        let tick = |heat: &mut Heat, level: &mut u32, secs: usize| (0..secs).for_each(|_| *level = heat.track(*level, None, None, 1.0));
+        tick(&mut heat, &mut level, 19);
+        assert!(!heat.seen && !blinking(level, heat.unseen), "19 s: not yet");
+        tick(&mut heat, &mut level, 1);
+        assert!(blinking(level, heat.unseen), "20 s: blinking");
+        assert_eq!(level, 2);
+        tick(&mut heat, &mut level, 10);
+        assert_eq!(level, 1, "30 s: a star goes");
+        assert!(!blinking(level, heat.unseen), "and the clock starts again");
+        assert_eq!(heat.known, Some(me), "they still search where you were seen");
+        tick(&mut heat, &mut level, 20);
+        assert!(blinking(level, heat.unseen));
+        level = heat.track(level, Some(me), None, 1.0);
+        assert!(!blinking(level, heat.unseen) && heat.unseen == 0.0, "seen again: start over");
+        tick(&mut heat, &mut level, 31);
+        assert_eq!(level, 0);
+        level = heat.track(level, None, None, 1.0);
+        assert_eq!((level, heat.known), (0, None), "not wanted: nothing to know");
+    }
+
+    #[test]
+    fn at_five_stars_they_never_stop_looking() {
+        let (mut level, mut unseen) = (MAX_WANTED, 0.0);
+        for _ in 0..600 {
+            (level, unseen) = cool_down(level, unseen, 1.0, false);
         }
-        assert_eq!(level, 2, "not yet");
-        (level, quiet) = cool_down(level, quiet, 0.5, true);
-        assert_eq!((level, quiet), (2, 0.0), "seen: start over");
-        for _ in 0..DECAY_SECS as usize {
-            (level, quiet) = cool_down(level, quiet, 1.0, false);
-        }
-        assert_eq!(level, 1);
+        assert_eq!(level, MAX_WANTED);
+        assert!(!blinking(level, unseen));
         assert_eq!(cool_down(0, 5.0, 1.0, false), (0, 0.0));
+    }
+
+    #[test]
+    fn a_reported_crime_tells_them_where_and_resets_the_clock() {
+        let mut heat = Heat { unseen: 25.0, known: Some((Vec3::ZERO, Vec2::X)), ..default() };
+        let at = Vec3::new(9.0, 1.0, 9.0);
+        assert_eq!(heat.track(3, None, Some(at), 1.0), 3);
+        assert_eq!((heat.known, heat.unseen, heat.seen), (Some((at, Vec2::ZERO)), 0.0, false));
+        // lost while going east at 2 cells/s: they look on ahead first
+        heat.known = Some((at, Vec2::new(2.0, 0.0)));
+        assert_eq!(heat.guess(), Some(at + Vec3::X * 2.0 * GUESS_SECS));
     }
 
     #[test]
@@ -808,7 +964,7 @@ mod tests {
         }
         // a wall on one road cell in the ring: no room there
         map.blocks.insert([10, 1, 0], Block { surface: Surface::Ground, ..road.clone() });
-        let spots = spawn_spots(&map, Vec2::new(0.5, 0.5), 0.3, 0.2);
+        let spots = spawn_spots(&map, Vec2::new(0.5, 0.5), SPAWN_NEAR..=SPAWN_FAR, 0.3, 0.2);
         let xs: Vec<i32> = spots.iter().map(|p| p.x.floor() as i32).collect();
         assert_eq!(xs, (8..=14).filter(|&x| x != 10).collect::<Vec<_>>());
         assert!(spots.iter().all(|p| p.z == 0.5 && p.y == 1.0));
@@ -836,12 +992,12 @@ mod tests {
     #[test]
     fn pursuers_steer_at_the_target_and_stop_beside_it() {
         let mut car = car_at(0.5, 0.5, 0.0); // facing north (-z)
-        let ahead = pursue(&car, Vec2::new(0.5, -5.0), false);
+        let ahead = pursue(&car, Vec2::new(0.5, -5.0), false, 9.0);
         assert_eq!((ahead.throttle, ahead.steer), (1.0, 0.0));
-        assert!(pursue(&car, Vec2::new(3.0, 0.5), false).steer > 0.9, "east is a right turn");
+        assert!(pursue(&car, Vec2::new(3.0, 0.5), false, 9.0).steer > 0.9, "east is a right turn");
         car.vel = Vec2::new(0.0, -car.handling.max_speed);
-        assert_eq!(pursue(&car, Vec2::new(0.5, 3.0), false).throttle, -1.0, "slows for a U-turn");
-        assert_eq!(pursue(&car, Vec2::new(0.5, -1.0), true).throttle, -1.0, "brakes next to someone on foot");
+        assert_eq!(pursue(&car, Vec2::new(0.5, 3.0), false, 9.0).throttle, -1.0, "slows for a U-turn");
+        assert_eq!(pursue(&car, Vec2::new(0.5, -1.0), true, 9.0).throttle, -1.0, "brakes next to someone on foot");
     }
 
     #[test]
@@ -859,14 +1015,15 @@ mod tests {
         for x in 0..20 {
             map.blocks.insert([x, 0, 0], ground.clone());
         }
-        let cop = [Vec3::new(1.5, 1.0, 0.5)];
+        let cop = [(Vec3::new(1.5, 1.0, 0.5), SIGHT)];
         assert!(witnessed(&map, &cop, Vec3::new(4.5, 1.0, 0.5)), "close, nothing in between");
-        assert!(witnessed(&map, &cop, cop[0]), "right on top of them");
+        assert!(witnessed(&map, &cop, cop[0].0), "right on top of them");
         assert!(!witnessed(&map, &cop, Vec3::new(1.5, 1.0, 0.5 + SIGHT + 0.5)), "too far");
+        assert!(witnessed(&map, &[(cop[0].0, CAR_SIGHT)], Vec3::new(1.5, 1.0, 0.5 + SIGHT + 0.5)), "a car sees further");
         map.blocks.insert([3, 1, 0], ground.clone());
         assert!(!witnessed(&map, &cop, Vec3::new(4.5, 1.0, 0.5)), "behind a wall");
         assert!(witnessed(&map, &cop, Vec3::new(2.5, 1.0, 0.5)), "this side of it");
-        assert!(!witnessed(&map, &[], cop[0]), "no cops at all");
+        assert!(!witnessed(&map, &[], cop[0].0), "no cops at all");
     }
 
     #[test]

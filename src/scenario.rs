@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 21] = [
+const SCENARIOS: [&str; 24] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -92,6 +92,14 @@ const SCENARIOS: [&str; 21] = [
     // CarAi); later the driver gets up and runs. Then E at a patrol car's door: no getting in, the
     // player is wanted and the crew gets out
     "carjacking",
+    // wanted 2, reported on the ring road, then hiding in a walled yard: the police search the
+    // road, the stars blink after 20 s (on the HUD too) and one goes after 30 s
+    "escape-hide",
+    // wanted 5, hidden the same way: no blinking, no star goes in 40 s
+    "escape-five",
+    // wanted 1 in a sports car with a police car right behind on a long straight road: full
+    // throttle gets away, out of sight; the stars blink and the last one goes
+    "escape-drive",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -107,6 +115,11 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("pickups", "plain"),
     ("decorations", "plain"),
     ("carjacking", "plain"),
+    ("police", "plain"),
+    ("police-foot", "plain"),
+    ("escape-hide", "escape"),
+    ("escape-five", "escape"),
+    ("escape-drive", "strip"),
 ];
 
 #[derive(Resource)]
@@ -155,6 +168,13 @@ impl Plugin for ScenarioPlugin {
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
+            .add_systems(
+                Update,
+                (escape_hidden.run_if(|s: Res<Scenario>| s.name.starts_with("escape-") && s.name != "escape-drive"), escape_drive.run_if(is("escape-drive")))
+                    .after(Stage::Presentation)
+                    .before(wrap_up)
+                    .run_if(in_state(AppState::Play)),
+            )
             .add_systems(
                 Update,
                 (
@@ -1641,5 +1661,151 @@ fn carjacking(
             }
         }
         _ => {}
+    }
+}
+
+/// The escape map: reported on the ring road's sidewalk, then hidden in the walled yard.
+const REPORTED_AT: Vec3 = Vec3::new(8.5, 1.0, 8.5);
+const HIDEOUT: Vec3 = Vec3::new(24.5, 1.0, 24.5);
+
+#[derive(Default)]
+struct Hide {
+    step: u32,
+    hidden_at: f32,
+    blink_at: Option<f32>,
+    /// Star colours seen on the HUD while blinking.
+    colours: Vec<Color>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn escape_hidden(
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut wanted: ResMut<Wanted>,
+    mut player: Single<&mut Player>,
+    stars: Query<&TextColor, With<HudStars>>,
+    police: Query<Has<Wreck>, With<Police>>,
+    mut test: Local<Hide>,
+) {
+    let five = scenario.name == "escape-five";
+    let t = scenario.clock(&time);
+    match test.step {
+        0 => {
+            wanted.level = if five { 5 } else { 2 };
+            player.pos = REPORTED_AT;
+            test.step = 1;
+            return;
+        }
+        1 => {
+            // the police heard where you were; now you're in the yard
+            player.pos = HIDEOUT;
+            (test.step, test.hidden_at) = (2, t);
+            scenario.log(&format!("wanted {}, reported at {REPORTED_AT}, hiding at {HIDEOUT}", wanted.level));
+            return;
+        }
+        _ => {}
+    }
+    let since = t - test.hidden_at;
+    let cars = police.iter().filter(|w| !w).count();
+    if five {
+        if wanted.level != 5 || wanted.blinking {
+            scenario.finish(&time, false, format!("at 5 stars after {since:.1} s: wanted {}, blinking {}", wanted.level, wanted.blinking));
+        } else if since > 40.0 {
+            scenario.finish(&time, cars > 0, format!("40 s hidden at 5 stars: still 5, no blinking, {cars} police cars searching ({} wrecked)", police.iter().count() - cars));
+        }
+        return;
+    }
+    if wanted.blinking {
+        if test.blink_at.is_none() {
+            scenario.log(&format!("stars blinking after {since:.1} s ({cars} police cars searching)"));
+            test.blink_at = Some(since);
+        }
+        if let Ok(c) = stars.single()
+            && !test.colours.contains(&c.0)
+        {
+            test.colours.push(c.0);
+        }
+    }
+    if wanted.level < 2 {
+        let blink = test.blink_at.unwrap_or(0.0);
+        let ok = wanted.level == 1 && (19.0..21.5).contains(&blink) && (29.0..32.0).contains(&since) && test.colours.len() >= 2 && cars > 0;
+        scenario.finish(
+            &time,
+            ok,
+            format!("blinking after {blink:.1} s ({} HUD colours), a star gone after {since:.1} s: wanted {}, {cars} police cars searching", test.colours.len(), wanted.level),
+        );
+    } else if since > 40.0 {
+        scenario.finish(&time, false, format!("still wanted {} after 40 s hidden (blinking from {:?})", wanted.level, test.blink_at));
+    }
+}
+
+#[derive(Default)]
+struct Drive {
+    step: u32,
+    car: Option<Entity>,
+    cop: Option<Entity>,
+    blink_at: Option<f32>,
+    /// Biggest gap to the police car while it chased (cells).
+    gap: f32,
+    log_at: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn escape_drive(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut driving: ResMut<crate::common::Driving>,
+    mut wanted: ResMut<Wanted>,
+    mut busted: MessageReader<Busted>,
+    player: Single<(&mut Player, &mut Visibility)>,
+    cars: Query<&Car>,
+    mut test: Local<Drive>,
+) {
+    let t = scenario.clock(&time);
+    if busted.read().count() > 0 {
+        return scenario.finish(&time, false, format!("busted after {t:.1} s"));
+    }
+    if t > 80.0 {
+        return scenario.finish(&time, false, format!("still wanted {} after 80 s (blinking from {:?}, gap up to {:.1})", wanted.level, test.blink_at, test.gap));
+    }
+    let east = std::f32::consts::FRAC_PI_2;
+    if test.step == 0 {
+        let (mut p, mut vis) = player.into_inner();
+        let at = Vec3::new(14.5, 1.0, 2.5);
+        let car = spawn_car(&mut commands, CarSpawn { pos: at.into(), angle: east, sprite: "car_sport".into(), parked: true, driver: false });
+        let cop = spawn_car(&mut commands, CarSpawn { pos: (at - Vec3::X * 4.5).into(), angle: east, sprite: "police_car".into(), parked: true, driver: false });
+        commands.entity(cop).insert(Police::default());
+        (driving.0, *vis, p.pos, wanted.level) = (Some(car), Visibility::Hidden, at, 1);
+        (test.step, test.car, test.cop) = (1, Some(car), Some(cop));
+        scenario.log("wanted 1 in a sports car, a police car 4.5 cells behind; full throttle east");
+        keys.press(KeyCode::KeyW);
+        return;
+    }
+    let (Some(c), cop) = (test.car.and_then(|e| cars.get(e).ok()), test.cop.and_then(|e| cars.get(e).ok())) else { return };
+    if let Some(cop) = cop {
+        test.gap = test.gap.max(c.pos.x - cop.pos.x);
+        if t - test.log_at > 5.0 {
+            test.log_at = t;
+            scenario.log(&format!("{t:.0} s: at x {:.0} going {:.1}, police car {:.1} cells behind going {:.1}", c.pos.x, c.speed(), c.pos.x - cop.pos.x, cop.speed()));
+        }
+    }
+    // near the end of the road: brake to a stop
+    if c.pos.x > 200.0 && test.step == 1 {
+        keys.release(KeyCode::KeyW);
+        keys.press(KeyCode::KeyS);
+        test.step = 2;
+    } else if test.step == 2 && c.speed() < 0.3 {
+        keys.release(KeyCode::KeyS);
+        test.step = 3;
+    }
+    if wanted.blinking && test.blink_at.is_none() {
+        scenario.log(&format!("lost them: stars blinking after {t:.1} s"));
+        test.blink_at = Some(t);
+    }
+    if wanted.level == 0 {
+        let ok = test.blink_at.is_some();
+        scenario.finish(&time, ok, format!("got away: blinking from {:?} s, no stars after {t:.1} s, gap up to {:.1} cells", test.blink_at, test.gap));
     }
 }

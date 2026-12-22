@@ -6,6 +6,14 @@
 "plain": a flat 33x33 square of sidewalk with one east-west road through the middle (z = 16),
 one small two-storey building against the road (x 24..26, z 13..15: a wall to stand against),
 a pistol and an SMG pickup. No cars: scenarios place what they need themselves.
+
+"escape": a 48x48 square of sidewalk with a two-lane ring road (x = 6..7 and 40..41, the same
+for z) and a walled
+yard in the middle (walls two storeys high round x 20..28, z 20..28, open inside): a place to
+hide from the police on the roads.
+
+"strip": a 240 cells long straight east-west road (z = 2) with sidewalk either side: to outrun the
+police in a fast car.
 """
 from pathlib import Path
 
@@ -17,6 +25,44 @@ SIDEWALK, ROAD_NS, ROOF, WALL = 1, 5, 4, 11
 
 def tile(index, rot=0):
     return f"Some((index: {index}, rot: {rot}, flip: false))"
+
+
+def ground(x, z, road=None):
+    """A ground block; `road` = the road tile's rotation (0 north-south, 1 east-west)."""
+    top, surface = (tile(ROAD_NS, road), ", surface: Road") if road is not None else (tile(SIDEWALK), "")
+    return f"        ({x}, 0, {z}): (faces: ({top}, None, None, None, None), collides: true{surface}),"
+
+
+def wall(x, level, z):
+    faces = ", ".join([tile(ROOF)] + [tile(WALL)] * 4)
+    return f"        ({x}, {level}, {z}): (faces: ({faces}), collides: true),"
+
+
+def done(lines):
+    return "\n".join(lines + ["    },", "    objects: [],", ")", ""])
+
+
+def escape():
+    n, ring, lo, hi = 48, (6, 7, 40, 41), 20, 28
+    lines = ["(", "    blocks: {"]
+    for x in range(n):
+        for z in range(n):
+            on_ring = ring[0] <= x <= ring[-1] and ring[0] <= z <= ring[-1]
+            road = 0 if on_ring and x in ring else 1 if on_ring and z in ring else None
+            lines.append(ground(x, z, road))
+    for x in range(lo, hi + 1):
+        for z in range(lo, hi + 1):
+            if x in (lo, hi) or z in (lo, hi):
+                lines += [wall(x, level, z) for level in (1, 2)]
+    return done(lines)
+
+
+def strip():
+    lines = ["(", "    blocks: {"]
+    for x in range(240):
+        for z in range(5):
+            lines.append(ground(x, z, 1 if z == 2 else None))
+    return done(lines)
 
 
 def plain():
@@ -39,5 +85,6 @@ def plain():
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-(OUT / "plain.ron").write_text(plain())
-print(f"wrote {OUT / 'plain.ron'}")
+for name, make in [("plain", plain), ("escape", escape), ("strip", strip)]:
+    (OUT / f"{name}.ron").write_text(make())
+    print(f"wrote {OUT / f'{name}.ron'}")
