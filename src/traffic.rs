@@ -237,7 +237,9 @@ impl Path {
     /// `-LANE` when passing), joined by arcs where it turns. Starts a cell before the route's
     /// first cell, since a turn's arc may begin there.
     fn new(came: Dir, route: &VecDeque<(IVec3, Dir)>, h: &Handling, lane: f32) -> Path {
-        let mut path = Path::default();
+        // ponytail: room for a straight route without growing; arcs may still grow it
+        let n = (route.len() + 2) * (1.0 / SAMPLE) as usize;
+        let mut path = Path { pts: Vec::with_capacity(n), limit: Vec::with_capacity(n), s: Vec::with_capacity(n) };
         let Some(&(first, _)) = route.front() else { return path };
         let cruise = CRUISE_SPEED.min(h.max_speed);
         path.push(centre(first) - forward(heading_of(came)) * 1.5 + right(heading_of(came)) * lane, cruise);
@@ -312,8 +314,9 @@ impl Path {
     /// The point between `from` and `to` along the path closest to `p`, if within `width`:
     /// its distance along the path and the direction there.
     fn beside(&self, p: Vec2, from: f32, to: f32, width: f32) -> Option<(f32, Vec2)> {
-        (0..self.pts.len())
-            .filter(|&i| self.s[i] >= from && self.s[i] <= to)
+        // `s` only grows along the path: the points from `from` to `to` are one run
+        let (lo, hi) = (self.s.partition_point(|&x| x < from), self.s.partition_point(|&x| x <= to));
+        (lo..hi)
             .map(|i| (i, self.pts[i].distance(p)))
             .filter(|&(_, d)| d < width)
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -854,11 +857,15 @@ mod tests {
         (police.handling, police.half) = (def.handling, Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0);
         cars.push(app.world_mut().spawn((CarAi::new(police.pos, 0.0), police, crate::police::Police::default(), Transform::default())).id());
         let map = app.world().resource::<MapRes>().map.clone();
+        // worked out once: the loop below asks for every car, every frame
+        let junctions: std::collections::HashSet<IVec3> = map.blocks.keys().map(|&k| IVec3::from(k)).filter(|&c| is_junction(&map, c)).collect();
+        let is_junction = |_: &Map, c: IVec3| junctions.contains(&c);
         // per car: the junction it is in, coming from; where it last moved off from, and when
         let mut entered: Vec<Option<(IVec3, Dir)>> = vec![None; cars.len()];
         let mut since: Vec<(Vec2, f32)> = vec![(Vec2::NAN, 0.0); cars.len()];
         let (mut exits, mut in_lane, mut on_straights, mut wrong_side, mut longest_stop) = ([0; 4], 0, 0, 0, 0.0f32);
-        let frames = 40 * FPS as usize;
+        // twice the longest stop allowed, plenty for every kind of exit (was 40 s: 2,500 M instructions)
+        let frames = 16 * FPS as usize;
         for frame in 0..frames {
             app.update();
             let t = frame as f32 / FPS;

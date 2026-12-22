@@ -811,7 +811,7 @@ mod tests {
         // plain roofs in tools/gen_map.py's ATLAS order: roof, roof_tiles, roof_metal, roof_tar,
         // roof_gravel, roof_slate; their _edge/_corner versions go wherever a roof meets the sky
         const PLAIN_ROOFS: [u16; 6] = [4, 28, 29, 50, 51, 52];
-        let map = Map::load("assets/map.ron").unwrap();
+        let map = island();
         let has = |x: i32, y: i32, z: i32| map.blocks.contains_key(&[x, y, z]);
         let bare: Vec<_> = (map.blocks.iter())
             .filter(|([x, y, z], b)| *y > 0 && !has(*x, y + 1, *z) && b.faces[TOP].is_some_and(|t| PLAIN_ROOFS.contains(&t.index)))
@@ -1071,9 +1071,15 @@ mod tests {
         assert_eq!(at(&map, 1, 1)[NW], 3);
     }
 
+    /// assets/map.ron, loaded once for all the tests here (about 650 M instructions a load).
+    fn island() -> &'static Map {
+        static MAP: std::sync::LazyLock<Map> = std::sync::LazyLock::new(|| Map::load("assets/map.ron").unwrap());
+        &MAP
+    }
+
     #[test]
     fn sample_map_loads() {
-        let map = Map::load("assets/map.ron").unwrap();
+        let map = island();
         assert!(!map.blocks.is_empty());
         let max = map.blocks.values().flat_map(|b| b.faces).flatten().map(|t| t.index).max().unwrap();
         assert!((max as u32) < ATLAS_TILES * ATLAS_TILES);
@@ -1093,14 +1099,18 @@ mod tests {
 
     #[test]
     fn object_index_matches_a_scan() {
-        // ponytail: the scan is O(objects) per point, so every 4th object of the plain map is enough
-        let map = Map::load("assets/map.ron").unwrap();
+        let map = island();
+        // the scan: every object, but only those within the largest radius in x need a look
+        let mut by_x: Vec<&Object> = map.objects.iter().filter(|o| o.radius > 0.0).collect();
+        by_x.sort_by(|a, b| a.pos[0].total_cmp(&b.pos[0]));
+        let reach = by_x.iter().map(|o| o.radius).fold(0.0, f32::max);
         let scan = |x: f32, y: f32, z: f32| {
-            map.objects.iter().any(|o| o.radius > 0.0 && (o.pos[1] - y).abs() < 0.4 && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius)
+            let from = by_x.partition_point(|o| o.pos[0] < x - reach);
+            by_x[from..].iter().take_while(|o| o.pos[0] <= x + reach).any(|o| (o.pos[1] - y).abs() < 0.4 && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius)
         };
         let mut hits = 0;
         // every object's centre and points around it, plus a coarse grid
-        let points = map.objects.iter().step_by(4).flat_map(|o| {
+        let points = map.objects.iter().flat_map(|o| {
             let r = o.radius + 0.02;
             [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r), (r * 0.7, r * 0.7), (o.radius * 0.99, 0.0)].map(|(dx, dz)| Vec3::new(o.pos[0] + dx, o.pos[1], o.pos[2] + dz))
         });
@@ -1141,7 +1151,7 @@ mod tests {
 
     #[test]
     fn chunks_add_up_to_the_whole_mesh() {
-        let map = Map::load("assets/map.ron").unwrap();
+        let map = island();
         let tris = |m: &Mesh| m.indices().map_or(0, |i| i.len() / 3);
         let keep = |k: &[i32; 3]| k[1] != 2; // a gap, so faces next to hidden blocks show
         let chunks: BTreeSet<_> = map.blocks.keys().map(|k| chunk_of(k[0], k[2])).collect();
