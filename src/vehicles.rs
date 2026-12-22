@@ -3,11 +3,11 @@
 //! other. Handling, sizes and hitboxes per kind: assets/defs/vehicles.json.
 
 use crate::AppState;
-use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, SpawnSettings, floor_for, forward, right, settle};
-use crate::defs::Defs;
+use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, SpawnSettings, forward, right, settle};
+use crate::defs::{Defs, Handling};
 use crate::editor::MapRes;
 use crate::events::Knocked;
-use crate::map::CarSpawn;
+use crate::map::{CarSpawn, Map, Object};
 use crate::police::Police;
 use crate::schedule::Stage;
 use crate::sprite;
@@ -96,6 +96,23 @@ fn crash_impact(closing: f32, by_police: bool, ram_speed: f32) -> f32 {
     if by_police && closing < ram_speed { 0.0 } else { closing }
 }
 
+/// `heading` turned `share` (0..1) of the way to the nearest of the four tile directions, when
+/// it is within `max` (radians) of it; further off (a real turn) it stays.
+fn align(heading: f32, max: f32, share: f32) -> f32 {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let error = heading - (heading / quarter).round() * quarter;
+    if error.abs() < max { heading - error * share } else { heading }
+}
+
+/// `common::floor_for` for a car: objects `pass` lets through (lamp posts) aren't in the way.
+fn car_floor(map: &Map, p: Vec3, outline: &[Vec2], h: &Handling, pass: &dyn Fn(&Object) -> bool) -> Option<f32> {
+    let mut floor = None;
+    for o in outline.iter().chain(&[Vec2::ZERO]) {
+        floor = Some(map.ground_past(p.x + o.x, p.y, p.z + o.y, h.height, h.step, pass)?);
+    }
+    floor
+}
+
 /// Whether two car footprints (position, heading, half size) overlap.
 fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let reach = a.2.y + b.2.y;
@@ -122,6 +139,8 @@ fn drive(
     // two cars touch only with their middles less than their half lengths apart
     let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
+    let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
+    let pass = |o: &Object| passable.contains(&o.sprite.as_str());
     for (e, mut c, mut t, d, police) in &mut cars {
         let h = c.handling;
         let driven = driving.0 == Some(e);
@@ -151,7 +170,11 @@ fn drive(
         c.steer += (steer - c.steer) * (h.steer_speed * dt).min(1.0);
         let wheel = c.steer * h.max_steer / (1.0 + speed.abs() * h.steer_falloff);
         // bicycle model: the rear axle follows, the car turns around it (reversing turns the other way)
-        let heading = c.heading + speed / h.wheelbase * wheel.tan() * dt;
+        let mut heading = c.heading + speed / h.wheelbase * wheel.tan() * dt;
+        // not steering on a road: ease back into the tile direction (a tap changes lane)
+        if driven && steer == 0.0 && map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step).is_some_and(|s| s.drivable()) {
+            heading = align(heading, h.align_angle, 1.0 - (-h.align * speed.abs() * dt).exp());
+        }
         let rear = c.pos.xz() - fwd * h.wheelbase / 2.0;
         let centre = rear + forward(heading) * h.wheelbase / 2.0;
         let vel = forward(heading) * speed + right(heading) * slide;
@@ -182,7 +205,7 @@ fn drive(
             }
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
-            let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
+            let floor = car_floor(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, &h, &pass);
             // another car in the way (moving apart from one you already touch is fine)
             let here = (c.pos.xz(), c.heading, c.half);
             let hit = grid.near(next, c.half.x + longest).into_iter().map(|i| &others[i]).find(|o| {
@@ -215,7 +238,7 @@ fn drive(
                 }
             }
         }
-        if let Some(floor) = floor_for(&map.map, c.pos, &[], h.height, h.step) {
+        if let Some(floor) = car_floor(&map.map, c.pos, &[], &h, &pass) {
             c.pos.y = settle(c.pos.y, floor, dt);
         }
         *t = sprite::transform(c.pos, c.heading, 0.04);
@@ -250,6 +273,18 @@ mod tests {
     }
 
     #[test]
+    fn align_to_the_nearest_tile_direction() {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        let max = 25f32.to_radians();
+        assert_eq!(align(0.1, max, 1.0), 0.0);
+        assert!((align(FRAC_PI_2 + 0.2, max, 0.5) - (FRAC_PI_2 + 0.1)).abs() < 1e-6, "half way");
+        assert!((align(-0.2, max, 0.5) + 0.1).abs() < 1e-6, "from the other side");
+        assert!((align(TAU - 0.1, max, 1.0) - TAU).abs() < 1e-6, "past a full turn");
+        assert_eq!(align(0.7, max, 1.0), 0.7, "40 degrees: a real turn");
+        assert_eq!(align(FRAC_PI_2 / 2.0, max, 1.0), FRAC_PI_2 / 2.0, "diagonal");
+    }
+
+    #[test]
     fn police_rams_count_only_when_hard() {
         let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
         let d = defs.vehicle("car_red").damage;
@@ -258,5 +293,85 @@ mod tests {
         assert_eq!(crash_impact(between, false, d.police_ram_speed), between, "another car: a crash");
         assert_eq!(crash_impact(between, true, d.police_ram_speed), 0.0, "a police ram: nothing");
         assert_eq!(crash_impact(d.police_ram_speed, true, d.police_ram_speed), d.police_ram_speed, "a hard police ram: a crash");
+    }
+}
+
+/// Headless: `drive` in a `MinimalPlugins` app on a road built here, one frame = 1/60 s.
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use crate::common::tests::car_at;
+    use crate::map::{Block, FULL, Surface, Tile};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    /// 6 x 20 cells of `surface`, maybe an object at (1.5, 13), and a car at (1.5, 15) heading
+    /// `heading` at 3 cells/s with nobody pressing anything; its heading, position and crash
+    /// (`impact`) after `frames` frames.
+    fn run(surface: Surface, object: Option<&str>, driven: bool, heading: f32, frames: u32) -> (f32, Vec3, f32) {
+        let mut map = Map::default();
+        for x in 0..6 {
+            for z in 0..20 {
+                map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface, flow: 0 });
+            }
+        }
+        let defs = Defs::load(crate::defs::DEFS_DIR).unwrap();
+        if let Some(name) = object {
+            let d = &defs.objects[name];
+            map.objects.push(Object { pos: [1.5, 1.0, 13.0], angle: 0.0, sprite: d.sprite.clone(), size: [d.size; 2], lift: d.lift, radius: d.radius, trunk: d.trunk });
+        }
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(defs)
+            .insert_resource(MapRes { map, generation: 0 })
+            .init_resource::<Driving>()
+            .add_message::<Knocked>()
+            .add_systems(Update, drive);
+        let mut car = car_at(1.5, 15.0, heading);
+        car.vel = forward(heading) * 3.0;
+        let e = app.world_mut().spawn((car, Transform::default())).id();
+        if driven {
+            app.world_mut().resource_mut::<Driving>().0 = Some(e);
+        }
+        for _ in 0..frames {
+            app.update();
+        }
+        let c = app.world().get::<Car>(e).unwrap();
+        (c.heading, c.pos, c.impact)
+    }
+
+    #[test]
+    fn not_steering_on_a_road_lines_up() {
+        let small = 10f32.to_radians();
+        assert!(run(Surface::Road, None, true, small, 120).0.abs() < 0.01, "10 degrees off: back in line");
+        let turned = 40f32.to_radians();
+        assert_eq!(run(Surface::Road, None, true, turned, 120).0, turned, "40 degrees: a real turn, kept");
+        assert_eq!(run(Surface::Ground, None, true, small, 120).0, small, "off-road: free");
+        assert_eq!(run(Surface::Road, None, false, small, 120).0, small, "AI cars: not aligned");
+    }
+
+    #[test]
+    fn cars_drive_past_lamp_posts() {
+        for lamp in ["street_light", "street_light_double"] {
+            let (_, pos, impact) = run(Surface::Road, Some(lamp), false, 0.0, 90);
+            assert!(pos.z < 12.5 && impact == 0.0, "{lamp}: driven past, no crash ({}, {impact})", pos.z);
+        }
+        // a pole as thin still stops a car
+        let (_, pos, impact) = run(Surface::Road, Some("phone_pole"), false, 0.0, 90);
+        assert!(pos.z > 13.0 && impact > 0.0, "phone pole: hit ({}, {impact})", pos.z);
+    }
+
+    #[test]
+    fn people_and_shots_still_stop_at_lamp_posts() {
+        let defs = Defs::load(crate::defs::DEFS_DIR).unwrap();
+        let d = &defs.objects["street_light"];
+        let mut map = Map::default();
+        map.blocks.insert([0, 0, 0], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Road, flow: 0 });
+        map.objects.push(Object { pos: [0.5, 1.0, 0.5], angle: 0.0, sprite: d.sprite.clone(), size: [d.size; 2], lift: d.lift, radius: d.radius, trunk: d.trunk });
+        let person = crate::common::floor_for(&map, Vec3::new(0.5, 1.0, 0.5), &crate::common::person_outline(), 0.4, 0.3);
+        assert_eq!(person, None, "walkers go around");
+        assert_eq!(map.objects_in(Vec2::ZERO, Vec2::ONE), vec![0], "still in the blocking index the shots look at");
     }
 }
