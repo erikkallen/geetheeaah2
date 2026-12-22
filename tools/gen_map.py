@@ -856,8 +856,8 @@ for cells in bridges:
                 edge_obj(x, z, s, "railing", 1.0, 0.09)
     part("bridges", "bridges")
 
-# street lights on the mainland's paved roads, like the city's; traffic and parked cars, fewer
-# than in the city (quiet streets); parking bays along the suburb and industry curbs
+# street lights on the mainland's paved roads, like the city's; traffic and parked cars, far fewer
+# than in the city (quiet streets; every AI car costs frame time); parking bays along the suburb and industry curbs
 for (x, z), dirt in sorted(rd.items()):
     conn = set(conn_all(x, z))
     if dirt or (x + z) % 3 or top(x, z) == tile(IDX["crosswalk_ns"]):
@@ -869,7 +869,7 @@ for (x, z), dirt in sorted(rd.items()):
         obj(x + 0.5, z + (POST if side else 1 - POST), "street_light", 0.5, angle=PI if side else 0.0, lift=0.6, radius=0.04, trunk=0.015)
 for (x, z) in sorted(rd):
     conn = set(conn_all(x, z))
-    if conn not in ({"n", "s"}, {"e", "w"}) or mrng.random() > 0.02:
+    if conn not in ({"n", "s"}, {"e", "w"}) or mrng.random() > 0.008:
         continue
     heading = mrng.choice((0, 1))
     lane = 0.19 if heading == 0 else -0.19
@@ -900,7 +900,7 @@ for where, lot in lots:
         bay_spots.append((px, pz, bay_angle))
         bays.append(f"        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {bay_angle}, size: ({BAY[0]}, {BAY[1]})),")
         part(where, "parking bays")
-        if mrng.random() < 0.4:
+        if mrng.random() < 0.2:  # quieter than the city
             angle = bay_angle + mrng.choice((0.0, 3.14159))
             cars.append(f'        (pos: ({px:.3f}, 1.0, {pz:.3f}), angle: {angle:.5f}, sprite: "{mrng.choice(CAR_SPRITES)}", parked: true),')
 
