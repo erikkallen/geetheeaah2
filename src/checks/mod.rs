@@ -10,11 +10,13 @@
 //! of waiting for it to build up. One file per area.
 
 mod character;
+mod crowds;
 mod garage;
 mod hud;
 mod map_data;
 mod on_foot;
 mod pickups;
+mod taxis;
 mod police;
 mod vehicles;
 mod violence;

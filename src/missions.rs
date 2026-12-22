@@ -112,7 +112,26 @@ pub enum StepKind {
     },
     /// Wanted level back to 0.
     LoseWanted,
+    /// A taxi fare (taxis.rs makes these): stop the mission's car within `radius` of `at`, where
+    /// the fare waits; they get in.
+    PickUp {
+        at: [f32; 3],
+        #[serde(default = "one")]
+        radius: f32,
+    },
+    /// Stop the mission's car, with the fare in it, within `radius` of `at`; pays `reward` plus
+    /// `per_second` for every second of the time limit left.
+    DropOff {
+        at: [f32; 3],
+        #[serde(default = "one")]
+        radius: f32,
+        #[serde(default)]
+        per_second: f32,
+    },
 }
+
+/// A taxi stopped next to the fare or the destination: slower than this (cells per second).
+pub const TAXI_STOP_SPEED: f32 = 0.3;
 
 fn one() -> f32 {
     1.0
@@ -198,6 +217,8 @@ pub struct Seen {
     pub arrived: bool,
     pub kills: u32,
     pub wanted: u32,
+    /// Driving the mission's car.
+    pub in_car: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -228,6 +249,9 @@ pub fn advance(m: &Mission, run: &mut Run, seen: &Seen) -> Progress {
     if !run.entered {
         return Progress::Going;
     }
+    if matches!(step.kind, StepKind::PickUp { .. } | StepKind::DropOff { .. }) && !seen.in_car {
+        return Progress::Failed("You left the taxi".into());
+    }
     run.kills += seen.kills;
     let mut pay = step.reward;
     let done = match &step.kind {
@@ -246,6 +270,13 @@ pub fn advance(m: &Mission, run: &mut Run, seen: &Seen) -> Progress {
         }
         StepKind::Kill { count, .. } => run.kills >= *count,
         StepKind::LoseWanted => seen.wanted == 0,
+        StepKind::PickUp { .. } => seen.arrived,
+        StepKind::DropOff { per_second, .. } => {
+            if seen.arrived {
+                pay += (per_second * run.time_left.unwrap_or(0.0)).round() as u32;
+            }
+            seen.arrived
+        }
     };
     if !done {
         return Progress::Going;
@@ -268,6 +299,8 @@ pub struct Missions {
     /// From the passed missions' `unlocks`.
     pub unlocked: BTreeSet<String>,
     pub run: Option<Run>,
+    /// A mission made in code (a taxi fare): while set, `run` plays it instead of a chain's.
+    pub made: Option<Mission>,
     /// The phone last answered: it can't ring for you again until you've walked away from it.
     answered: Option<Vec3>,
 }
@@ -296,7 +329,13 @@ impl Missions {
     }
 
     fn mission(&self, run: &Run) -> &Mission {
-        &self.chains[run.chain].missions[run.mission]
+        self.made.as_ref().unwrap_or_else(|| &self.chains[run.chain].missions[run.mission])
+    }
+
+    /// Plays `m` (made in code, not from a chain) with `car` as the mission's car.
+    pub fn start_made(&mut self, m: Mission, car: Entity) {
+        self.run = Some(Run { car: Some((car, 0)), ..Run::new(0, 0, &m) });
+        self.made = Some(m);
     }
 }
 
@@ -351,7 +390,7 @@ impl Plugin for MissionsPlugin {
             .init_resource::<Phones>()
             .add_systems(OnEnter(AppState::Play), spawn_rings)
             .add_systems(OnExit(AppState::Play), |mut m: ResMut<Missions>, mut g: ResMut<Guidance>| {
-                (m.run, m.answered) = (None, None);
+                (m.run, m.answered, m.made) = (None, None, None);
                 *g = Guidance::default();
             })
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
@@ -455,7 +494,7 @@ fn run_missions(
                 }));
             }
             StepKind::Goto { at, .. } => run.place = Some(Vec3::from(*at)),
-            StepKind::Deliver { at: Some(at) } => run.place = Some(Vec3::from(*at)),
+            StepKind::Deliver { at: Some(at) } | StepKind::PickUp { at, .. } | StepKind::DropOff { at, .. } => run.place = Some(Vec3::from(*at)),
             StepKind::Deliver { at: None } => {
                 let garages: Vec<Vec3> = map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect();
                 run.place = (!garages.is_empty()).then(|| garages[rng.pick(garages.len())]);
@@ -472,6 +511,9 @@ fn run_missions(
             let on_garage = map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, c.handling.height, c.handling.step) == Some(Surface::Garage);
             driving.0 == Some(e) && on_garage && run.place.is_none_or(|p| p.xz().distance(c.pos.xz()) < GARAGE_RANGE)
         }),
+        StepKind::PickUp { radius, .. } | StepKind::DropOff { radius, .. } => {
+            mission_car.is_some_and(|(_, c, ..)| c.speed().abs() < TAXI_STOP_SPEED) && run.place.is_some_and(|p| p.xz().distance(at.xz()) < *radius)
+        }
         _ => false,
     };
     let kills = match &step.kind {
@@ -493,6 +535,7 @@ fn run_missions(
         arrived,
         kills,
         wanted: wanted.level,
+        in_car: driving.0.is_some() && driving.0 == run.car.map(|c| c.0),
     };
     let progress = advance(&m, &mut run, &seen);
     // the arrow and the objective line, for the step on now
@@ -527,14 +570,17 @@ fn run_missions(
         Progress::Passed(pay) => {
             money.0 += pay + m.reward;
             let earned = run.earned + m.reward;
-            missions.done[run.chain] += 1;
-            missions.unlocked.extend(m.unlocks.iter().cloned());
+            if missions.made.take().is_none() {
+                missions.done[run.chain] += 1;
+                missions.unlocked.extend(m.unlocks.iter().cloned());
+            }
             missions.run = None;
             let line = if earned > 0 { crate::hud::money_text(earned) } else { m.title.clone() };
             *guidance = Guidance { banner: Some((true, line)), ..default() };
         }
         Progress::Failed(why) => {
             missions.run = None;
+            missions.made = None;
             dialog.close();
             *guidance = Guidance { banner: Some((false, why)), ..default() };
         }
@@ -904,10 +950,10 @@ mod app_tests {
         let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
         game.frames(1);
         assert!(game.guidance().target.is_some_and(|t| t.distance(cop_at) < 0.01), "the arrow at the officer");
-        game.world().write_message(Died { entity: ped, source: None });
+        game.world().write_message(Died { entity: ped, source: None, at: Vec3::ZERO });
         game.frames(2);
         assert_eq!(game.step(), Some(1), "a pedestrian isn't a cop");
-        game.world().write_message(Died { entity: cop, source: None });
+        game.world().write_message(Died { entity: cop, source: None, at: Vec3::ZERO });
         game.world().resource_mut::<Wanted>().level = 2;
         game.frames(2);
         assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(2), "Lose the police"));
@@ -942,7 +988,7 @@ mod app_tests {
         game.answer(KeyCode::Enter);
         assert_eq!(game.step(), Some(1));
         let player = game.player;
-        game.world().write_message(Died { entity: player, source: None });
+        game.world().write_message(Died { entity: player, source: None, at: Vec3::ZERO });
         game.frames(2);
         assert_eq!(game.banner(), Some((false, "WASTED".into())));
         // again; BUSTED
