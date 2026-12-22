@@ -8,7 +8,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `test/speed` (after the branches now in progress): bring every test under 0.5 s (`tools/test-times.sh`). Slowest outside the running branches: `checks::on_foot` (outrun, catch, punches: 1.2-1.7 s under load), `traffic::tests::traffic_keeps_its_lane...` (1.2 s), `checks::police` (0.6-0.8 s). Start from the state to check, fewer frames, smaller maps.
+- `test/speed` (after the branches now in progress): bring every test under 1,000 M instructions (`tools/test-times.sh`). Heaviest outside the running branches: `traffic::tests::traffic_keeps_its_lane...` (3,895 M), `map::tests::chunks_add_up_to_the_whole_mesh` (2,848 M), `map::tests::object_index_matches_a_scan` (1,575 M), `map::tests::sample_map_loads` (1,207 M). Share the loaded map.ron between tests.
 - `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
 - `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
 
