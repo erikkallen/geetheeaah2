@@ -885,7 +885,7 @@ keep = [i for i, (tx, ty, tz, _) in enumerate(taken) if (math.floor(tx), math.fl
 objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
 
 # ground: roads, beach, lots (the pieces of land between roads and beach), the sea a few cells out
-SHORE = 14  # the sea is drawn this far out from any land; beyond it the clear colour plays open sea
+SHORE = 3  # the sea is drawn this far out from any land; beyond it the clear colour plays open sea
 near_land = set()
 disc = [(a, b) for a in range(-SHORE, SHORE + 1) for b in range(-SHORE, SHORE + 1) if a * a + b * b <= SHORE * SHORE]
 for x, z in {c for c in LAND if dist[c] == 1} | {(x, z) for (x, y, z) in blocks if y == 0}:
@@ -947,14 +947,14 @@ def edge_obj(x, z, side, sprite, w, l, y=1.0, lift=0.0, out=None):
     barrier(x, z, side, sprite, y, -l / 2 if out is None else out)
 
 
-POST_R = 0.2  # radius of a barrier post: posts 0.3 apart leave no gap a car or a person gets through
+POST_R = 0.2  # radius of a barrier post: posts a third of a cell apart leave no gap a car or a person gets through
 
 
 def barrier(x, z, side, sprite, y, out):
     """Invisible posts (size 0: nothing drawn; an object's circle is all that collides, see
     map.rs) along side `side` of cell (x, z), `out` cells past its edge."""
     dx, dz = SIDES[side]
-    for u in (-0.45, -0.15, 0.15, 0.45):
+    for u in (-1 / 3, 0.0, 1 / 3):
         px, pz = x + 0.5 + dx * (0.5 + out) + abs(dz) * u, z + 0.5 + dz * (0.5 + out) + abs(dx) * u
         obj(px, pz, sprite, 0.0, angle=0.0, radius=POST_R, y=y)
 
