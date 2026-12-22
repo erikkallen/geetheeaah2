@@ -46,6 +46,11 @@ pub struct Handling {
     /// Collision height and the highest step it drives up.
     pub height: f32,
     pub step: f32,
+    /// The player's car on a road, not steering, turns back to the nearest of the four tile
+    /// directions when within `align_angle` (radians) of it: this share of the error per cell
+    /// driven (it doesn't turn standing still). AI cars don't.
+    pub align: f32,
+    pub align_angle: f32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -105,6 +110,9 @@ pub struct ObjectDef {
     /// A car knocks it over instead of stopping, leaving this decal (texture name) behind.
     #[serde(default)]
     pub knock: Option<String>,
+    /// Cars drive through it (lamp posts): people still walk around it, shots still stop at it.
+    #[serde(default)]
+    pub cars_pass: bool,
     /// Water sprays out where it was knocked off (hydrants).
     #[serde(default)]
     pub spray: bool,
@@ -311,6 +319,18 @@ mod tests {
         assert!(top("old") < top("car") && top("truck") < top("car") && top("car") < top("motorbike"));
         for (k, v) in &d.vehicles {
             assert!(v.handling.accel / v.handling.drag > v.handling.max_speed * 1.1, "{k} never reaches its top speed");
+        }
+    }
+
+    #[test]
+    fn things_on_the_ground_cast_their_shadow_under_them() {
+        // An object is a flat sprite `lift` above its spot (+0.02 when drawn); the sun (editor.rs,
+        // from (6, 6, 3)) throws its shadow about 1.1 x that height sideways, so keep the height
+        // under 0.4 of its width (less for long thin sprites) or the shadow comes loose. Trunks
+        // (trees, lamps, poles) join theirs up; the crane is tall on purpose.
+        let d = Defs::load(DEFS_DIR).unwrap();
+        for (name, o) in d.objects.iter().filter(|(n, o)| o.trunk == 0.0 && n.as_str() != "crane") {
+            assert!(o.lift + 0.02 <= o.size * 0.4 + 1e-4, "{name}: lift {} for size {}: its shadow floats off", o.lift, o.size);
         }
     }
 

@@ -1,12 +1,13 @@
 //! Parking bays: painted outlines on the ground (in the editor and the game alike), and the
 //! geometry the rest of the game needs (is a spot in a bay, do bays overlap, nearest free bay).
 //! The bays themselves are map data (`Map::parking`), placed by tools/gen_map.py and the
-//! editor's Parking tool. Parked cars (`CarSpawn::parked`) stand in them, and AI drivers pull
-//! into free ones now and then (traffic.rs).
+//! editor's Parking tool. Parked cars (`CarSpawn::parked`) stand in them; AI drivers never park.
 
 use crate::common::{forward, right};
 use crate::editor::MapRes;
-use crate::map::{Map, ParkingSpace};
+use crate::map::ParkingSpace;
+#[cfg(test)]
+use crate::map::Map;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -58,6 +59,7 @@ impl ParkingSpace {
 }
 
 /// The bay a car at `pos` stands in, if any.
+#[cfg(test)]
 pub fn bay_at(map: &Map, pos: Vec2) -> Option<&ParkingSpace> {
     map.parking.iter().find(|b| b.covers(pos))
 }

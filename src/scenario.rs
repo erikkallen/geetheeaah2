@@ -14,7 +14,7 @@
 //! no passing car or stray pedestrian spoils the test.
 
 use crate::AppState;
-use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, SpawnSettings, Wanted, Weapon, forward, right};
+use crate::common::{Car, Dead, Health, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, SpawnSettings, Wanted, Weapon, forward};
 use crate::editor::{MapFile, MapRes};
 use crate::map::CarSpawn;
 use crate::pedestrians::spawn_pedestrian;
@@ -29,13 +29,9 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 18] = [
+const SCENARIOS: [&str; 15] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
-    // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
-    "traffic",
-    // 180 s of traffic in 30 s windows: every window 90% of AI cars move, over 95% on the road
-    "traffic-long",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
     // (screenshot; the values are checked in checks::hud)
     "hud",
@@ -48,9 +44,6 @@ const SCENARIOS: [&str; 18] = [
     // the generated map's busiest roof, its decorations drawn (screenshot; where they stand is
     // checked in checks::map_data)
     "decorations-map",
-    // one AI car made to want a bay: in 90 s it pulls into a free one, stands lined up in it for 10-40 s,
-    // pulls out and drives on along the road
-    "parking-ai",
     // wanted 2, standing in a park away from the roads: officers get out and bust the player on
     // foot within 30 s
     "police-foot",
@@ -69,7 +62,7 @@ const SCENARIOS: [&str; 18] = [
     // wanted 1 on the long road, an officer on foot 1.5 cells behind: walking away the gap
     // doesn't grow; running it does, out of their sight before the stamina is gone
     "outrun-foot",
-    // running in a small circle: the stamina (and its HUD bar) runs dry after max / drain s,
+    // running round a small square: the stamina (and its HUD bar) runs dry after max / drain s,
     // then only walking with Shift held, running again once some is back; standing, it fills up
     "stamina",
     // a pedestrian fleeing 1.5 cells ahead on the long road: running after them, the player
@@ -86,10 +79,10 @@ const SCENARIOS: [&str; 18] = [
     "character",
 ];
 
-/// Slow scenarios still to be turned into tests in `cargo test` (src/checks) once the branches
-/// changing traffic and walking are in; `tools/scenario.sh all` leaves them out, like `perf*`.
+/// Slow scenarios still to be turned into tests in `cargo test` (src/checks); walking changed
+/// under them, so they come next. `tools/scenario.sh all` leaves them out, like `perf*`.
 #[allow(dead_code)]
-const PENDING: [&str; 9] = ["traffic", "traffic-long", "parking-ai", "punching", "police-foot", "outrun-foot", "stamina", "catch", "weapon-bar"];
+const PENDING: [&str; 6] = ["punching", "police-foot", "outrun-foot", "stamina", "catch", "weapon-bar"];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
 /// tools/gen_test_maps.py), with nothing random spawned (`SpawnSettings::none`). The others
@@ -180,14 +173,12 @@ impl Plugin for ScenarioPlugin {
                 Update,
                 (
                     smoke.run_if(is("smoke")),
-                    traffic.run_if(|s: Res<Scenario>| s.name.starts_with("traffic")),
                     hud.run_if(is("hud")),
                     punching.run_if(is("punching")),
                     decorations.run_if(is("decorations")),
                     decorations_map.run_if(is("decorations-map")),
                     police_foot.run_if(is("police-foot")),
                     eight_bit.run_if(is("8bit")),
-                    parking_ai.run_if(is("parking-ai")),
                     wrap_up,
                 )
                     .chain()
@@ -234,10 +225,9 @@ fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut
     }
 }
 
-/// AI cars that moved more than a cell since the last call (or are parking in a bay on
-/// purpose); resets the starting points.
+/// AI cars that moved more than a cell since the last call; resets the starting points.
 fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
-    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, ai)| c.pos.xz().distance(*from) > 1.0 || ai.is_some_and(|a| a.parking()))).count();
+    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, _)| c.pos.xz().distance(*from) > 1.0)).count();
     let total = last.len();
     *last = cars.iter().filter(|(_, _, ai)| ai.is_some()).map(|(e, c, _)| (e, c.pos.xz())).collect();
     (moved, total)
@@ -269,43 +259,6 @@ fn smoke(
         let (m, n) = moved(&cars, &mut last);
         let ok = player.single().is_ok() && n > 0 && m * 10 >= n * 7;
         scenario.finish(&time, ok, format!("{m}/{n} AI cars moved more than a cell in 4 s"));
-    }
-}
-
-fn traffic(
-    time: Res<Time>,
-    map: Res<MapRes>,
-    mut scenario: ResMut<Scenario>,
-    cars: Query<(Entity, &Car, Option<&CarAi>)>,
-    mut last: Local<Vec<(Entity, Vec2)>>,
-    mut window: Local<u32>,
-    mut on_road: Local<(u32, u32)>,
-    mut failed: Local<bool>,
-) {
-    let long = scenario.name == "traffic-long";
-    let span = if long { 30 } else { 10 };
-    if last.is_empty() {
-        moved(&cars, &mut last);
-        return;
-    }
-    for (_, c, ai) in &cars {
-        if ai.is_some_and(|a| !a.parking()) {
-            on_road.1 += 1;
-            on_road.0 += map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable()) as u32;
-        }
-    }
-    if scenario.clock(&time) > ((*window + 1) * span) as f32 {
-        *window += 1;
-        let (m, n) = moved(&cars, &mut last);
-        let road = 100.0 * on_road.0 as f32 / on_road.1.max(1) as f32;
-        scenario.log(&format!("{}-{} s: {m}/{n} AI cars moving, {road:.1}% of the time on the road", (*window - 1) * span, *window * span));
-        *on_road = (0, 0);
-        *failed |= m * 10 < n * 9 || road <= 95.0;
-        if *window == 6 && long {
-            scenario.finish(&time, !*failed, "every window needs 90% of AI cars moving and over 95% on the road".into());
-        } else if *window == 6 {
-            scenario.finish(&time, m * 10 >= n * 7, format!("last window {m}/{n} moving (needs 70%)"));
-        }
     }
 }
 
@@ -788,109 +741,6 @@ fn perf(
     }
 }
 
-/// The parking-ai scenario's car, and where and when it parked and left.
-#[derive(Default)]
-struct ParkingAiTest {
-    car: Option<Entity>,
-    parked: Option<(Vec2, f32)>,
-    /// Checked it stands in a bay; took the screenshot.
-    checked: bool,
-    shot: bool,
-    left: Option<(Vec2, f32)>,
-}
-
-fn parking_ai(
-    mut commands: Commands,
-    time: Res<Time>,
-    map: Res<MapRes>,
-    mut scenario: ResMut<Scenario>,
-    mut player: Single<&mut Player>,
-    mut cars: Query<(Entity, &Car, Option<&mut CarAi>)>,
-    mut test: Local<ParkingAiTest>,
-) {
-    use crate::parking::bay_at;
-    let map = &map.map;
-    let now = scenario.clock(&time);
-    // a car that fits a bay (not a truck), best one with a bay beside its lane a little ahead
-    let bay_ahead = |c: &Car| {
-        map.parking.iter().any(|b| {
-            let rel = Vec2::new(b.pos[0], b.pos[2]) - c.pos.xz();
-            (2.5..6.0).contains(&rel.dot(forward(c.heading))) && (0.3..0.8).contains(&rel.dot(right(c.heading)))
-        })
-    };
-    let fits: Vec<(Entity, bool)> = cars.iter().filter(|(_, c, ai)| ai.is_some() && c.half.x < 0.3).map(|(e, c, _)| (e, bay_ahead(c))).collect();
-    let Some(e) = test.car.or_else(|| fits.iter().find(|f| f.1).or(fits.first()).map(|f| f.0)) else {
-        return scenario.finish(&time, false, "no AI car".into());
-    };
-    if test.car.is_none() {
-        scenario.log(&format!("following car {e}"));
-    }
-    test.car = Some(e);
-    let Ok((_, c, Some(mut ai))) = cars.get_mut(e) else {
-        return scenario.finish(&time, false, "the car lost its driver".into());
-    };
-    let pos = c.pos.xz();
-    match (test.parked, test.left) {
-        (None, _) => {
-            ai.want_bay();
-            if ai.parked() {
-                test.parked = Some((pos, now));
-            } else if now > 90.0 {
-                scenario.finish(&time, false, "not parked after 90 s".into());
-            }
-        }
-        (Some((at, since)), None) => {
-            // a second to come to a standstill; then lined up in a bay, and standing still
-            if !test.checked && now - since > 1.0 {
-                test.checked = true;
-                let Some(b) = bay_at(map, pos) else {
-                    return scenario.finish(&time, false, format!("parked at {pos}, not in a bay"));
-                };
-                let (centre, off) = (Vec2::new(b.pos[0], b.pos[2]), (c.heading - b.angle).sin().abs());
-                scenario.log(&format!("parked after {since:.1} s, {:.3} from the bay's centre, {:.1} degrees off its line", pos.distance(centre), off.asin().to_degrees()));
-                if off > 0.05 {
-                    return scenario.finish(&time, false, "not lined up with the bay".into());
-                }
-                test.parked = Some((pos, since));
-                // stand on the sidewalk beside the bay (away from the road) for the screenshots
-                let side = right(b.angle) * 0.5;
-                let spot = [centre + side, centre - side].into_iter().find(|p| !map.surface_at(p.x, b.pos[1], p.y, 0.3, 0.2).is_some_and(|s| s.drivable()));
-                if let Some(p) = spot {
-                    player.pos = Vec3::new(p.x, b.pos[1], p.y);
-                }
-                return;
-            }
-            if test.checked && !test.shot && now - since > 2.0 {
-                test.shot = true;
-                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-parking-ai-parked.png"));
-            }
-            if ai.parked() {
-                if test.checked && pos.distance(at) > 0.05 {
-                    return scenario.finish(&time, false, format!("moved {:.2} while parked", pos.distance(at)));
-                }
-                if now - since > 45.0 {
-                    return scenario.finish(&time, false, "still parked after 45 s".into());
-                }
-            } else {
-                scenario.log(&format!("pulling out after {:.1} s", now - since));
-                if now - since < 9.5 || !test.checked {
-                    return scenario.finish(&time, false, "left the bay too soon".into());
-                }
-                test.left = Some((pos, now));
-            }
-        }
-        (Some((at, _)), Some((_, out_at))) => {
-            let on_road = map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable());
-            if !ai.parking() && on_road && pos.distance(at) > 3.0 {
-                return scenario.finish(&time, true, format!("parked, left and {:.1} cells on along the road {:.1} s after pulling out", pos.distance(at), now - out_at));
-            }
-            if now - out_at > 20.0 {
-                scenario.finish(&time, false, format!("20 s after pulling out: {:.1} cells from the bay, on the road: {on_road}", pos.distance(at)));
-            }
-        }
-    }
-}
-
 /// Where the stamina scenarios start on the long road (strip): beside it, facing east.
 const STRIP_START: Vec3 = Vec3::new(20.5, 1.0, 1.5);
 
@@ -927,7 +777,7 @@ fn outrun_foot(
         commands.entity(cop).insert(Police::default());
         test.officer = Some(crate::police::spawn_officer(&mut commands, STRIP_START - Vec3::X * 1.5, east, cop));
         (p.pos, p.heading, wanted.level) = (STRIP_START, east, 1);
-        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyD);
         (test.step, test.since) = (1, t);
         scenario.log("wanted 1, an officer on foot 1.5 cells behind: walking east");
         return;
@@ -970,7 +820,7 @@ struct StaminaTest {
     window: f32,
 }
 
-/// Run in a small circle until the stamina is gone; walk; run again; stand until it is full.
+/// Run round a small square until the stamina is gone; walk; run again; stand until it is full.
 #[allow(clippy::too_many_arguments)]
 fn stamina(
     time: Res<Time>,
@@ -988,7 +838,7 @@ fn stamina(
     if t > 60.0 {
         return scenario.finish(&time, false, format!("stuck at step {} (stamina {:.0})", test.step, s.left));
     }
-    // the speed over the last half second (the circle is wide enough for steps to be straight)
+    // the speed over the last half second (each step is straight)
     let step = test.last.map_or(0.0, |l| l.xz().distance(p.pos.xz()));
     test.last = Some(p.pos);
     test.path += step;
@@ -1003,15 +853,22 @@ fn stamina(
         Val::Percent(w) => w,
         _ => -1.0,
     };
+    // round a 1.5-cell square while running or walking: up, right, down, left, a second each
+    if matches!(test.step, 1 | 2) {
+        let side = [KeyCode::KeyW, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyA];
+        let now = side[(since as usize) % 4];
+        for k in side.into_iter().filter(|&k| k != now) {
+            keys.release(k);
+        }
+        keys.press(now);
+    }
     match test.step {
         0 => {
             p.pos = Vec3::new(8.5, 1.0, 8.5);
             (test.last, test.path, test.window) = (Some(p.pos), 0.0, 0.0);
-            keys.press(KeyCode::KeyW);
             keys.press(KeyCode::ShiftLeft);
-            keys.press(KeyCode::KeyA);
             (test.step, test.since) = (1, t);
-            scenario.log("running in a circle");
+            scenario.log("running round a small square");
         }
         1 => {
             if let Some(v) = speed.filter(|_| since < 3.0 && !s.spent)
@@ -1079,7 +936,7 @@ fn catch(
         let e = spawn_pedestrian(&mut commands, STRIP_START + Vec3::X * 1.5, east);
         commands.entity(e).insert(Panic { from: STRIP_START.xz(), left: 60.0 });
         *test = (Some(e), t);
-        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyD);
         keys.press(KeyCode::ShiftLeft);
         keys.press(crate::weapons::FIRE_KEY);
         scenario.log("a pedestrian flees 1.5 cells ahead: running after them");
