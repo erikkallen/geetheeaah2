@@ -27,7 +27,7 @@ impl Plugin for TrafficPlugin {
 
 /// Drive on the right: lane centre this far from the road's middle.
 const LANE: f32 = 0.19;
-const CRUISE_SPEED: f32 = 2.2;
+const CRUISE_SPEED: f32 = 1.1;
 /// Turn arcs have this radius, unless the vehicle can't turn that tight (its tightest turn
 /// times `TURN_MARGIN`). Up to about 1.06 a right turn stays off the sidewalk corner.
 const TURN_RADIUS: f32 = 0.75;
@@ -656,7 +656,7 @@ fn traffic(
 /// ahead on the path; and the angle to that point.
 fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
     let (h, speed) = (c.handling, c.speed());
-    let rear = c.pos.xz() - forward(c.heading) * h.wheelbase / 2.0;
+    let rear = c.pos.xz() - forward(c.heading) * h.rear_axle;
     let to = path.at(near.s + LOOK_MIN + LOOK_TIME * speed.abs()) - rear;
     let alpha = wrap(to.x.atan2(-to.y) - c.heading);
     let wheel = (2.0 * h.wheelbase * alpha.sin() / to.length().max(0.05)).atan();
@@ -740,8 +740,9 @@ mod tests {
             }
             // slow in the arc, cruising before it, and already slowing on the way
             assert!(path.limit.iter().any(|&l| l < 1.0) && path.limit[0] == CRUISE_SPEED);
+            // (braking distance goes with speed squared: at half speed a quarter of what it was)
             let arc = path.limit.iter().position(|&l| l < CRUISE_SPEED).unwrap();
-            assert!(path.speed_limit(path.s[arc] - 0.3, CRUISE_SPEED) < CRUISE_SPEED);
+            assert!(path.speed_limit(path.s[arc] - 0.05, CRUISE_SPEED) < CRUISE_SPEED);
         }
     }
 

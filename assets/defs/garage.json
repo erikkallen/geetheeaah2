@@ -1,7 +1,7 @@
 {
   "garage": {
     "repair": { "prices": [150] },
-    "engine": { "prices": [500, 1200, 2500], "max_speed": 0.5, "accel": 0.6 },
+    "engine": { "prices": [500, 1200, 2500], "max_speed": 0.25, "accel": 0.3 },
     "brakes": { "prices": [300, 700, 1500], "brake": 2.0 },
     "grip": { "prices": [400, 900, 1800], "grip": 1.5 },
     "armour": { "prices": [600, 1400, 3000], "health": 30 },

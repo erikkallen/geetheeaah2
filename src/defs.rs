@@ -32,8 +32,13 @@ pub struct Handling {
     pub accel: f32,
     pub brake: f32,
     pub drag: f32,
-    /// Distance between the axles; the vehicle pivots around the rear one.
+    /// Distance between the axles; the vehicle pivots around the rear one. Not in the file:
+    /// worked out from `parts.axles` when the defs load.
+    #[serde(default)]
     pub wheelbase: f32,
+    /// How far the rear axle (the pivot) sits behind the middle; also from `parts.axles`.
+    #[serde(default)]
+    pub rear_axle: f32,
     /// Front wheel angle at full lock (radians), standing still; less at speed.
     pub max_steer: f32,
     /// How much full lock shrinks with speed.
@@ -68,6 +73,35 @@ pub struct VehicleDef {
     pub damage: Damage,
     /// Texture left after it explodes.
     pub wreck: String,
+    pub parts: Parts,
+}
+
+/// Where a vehicle's lights and wheels are on its sprite, in sprite pixels from the sprite's
+/// top-left corner: the sprite faces up, so that's the front left; x goes across to the right,
+/// y back towards the tail. 128 px = 1 cell, as everywhere (`size` x 128 is the sprite's size).
+/// Read from where tools/textures/*.py draws them; a test checks them against the images.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Parts {
+    pub headlights: Vec<[f32; 2]>,
+    pub tail_lights: Vec<[f32; 2]>,
+    /// The ones left of the middle blink for a left turn, the others for a right turn.
+    pub indicators: Vec<[f32; 2]>,
+    /// Police and ambulance light bars: they flash in turn (red, blue, red...).
+    #[serde(default)]
+    pub roof_lights: Vec<[f32; 2]>,
+    /// y of the front and the rear axle (the middle of a group of axles).
+    pub axles: [f32; 2],
+    /// Between the left and right wheels' middles (0 for a motorbike).
+    #[allow(dead_code)] // ponytail: nothing reads it yet; for skid marks or wheel sprites
+    pub track: f32,
+}
+
+impl Parts {
+    /// A point of the sprite as an offset from the vehicle's middle in cells: x to the right,
+    /// y forward. `size` is the def's (width, length) in cells.
+    pub fn offset(p: [f32; 2], size: [f32; 2]) -> bevy::math::Vec2 {
+        bevy::math::Vec2::new(p[0] / 128.0 - size[0] / 2.0, size[1] / 2.0 - p[1] / 128.0)
+    }
 }
 
 /// How a vehicle takes damage, catches fire and explodes; see damage.rs.
@@ -251,8 +285,14 @@ impl Defs {
             }
         }
         let root = Value::Object(root);
+        let mut vehicles: BTreeMap<String, VehicleDef> = section(&root, "vehicles")?;
+        for v in vehicles.values_mut() {
+            let [front, rear] = v.parts.axles;
+            v.handling.wheelbase = (rear - front) / 128.0;
+            v.handling.rear_axle = rear / 128.0 - v.size[1] / 2.0;
+        }
         Ok(Defs {
-            vehicles: section(&root, "vehicles")?, objects: section(&root, "objects")?, weapons: section(&root, "weapons")?, pickups: section(&root, "pickups")?,
+            vehicles, objects: section(&root, "objects")?, weapons: section(&root, "weapons")?, pickups: section(&root, "pickups")?,
             garage: section(&root, "garage")?,
         })
     }
@@ -348,7 +388,11 @@ mod tests {
         let d = Defs::load(DEFS_DIR).unwrap();
         let (car, sports) = (&d.vehicles["car"], &d.vehicles["sports"]);
         assert_ne!(sports.handling.max_speed, car.handling.max_speed); // overridden
-        assert_eq!(sports.handling.wheelbase, car.handling.wheelbase); // inherited inside `handling`
+        assert_eq!(sports.handling.reverse_speed, car.handling.reverse_speed); // inherited inside `handling`
+        // parts too: the police car has its own roof lights and the car's other lights
+        let police = &d.vehicles["police"];
+        assert_eq!((police.parts.headlights.clone(), police.parts.roof_lights.len()), (car.parts.headlights.clone(), 2));
+        assert!(car.parts.roof_lights.is_empty());
         assert_eq!(d.vehicle("truck_blue").size, [0.3125, 0.75]);
         assert_eq!(d.vehicle("no_such_sprite").sprites, car.sprites);
         assert_eq!(d.object("pine_top").unwrap().lift, 0.5);

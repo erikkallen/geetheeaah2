@@ -1,17 +1,12 @@
 //! Car alarms. Getting into a parked car (player.rs sends `BrokeIn`) marks it `Stolen`; the
-//! first time, its alarm may go off (`chance`, assets/defs/alarms.json): the car flashes for
-//! `secs` and that's a `CrimeKind::CarAlarm`, which like any crime only counts when a cop sees
+//! first time, its alarm may go off (`chance`, assets/defs/alarms.json): its indicators and
+//! headlights blink orange for `secs` (car_lights.rs) and that's a `CrimeKind::CarAlarm`, which like any crime only counts when a cop sees
 //! it (police.rs). No alarm, no crime; getting back into a stolen car is free.
 
 use crate::common::{Car, Rng};
 use crate::events::{BrokeIn, Crime, CrimeKind};
 use crate::schedule::Stage;
 use bevy::prelude::*;
-
-/// Seconds per flash, on and off.
-const BLINK: f32 = 0.25;
-/// The flashing lights: an orange glow over the whole car.
-const FLASH: LinearRgba = LinearRgba::rgb(1.0, 0.55, 0.0);
 
 pub struct AlarmsPlugin;
 
@@ -20,7 +15,7 @@ impl Plugin for AlarmsPlugin {
         let defs: AlarmDefs = crate::defs::settings(crate::defs::DEFS_DIR, "alarms.json", "alarms").unwrap_or_else(|e| panic!("{e}"));
         app.insert_resource(defs)
             .add_systems(Update, break_in.in_set(Stage::Combat))
-            .add_systems(Update, flash.in_set(Stage::Effects));
+            .add_systems(Update, count_down.in_set(Stage::Effects));
     }
 }
 
@@ -37,7 +32,7 @@ pub struct AlarmDefs {
 #[derive(Component)]
 pub struct Stolen;
 
-/// The alarm is going off: seconds left.
+/// The alarm is going off: seconds left. car_lights.rs blinks the lights from it.
 #[derive(Component)]
 pub struct Alarm(pub f32);
 
@@ -62,19 +57,10 @@ fn break_in(
     }
 }
 
-/// Blink the car's glow (`emissive`: the garage's respray uses `base_color`), off at the end.
-fn flash(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut alarms: Query<(Entity, &mut Alarm, Option<&MeshMaterial3d<StandardMaterial>>)>,
-) {
-    for (e, mut a, m) in &mut alarms {
+/// The alarm stops after its time.
+fn count_down(mut commands: Commands, time: Res<Time>, mut alarms: Query<(Entity, &mut Alarm)>) {
+    for (e, mut a) in &mut alarms {
         a.0 -= time.delta_secs();
-        let on = a.0 > 0.0 && (a.0 / BLINK) as u32 % 2 == 0;
-        if let Some(mut mat) = m.and_then(|m| materials.get_mut(&m.0)) {
-            mat.emissive = if on { FLASH } else { LinearRgba::BLACK };
-        }
         if a.0 <= 0.0 {
             commands.entity(e).remove::<Alarm>();
         }

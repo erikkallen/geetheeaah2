@@ -63,7 +63,7 @@ const SEARCH_RADIUS: f32 = 8.0;
 const SEARCH_SPOT_SECS: f32 = 8.0;
 const SEARCH_REACHED: f32 = 2.0;
 /// Searching, police cars go at most this fast (cells/s).
-const SEARCH_SPEED: f32 = 2.0;
+const SEARCH_SPEED: f32 = 1.0;
 const OFFICER_SEARCH: f32 = 4.0;
 const OFFICER_SPOT_SECS: f32 = 5.0;
 /// At most this many police cars at once (fewer at low levels: one per star).
@@ -178,6 +178,13 @@ pub struct Police {
     search: Option<(Vec3, IVec3, f32)>,
     /// Going to `Heat::scene` (not wanted) instead of patrolling.
     investigating: bool,
+}
+
+impl Police {
+    /// Driving to an unseen crime's scene (car_lights.rs flashes the roof lights).
+    pub fn investigating(&self) -> bool {
+        self.investigating
+    }
 }
 
 /// What the police know, and the timers behind the wanted level and getting busted.
@@ -1114,7 +1121,7 @@ mod tests {
         assert!(pursue(&car, Vec2::new(3.0, 0.5), false, 9.0).steer > 0.9, "east is a right turn");
         car.vel = Vec2::new(0.0, -car.handling.max_speed);
         assert_eq!(pursue(&car, Vec2::new(0.5, 3.0), false, 9.0).throttle, -1.0, "slows for a U-turn");
-        assert_eq!(pursue(&car, Vec2::new(0.5, -1.0), true, 9.0).throttle, -1.0, "brakes next to someone on foot");
+        assert_eq!(pursue(&car, Vec2::new(0.5, -0.5), true, 9.0).throttle, -1.0, "brakes next to someone on foot");
     }
 
     #[test]
@@ -1192,7 +1199,7 @@ mod tests {
             app.update();
         }
         let x = |e| app.world().get::<Car>(e).unwrap().pos.x;
-        assert!(x(police) > 8.0, "the chasing car drove on, to x {}", x(police));
+        assert!(x(police) > 6.0, "the chasing car drove on, to x {}", x(police));
         // any other car out there is frozen, foot on the gas or not
         assert!((x(other) - 4.5).abs() < 0.01, "the other car stood still, at x {}", x(other));
     }

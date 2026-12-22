@@ -76,6 +76,7 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked || c.driver {
             car.insert(crate::common::Driver);
         }
+        crate::car_lights::fit(world, e, &def);
     });
     e
 }
@@ -116,6 +117,12 @@ fn car_floor(map: &Map, p: Vec3, outline: &[Vec2], h: &Handling, pass: &dyn Fn(&
     floor
 }
 
+/// Where a car's middle goes when it turns from `heading` to `turned` about its rear axle,
+/// `rear` cells behind the middle (the bicycle model: the rear axle stays put).
+pub(crate) fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
+    pos - forward(heading) * rear + forward(turned) * rear
+}
+
 /// Whether two car footprints (position, heading, half size) overlap.
 fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let reach = a.2.y + b.2.y;
@@ -130,7 +137,7 @@ fn drive(
     defs: Res<Defs>,
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
-    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>), Without<Sinking>>,
+    mut cars: Query<(Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>), Without<Sinking>>,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
 ) {
@@ -138,14 +145,14 @@ fn drive(
     // where everyone was at the start of the frame, for car-to-car bumps
     let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
-        cars.iter().map(|(e, c, _, d, police)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
+        cars.iter().map(|(e, c, _, d, police, _)| (e, c.pos.xz(), c.heading, c.half, c.vel, police, ram_speed(d))).collect();
     let grid = crate::grid::Grid::new(others.iter().map(|o| o.1));
     // two cars touch only with their middles less than their half lengths apart
     let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
-    for (e, mut c, mut t, d, police) in &mut cars {
+    for (e, mut c, mut t, d, police, lamps) in &mut cars {
         // far off: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
@@ -168,6 +175,15 @@ fn drive(
         } else if throttle < 0.0 {
             speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
         }
+        if let Some(mut l) = lamps {
+            use crate::car_lights::Indicate;
+            let brake = throttle < 0.0 && speed > 0.1;
+            // indicators: steering hard into a turn
+            let indicate = if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
+            if l.brake != brake || l.indicate != indicate {
+                (l.brake, l.indicate) = (brake, indicate);
+            }
+        }
         speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
         let grip = if key(HANDBRAKE_KEY) > 0.0 { h.handbrake_grip } else { h.grip };
         slide *= (-grip * dt).exp();
@@ -183,8 +199,7 @@ fn drive(
         if driven && steer == 0.0 && map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, h.height, h.step).is_some_and(|s| s.drivable()) {
             heading = align(heading, h.align_angle, 1.0 - (-h.align * speed.abs() * dt).exp());
         }
-        let rear = c.pos.xz() - fwd * h.wheelbase / 2.0;
-        let centre = rear + forward(heading) * h.wheelbase / 2.0;
+        let centre = pivot(c.pos.xz(), c.heading, heading, h.rear_axle);
         let vel = forward(heading) * speed + right(heading) * slide;
         let next = centre + vel * dt;
 
@@ -314,7 +329,7 @@ mod app_tests {
     use std::time::Duration;
 
     /// 6 x 20 cells of `surface`, maybe an object at (1.5, 13), and a car at (1.5, 15) heading
-    /// `heading` at 3 cells/s with nobody pressing anything; its heading, position and crash
+    /// `heading` at top speed with nobody pressing anything; its heading, position and crash
     /// (`impact`) after `frames` frames.
     fn run(surface: Surface, object: Option<&str>, driven: bool, heading: f32, frames: u32) -> (f32, Vec3, f32) {
         let mut map = Map::default();
@@ -353,21 +368,21 @@ mod app_tests {
     #[test]
     fn not_steering_on_a_road_lines_up() {
         let small = 10f32.to_radians();
-        assert!(run(Surface::Road, None, true, small, 120).0.abs() < 0.01, "10 degrees off: back in line");
+        assert!(run(Surface::Road, None, true, small, 240).0.abs() < 0.01, "10 degrees off: back in line");
         let turned = 40f32.to_radians();
-        assert_eq!(run(Surface::Road, None, true, turned, 120).0, turned, "40 degrees: a real turn, kept");
-        assert_eq!(run(Surface::Ground, None, true, small, 120).0, small, "off-road: free");
-        assert_eq!(run(Surface::Road, None, false, small, 120).0, small, "AI cars: not aligned");
+        assert_eq!(run(Surface::Road, None, true, turned, 240).0, turned, "40 degrees: a real turn, kept");
+        assert_eq!(run(Surface::Ground, None, true, small, 240).0, small, "off-road: free");
+        assert_eq!(run(Surface::Road, None, false, small, 240).0, small, "AI cars: not aligned");
     }
 
     #[test]
     fn cars_drive_past_lamp_posts() {
         for lamp in ["street_light", "street_light_double"] {
-            let (_, pos, impact) = run(Surface::Road, Some(lamp), false, 0.0, 90);
+            let (_, pos, impact) = run(Surface::Road, Some(lamp), false, 0.0, 180);
             assert!(pos.z < 12.5 && impact == 0.0, "{lamp}: driven past, no crash ({}, {impact})", pos.z);
         }
         // a pole as thin still stops a car
-        let (_, pos, impact) = run(Surface::Road, Some("phone_pole"), false, 0.0, 90);
+        let (_, pos, impact) = run(Surface::Road, Some("phone_pole"), false, 0.0, 180);
         assert!(pos.z > 13.0 && impact > 0.0, "phone pole: hit ({}, {impact})", pos.z);
     }
 
