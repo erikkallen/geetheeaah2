@@ -462,6 +462,7 @@ fn stand_up(mut list: ResMut<KnockedOver>, mut map: ResMut<MapRes>, mut sprites:
             }
         }
     }
+    map.map.objects_changed(); // ground_at's object index
 }
 
 #[cfg(test)]

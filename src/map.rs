@@ -8,7 +8,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::math::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::RwLock;
 
 /// Tileset is a square grid of ATLAS_TILES x ATLAS_TILES tiles.
 // ponytail: fixed atlas layout, put it in the map file when tilesets differ
@@ -264,6 +265,48 @@ pub struct Map {
     /// Painted parking bays (parking.rs draws them; parked cars stand in them).
     #[serde(default)]
     pub parking: Vec<ParkingSpace>,
+    /// Indices of the objects with a blocking radius by every cell (x, z) their circle reaches,
+    /// for `ground_at`, tagged with the number of objects. Rebuilt by itself when `objects` grows or
+    /// shrinks; after changing an object in place, call `objects_changed`.
+    #[serde(skip)]
+    pub blocking: Cached<(usize, HashMap<(i32, i32), Vec<u32>>)>,
+    /// The box around every block, for `raycast`; rebuilt by itself when blocks come or go
+    /// (`objects_changed` renews it too).
+    #[serde(skip)]
+    pub bounds: Cached<((usize, [i32; 3], [i32; 3]), (IVec3, IVec3))>,
+}
+
+/// A value worked out from the map and kept until it is out of date. Copies start empty.
+#[derive(Default)]
+pub struct Cached<T>(RwLock<Option<T>>);
+
+impl<T> Clone for Cached<T> {
+    fn clone(&self) -> Self {
+        Cached(RwLock::new(None))
+    }
+}
+impl<T> PartialEq for Cached<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl<T> std::fmt::Debug for Cached<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Cached")
+    }
+}
+
+fn index_objects(objects: &[Object]) -> HashMap<(i32, i32), Vec<u32>> {
+    let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+    for (i, o) in objects.iter().enumerate().filter(|(_, o)| o.radius > 0.0) {
+        let (x, z, r) = (o.pos[0], o.pos[2], o.radius);
+        for cx in (x - r).floor() as i32..=(x + r).floor() as i32 {
+            for cz in (z - r).floor() as i32..=(z + r).floor() as i32 {
+                cells.entry((cx, cz)).or_default().push(i as u32);
+            }
+        }
+    }
+    cells
 }
 
 impl Map {
@@ -275,6 +318,64 @@ impl Map {
     pub fn save(&self, path: &str) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, Default::default()).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
+    /// Call after changing an object of `objects` in place (adding or removing is noticed).
+    pub fn objects_changed(&mut self) {
+        *self.blocking.0.get_mut().unwrap() = None;
+        *self.bounds.0.get_mut().unwrap() = None;
+    }
+
+    /// Lowest and highest cell of any block; `None` for an empty map.
+    pub fn block_bounds(&self) -> Option<(IVec3, IVec3)> {
+        let (first, last) = (*self.blocks.first_key_value()?.0, *self.blocks.last_key_value()?.0);
+        let tag = (self.blocks.len(), first, last);
+        if let Some((t, b)) = &*self.bounds.0.read().unwrap()
+            && *t == tag
+        {
+            return Some(*b);
+        }
+        let b = self.blocks.keys().fold((IVec3::MAX, IVec3::MIN), |(lo, hi), &k| (lo.min(k.into()), hi.max(k.into())));
+        *self.bounds.0.write().unwrap() = Some((tag, b));
+        Some(b)
+    }
+
+    /// Whether a blocking object's radius covers (x, z) within `body` of height `y`.
+    fn in_object(&self, x: f32, y: f32, z: f32, body: f32) -> bool {
+        let hit = |cells: &HashMap<(i32, i32), Vec<u32>>| {
+            cells.get(&(x.floor() as i32, z.floor() as i32)).is_some_and(|list| {
+                list.iter().map(|&i| &self.objects[i as usize]).any(|o| {
+                    (o.pos[1] - y).abs() < body && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius
+                })
+            })
+        };
+        if let Some((n, cells)) = &*self.blocking.0.read().unwrap()
+            && *n == self.objects.len()
+        {
+            return hit(cells);
+        }
+        let mut index = self.blocking.0.write().unwrap();
+        let fresh = index.get_or_insert_with(|| (self.objects.len(), index_objects(&self.objects)));
+        if fresh.0 != self.objects.len() {
+            *fresh = (self.objects.len(), index_objects(&self.objects));
+        }
+        hit(&fresh.1)
+    }
+
+    /// This map repeated `n` x `n` times side by side, east and south (bigger test maps).
+    pub fn tiled(&self, n: i32) -> Map {
+        let (min, max) = self.blocks.keys().fold((IVec3::MAX, IVec3::MIN), |(lo, hi), &k| (lo.min(k.into()), hi.max(k.into())));
+        let size = max - min + IVec3::ONE;
+        let mut big = Map::default();
+        for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
+            let (dx, dz) = (i * size.x, j * size.z);
+            let shift = |p: [f32; 3]| [p[0] + dx as f32, p[1], p[2] + dz as f32];
+            big.blocks.extend(self.blocks.iter().map(|(&[x, y, z], &b)| ([x + dx, y, z + dz], b)));
+            big.cars.extend(self.cars.iter().map(|c| CarSpawn { pos: shift(c.pos), ..c.clone() }));
+            big.objects.extend(self.objects.iter().map(|o| Object { pos: shift(o.pos), ..o.clone() }));
+            big.parking.extend(self.parking.iter().map(|b| ParkingSpace { pos: shift(b.pos), ..b.clone() }));
+        }
+        big
     }
 
     /// Move the top corner of the block at `cell` that sits on grid point `vertex` (x, z) by
@@ -338,13 +439,7 @@ impl Map {
     }
 
     fn floor_block(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<(f32, &Block)> {
-        // ponytail: every object checked for every point; bucket them by cell if maps get busy
-        let in_object = self.objects.iter().any(|o| {
-            o.radius > 0.0
-                && (o.pos[1] - y).abs() < body
-                && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius
-        });
-        if in_object {
+        if self.in_object(x, y, z, body) {
             return None;
         }
         let (cx, cz) = (x.floor() as i32, z.floor() as i32);
@@ -460,7 +555,14 @@ pub fn raycast(map: &Map, origin: Vec3, dir: Vec3, max_level: Option<i32>) -> Op
     let (mut tx, dx) = axis(origin.x, dir.x, cell.x);
     let (mut ty, dy) = axis(origin.y, dir.y, cell.y);
     let (mut tz, dz) = axis(origin.z, dir.z, cell.z);
+    let (lo, hi) = map.block_bounds()?;
+    // tall blocks reach up into the levels above them
+    let hi = hi + IVec3::Y * MAX_LEVELS as i32;
     for _ in 0..1024 {
+        // past the blocks and moving on away from them: nothing more to hit
+        if (0..3).any(|a| (cell[a] < lo[a] && step[a] <= 0) || (cell[a] > hi[a] && step[a] >= 0)) {
+            return None;
+        }
         // this cell's block, and blocks below tall enough to reach up into this cell
         for k in 0..MAX_LEVELS as i32 {
             let below = cell - IVec3::Y * k;
@@ -591,11 +693,39 @@ fn clip_y(poly: &[(f32, f32)], limit: f32, keep_above: bool) -> Vec<(f32, f32)> 
     out
 }
 
-/// One mesh of the blocks `keep` accepts (by their [x, level, z]).
-// ponytail: whole-map rebuild, no hidden-face culling; split into chunks when maps get big
-pub fn build_mesh(map: &Map, keep: impl Fn(&[i32; 3]) -> bool) -> Mesh {
+/// The map is drawn as one mesh per column of CHUNK x CHUNK cells (all levels), so an edit
+/// rebuilds only its chunks and the renderer skips the chunks out of view.
+pub const CHUNK: i32 = 16;
+
+/// The chunk (x, z) holding cell column (x, z).
+pub fn chunk_of(x: i32, z: i32) -> (i32, i32) {
+    (x.div_euclid(CHUNK), z.div_euclid(CHUNK))
+}
+
+/// The cells of the map's blocks in `chunk`.
+pub fn chunk_cells(map: &Map, chunk: (i32, i32)) -> impl Iterator<Item = &[i32; 3]> {
+    let (x0, z0) = (chunk.0 * CHUNK, chunk.1 * CHUNK);
+    map.blocks.range([x0, i32::MIN, i32::MIN]..[x0 + CHUNK, i32::MIN, i32::MIN]).map(|(k, _)| k).filter(move |k| (z0..z0 + CHUNK).contains(&k[2]))
+}
+
+/// Cells whose block differs between `old` and `new` (added, removed or changed).
+pub fn changed_cells(old: &BTreeMap<[i32; 3], Block>, new: &BTreeMap<[i32; 3], Block>) -> Vec<[i32; 3]> {
+    let changed = new.iter().filter(|(k, b)| old.get(*k) != Some(b)).map(|(k, _)| *k);
+    changed.chain(old.keys().filter(|k| !new.contains_key(*k)).copied()).collect()
+}
+
+/// Chunks whose mesh may change when these cells change: their own, and a side neighbour's
+/// (a block hides the faces of the blocks next to it).
+pub fn chunks_touched(cells: impl IntoIterator<Item = [i32; 3]>) -> BTreeSet<(i32, i32)> {
+    cells.into_iter().flat_map(|[x, _, z]| [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| chunk_of(x + dx, z + dz))).collect()
+}
+
+/// One mesh of the blocks at `cells` that `keep` accepts (by their [x, level, z]); `keep` also
+/// says which neighbours are in the same mesh, to hide the faces pressed against them.
+pub fn build_mesh<'a>(map: &Map, cells: impl IntoIterator<Item = &'a [i32; 3]>, keep: impl Fn(&[i32; 3]) -> bool) -> Mesh {
     let mut m = MeshData::default();
-    for (&[x, y, z], b) in &map.blocks {
+    for &[x, y, z] in cells {
+        let Some(b) = map.blocks.get(&[x, y, z]) else { continue };
         if !keep(&[x, y, z]) {
             continue;
         }
@@ -655,7 +785,7 @@ mod tests {
         map.blocks.insert([0, 0, 0], block(full()));
         map.blocks.insert([0, 1, 0], block(full()));
         map.blocks.insert([1, 0, 0], block(Block::ramp(Dir::East))); // not a full box
-        let tris = |keep: &dyn Fn(&[i32; 3]) -> bool| build_mesh(&map, keep).indices().unwrap().len() / 3;
+        let tris = |keep: &dyn Fn(&[i32; 3]) -> bool| build_mesh(&map, map.blocks.keys(), keep).indices().unwrap().len() / 3;
         // lower box: top hidden by the box above; its east side is not hidden by the ramp
         // 3 + 4 sides... lower: 0 top + 4 sides, upper: top + 4 sides, ramp: top + 3 walls
         assert_eq!(tris(&|_| true), (4 * 2) + (2 + 4 * 2) + (2 + 3 * 2));
@@ -716,6 +846,22 @@ mod tests {
         let east = raycast(&map, Vec3::new(-5.0, 0.5, 0.5), Vec3::new(1.0, 0.0, 0.05).normalize(), None).unwrap();
         assert_eq!((east.cell, east.face()), (IVec3::ZERO, Some(Dir::West.face())));
         assert_eq!(raycast(&map, Vec3::new(5.5, 10.0, 0.5), Vec3::NEG_Y, None), None);
+    }
+
+    #[test]
+    fn raycast_stops_past_the_blocks() {
+        let mut map = Map::default();
+        assert_eq!(raycast(&map, Vec3::new(0.5, 10.0, 0.5), Vec3::NEG_Y, None), None, "empty map");
+        map.blocks.insert([0, 0, 0], block(full()));
+        // from far outside, heading in: still found
+        let hit = raycast(&map, Vec3::new(-500.0, 0.5, 0.5), Vec3::X, None).unwrap();
+        assert_eq!(hit.cell, IVec3::ZERO);
+        // a block added far away moves the bounds
+        map.blocks.insert([900, 0, 0], block(full()));
+        assert_eq!(raycast(&map, Vec3::new(1.5, 0.5, 0.5), Vec3::X, None).unwrap().cell, IVec3::new(900, 0, 0));
+        // a tall block is hit from above its own level
+        map.blocks.insert([0, 0, 5], block([4 * FULL; 4]));
+        assert_eq!(raycast(&map, Vec3::new(-3.0, 3.5, 5.5), Vec3::X, None).unwrap().cell, IVec3::new(0, 0, 5));
     }
 
     #[test]
@@ -839,6 +985,7 @@ mod tests {
         assert_eq!(map.ground_at(0.55, 1.0, 0.5, 0.4, 0.3), None, "trunk");
         assert_eq!(map.ground_at(0.75, 1.0, 0.5, 0.4, 0.3), Some(1.0), "under the canopy");
         map.objects[0] = tree(0.0);
+        map.objects_changed();
         assert_eq!(map.ground_at(0.5, 1.0, 0.5, 0.4, 0.3), Some(1.0), "radius 0: walk through");
     }
 
@@ -899,5 +1046,125 @@ mod tests {
         map.blocks.insert([1, 2, -3], block([1, 2, 3, 4]));
         let text = ron::to_string(&map).unwrap();
         assert_eq!(ron::from_str::<Map>(&text).unwrap(), map);
+    }
+
+    #[test]
+    fn object_index_matches_a_scan() {
+        let map = Map::load("assets/map.ron").unwrap().tiled(2);
+        let scan = |x: f32, y: f32, z: f32| {
+            map.objects.iter().any(|o| o.radius > 0.0 && (o.pos[1] - y).abs() < 0.4 && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius)
+        };
+        let mut hits = 0;
+        // every object's centre and points around it, plus a coarse grid
+        let points = map.objects.iter().flat_map(|o| {
+            let r = o.radius + 0.02;
+            [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r), (r * 0.7, r * 0.7), (o.radius * 0.99, 0.0)].map(|(dx, dz)| Vec3::new(o.pos[0] + dx, o.pos[1], o.pos[2] + dz))
+        });
+        for p in points.chain((0..400).map(|i| Vec3::new(i as f32 * 0.27, 1.0, i as f32 * 0.23))) {
+            assert_eq!(map.in_object(p.x, p.y, p.z, 0.4), scan(p.x, p.y, p.z), "at {p}");
+            hits += scan(p.x, p.y, p.z) as usize;
+        }
+        assert!(hits > 1000, "the test points hit objects: {hits}");
+    }
+
+    #[test]
+    fn object_index_follows_changes() {
+        let mut map = Map::default();
+        let post = |x: f32| Object { pos: [x, 1.0, 0.5], angle: 0.0, sprite: "post".into(), size: [0.2, 0.2], lift: 0.0, radius: 0.1, trunk: 0.0 };
+        assert!(!map.in_object(0.5, 1.0, 0.5, 0.4));
+        map.objects.push(post(0.5));
+        assert!(map.in_object(0.5, 1.0, 0.5, 0.4), "added");
+        map.objects[0] = post(3.5);
+        map.objects_changed();
+        assert!(!map.in_object(0.5, 1.0, 0.5, 0.4) && map.in_object(3.5, 1.0, 0.5, 0.4), "moved");
+        // a post on a cell corner reaches into all four cells
+        map.objects[0] = post(4.0);
+        map.objects_changed();
+        assert!(map.in_object(3.95, 1.0, 0.5, 0.4) && map.in_object(4.05, 1.0, 0.5, 0.4));
+        // knocked over (crash damage): no longer in the way, then standing again after play
+        map.objects[0].radius = 0.0;
+        map.objects_changed();
+        assert!(!map.in_object(4.0, 1.0, 0.5, 0.4), "knocked over");
+        map.objects[0].radius = 0.1;
+        map.objects_changed();
+        assert!(map.in_object(4.05, 1.0, 0.5, 0.4), "stands again");
+        map.objects.clear();
+        assert!(!map.in_object(4.0, 1.0, 0.5, 0.4), "removed");
+    }
+
+    #[test]
+    fn chunks_add_up_to_the_whole_mesh() {
+        let map = Map::load("assets/map.ron").unwrap();
+        let tris = |m: &Mesh| m.indices().map_or(0, |i| i.len() / 3);
+        let keep = |k: &[i32; 3]| k[1] != 2; // a gap, so faces next to hidden blocks show
+        let chunks: BTreeSet<_> = map.blocks.keys().map(|k| chunk_of(k[0], k[2])).collect();
+        assert!(chunks.len() > 4);
+        let total: usize = chunks.iter().map(|&c| tris(&build_mesh(&map, chunk_cells(&map, c), keep))).sum();
+        assert_eq!(total, tris(&build_mesh(&map, map.blocks.keys(), keep)));
+        let cells: usize = chunks.iter().map(|&c| chunk_cells(&map, c).count()).sum();
+        assert_eq!(cells, map.blocks.len(), "every block in exactly one chunk");
+    }
+
+    #[test]
+    fn chunk_bookkeeping() {
+        assert_eq!(chunk_of(0, 0), (0, 0));
+        assert_eq!(chunk_of(CHUNK - 1, CHUNK), (0, 1));
+        assert_eq!(chunk_of(-1, -CHUNK), (-1, -1));
+        // a cell in the middle of a chunk touches only that chunk; on its edge, the neighbour too
+        assert_eq!(chunks_touched([[5, 3, 5]]), [(0, 0)].into());
+        assert_eq!(chunks_touched([[0, 0, CHUNK - 1]]), [(-1, 0), (0, 0), (0, 1)].into());
+        let mut old = BTreeMap::new();
+        old.insert([1, 0, 1], block(full()));
+        old.insert([2, 0, 1], block(full()));
+        let mut new = old.clone();
+        new.remove(&[1, 0, 1]);
+        new.get_mut(&[2, 0, 1]).unwrap().surface = Surface::Road;
+        new.insert([3, 0, 1], block(full()));
+        let mut changed = changed_cells(&old, &new);
+        changed.sort();
+        assert_eq!(changed, vec![[1, 0, 1], [2, 0, 1], [3, 0, 1]]);
+        assert!(changed_cells(&new, &new).is_empty());
+    }
+
+    /// CPU cost of the map work, on the island and on it tiled 2x2:
+    /// `cargo test --release timings -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn timings() {
+        let island = Map::load("assets/map.ron").unwrap();
+        for (name, map) in [("island", island.tiled(1)), ("4x", island.tiled(2))] {
+            let t = std::time::Instant::now();
+            let whole = build_mesh(&map, map.blocks.keys(), |_| true);
+            let whole_ms = t.elapsed().as_secs_f32() * 1000.0;
+            let t = std::time::Instant::now();
+            let one = build_mesh(&map, chunk_cells(&map, chunk_of(20, 20)), |_| true);
+            let chunk_ms = t.elapsed().as_secs_f32() * 1000.0;
+            let t = std::time::Instant::now();
+            let n = 20000;
+            let mut found = 0;
+            for i in 0..n {
+                let (x, z) = (5.0 + (i % 997) as f32 * 0.05, 5.0 + (i % 991) as f32 * 0.045);
+                found += map.ground_at(x, 1.0, z, 0.4, 0.3).is_some() as usize;
+            }
+            let ground_us = t.elapsed().as_secs_f32() * 1e6 / n as f32;
+            // what each ground_at point cost before the index: a scan of every object
+            let t = std::time::Instant::now();
+            let mut scanned = 0;
+            for i in 0..n {
+                let (x, z) = (5.0 + (i % 997) as f32 * 0.05, 5.0 + (i % 991) as f32 * 0.045);
+                scanned += map.objects.iter().any(|o| o.radius > 0.0 && (o.pos[1] - 1.0).abs() < 0.4 && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius) as usize;
+            }
+            let scan_us = t.elapsed().as_secs_f32() * 1e6 / n as f32;
+            let t = std::time::Instant::now();
+            for i in 0..1000 {
+                let o = Vec3::new(5.0 + (i % 40) as f32, 1.5, 5.0 + (i % 37) as f32);
+                raycast(&map, o, Vec3::new(1.0, 0.0, 0.3).normalize(), None);
+            }
+            let ray_us = t.elapsed().as_secs_f32() * 1000.0;
+            println!(
+                "{name}: {} blocks, whole mesh {} tris in {whole_ms:.1} ms, one chunk {} tris in {chunk_ms:.2} ms, ground_at {ground_us:.2} us ({found} found; the object scan alone was {scan_us:.2} us, {scanned} hits), raycast {ray_us:.2} us",
+                map.blocks.len(), whole.indices().unwrap().len() / 3, one.indices().unwrap().len() / 3
+            );
+        }
     }
 }

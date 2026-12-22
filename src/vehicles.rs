@@ -161,6 +161,9 @@ fn drive(
                 knocked.write(Knocked { object: i, radius: o.radius, vel });
                 o.radius = 0.0;
             }
+            if !knock.is_empty() {
+                map.map.objects_changed(); // ground_at's object index, this frame
+            }
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
             let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
