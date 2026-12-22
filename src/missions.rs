@@ -123,6 +123,11 @@ pub enum Wait {
     Stop { at: Vec3, radius: f32 },
     /// Stop the mission's car within `radius` of one of `people`; they get in.
     PickUp { people: Vec<Entity>, radius: f32 },
+    /// `wait_enter`: drive the mission's car, that one car and no other.
+    Enter,
+    /// Hand something to one of `people`: on foot within `radius` of them, or stopped beside
+    /// them in any car. They stop waiting.
+    HandOver { people: Vec<Entity>, radius: f32 },
 }
 
 /// What a car is worth to a steal wait, `None`: it doesn't count. `kind`: its vehicle kind,
@@ -194,7 +199,7 @@ pub struct Seen {
     pub arrived: bool,
     /// One of the people to pick up is dead or gone.
     pub person_lost: bool,
-    /// The one of them the mission's car stopped by (pick up).
+    /// The one of them the mission's car stopped by (pick up), or the player reached (hand over).
     pub picked: Option<usize>,
     /// The mission's car's crashes so far (damage.rs).
     pub crashes: u32,
@@ -212,7 +217,7 @@ pub enum Reply {
     Car(Entity, u32),
     /// What the delivered car was worth.
     Value(u32),
-    /// Which one was picked up (`None`: one of them died first).
+    /// Which one was picked up or handed to (`None`: one of them died first).
     Aboard(Option<usize>),
     /// The frame's seconds.
     Seconds(f32),
@@ -254,10 +259,15 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
             run.car = Some((e, value));
             Reply::Car(e, value)
         }),
-        Wait::Deliver { .. } => seen.arrived.then(|| run.car.take()).flatten().map(|(_, value)| Reply::Value(value)),
+        Wait::Deliver { .. } => seen.arrived.then(|| run.car.take()).flatten().map(|(_, value)| {
+            run.stay_in_car = None; // the garage has the car now
+            Reply::Value(value)
+        }),
         Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Nothing),
         Wait::Wanted(level) => (seen.wanted <= *level).then_some(Reply::Nothing),
-        Wait::PickUp { .. } if seen.person_lost => Some(Reply::Aboard(None)),
+        Wait::Enter => seen.in_car.then_some(Reply::Nothing),
+        Wait::PickUp { .. } | Wait::HandOver { .. } if seen.person_lost => Some(Reply::Aboard(None)),
+        Wait::HandOver { .. } => seen.picked.map(|i| Reply::Aboard(Some(i))),
         Wait::PickUp { .. } => seen.picked.map(|i| {
             run.passengers += 1;
             Reply::Aboard(Some(i))
@@ -283,6 +293,9 @@ pub struct Missions {
     pub run: Option<Run>,
     /// The phone last answered: it can't ring for you again until you've walked away from it.
     answered: Option<Vec3>,
+    /// The chain whose mission was passed last: the phone rings for the next chain first, so
+    /// the stories take turns.
+    pub last: Option<usize>,
 }
 
 impl Missions {
@@ -290,12 +303,14 @@ impl Missions {
         Missions { done: vec![0; chains.len()], chains, ..default() }
     }
 
-    /// The first chain with a mission waiting, and that mission.
+    /// The chain with a mission waiting, and that mission: the first after the chain passed
+    /// last (taking turns), else the first.
     pub fn waiting(&self) -> Option<(usize, usize)> {
         if self.run.is_some() {
             return None;
         }
-        (0..self.chains.len()).find(|&c| self.done[c] < self.chains[c].missions.len()).map(|c| (c, self.done[c]))
+        let (n, from) = (self.chains.len(), self.last.map_or(0, |l| l + 1));
+        (0..n).map(|i| (from + i) % n).find(|&c| self.done[c] < self.chains[c].missions.len()).map(|c| (c, self.done[c]))
     }
 
     /// Plays the side job `script` (no chain's), with `car` as the mission's car.
@@ -337,6 +352,17 @@ pub struct Waiting {
     wave: Entity,
 }
 
+/// `mark(handle)`: a pulsing ring on the ground round this car or person, while a mission is on.
+#[derive(Component)]
+pub struct Mark(pub Entity);
+
+/// The marks' mesh and material, made once.
+#[derive(Resource, Default)]
+struct MarkLook {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
+
 /// A person a script spawned lying hurt (`spawn_patient`): down until no mission is on.
 #[derive(Component)]
 pub struct Patient;
@@ -373,6 +399,7 @@ impl Plugin for MissionsPlugin {
             .insert_resource(scripts)
             .init_resource::<Guidance>()
             .init_resource::<Phones>()
+            .init_resource::<MarkLook>()
             .add_systems(OnEnter(AppState::Play), spawn_rings)
             .add_systems(OnExit(AppState::Play), |mut m: ResMut<Missions>, mut g: ResMut<Guidance>| {
                 (m.run, m.answered) = (None, None);
@@ -380,11 +407,20 @@ impl Plugin for MissionsPlugin {
             })
             .add_systems(Update, (hold_waiting, release_patients).in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
-            .add_systems(Update, ring.in_set(Stage::Presentation));
+            .add_systems(Update, (ring, follow_marks).in_set(Stage::Presentation));
     }
 }
 
-fn spawn_rings(mut commands: Commands, map: Res<MapRes>, mut phones: ResMut<Phones>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn spawn_rings(
+    mut commands: Commands,
+    map: Res<MapRes>,
+    mut phones: ResMut<Phones>,
+    mut mark: ResMut<MarkLook>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    mark.mesh = meshes.add(Annulus::new(0.36, 0.42));
+    mark.material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.7), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
     phones.0 = map.map.objects.iter().filter(|o| PHONES.contains(&o.sprite.as_str())).map(|o| Vec3::from(o.pos)).collect();
     let mesh = meshes.add(Annulus::new(0.1, 0.14));
     let material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.9, 0.2), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
@@ -409,6 +445,28 @@ fn ring(time: Res<Time<Real>>, missions: Res<Missions>, mut rings: Query<(&mut T
     for (mut t, mut v) in &mut rings {
         *v = if on { Visibility::Inherited } else { Visibility::Hidden };
         t.scale = Vec3::splat(pulse);
+    }
+}
+
+/// Marks sit on the ground under what they mark, pulsing; they go with it, or once no mission
+/// is on.
+fn follow_marks(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    missions: Res<Missions>,
+    mut marks: Query<(Entity, &Mark, &mut Transform)>,
+    cars: Query<&Car, Without<Wreck>>,
+    people: Query<&Pedestrian, Without<Dead>>,
+) {
+    let pulse = 1.0 + 0.15 * (time.elapsed_secs() * 4.0).sin();
+    for (e, m, mut t) in &mut marks {
+        let at = cars.get(m.0).map(|c| c.pos).or_else(|_| people.get(m.0).map(|p| p.pos));
+        match at {
+            Ok(at) if missions.run.is_some() => {
+                *t = Transform::from_translation(at + Vec3::Y * 0.02).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(pulse));
+            }
+            _ => commands.entity(e).despawn(),
+        }
     }
 }
 
@@ -487,6 +545,18 @@ fn nearest(from: Vec3, points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
     points.min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)))
 }
 
+/// One person, or a list of them (a wait on any of them returns the index of the one).
+fn people(lua: &Lua, what: Value) -> mlua::Result<Vec<Entity>> {
+    let people: Vec<Entity> = match what {
+        Value::Table(t) => t.sequence_values::<Ent>().map(|e| e.map(|e| e.0)).collect::<mlua::Result<_>>()?,
+        v => vec![Ent::from_lua(v, lua)?.0],
+    };
+    if people.is_empty() {
+        return Err(mlua::Error::runtime("whom? an empty list"));
+    }
+    Ok(people)
+}
+
 /// What a game function did.
 enum Called {
     Return(MultiValue),
@@ -514,6 +584,8 @@ struct Ctx<'w, 's> {
     materials: Res<'w, Assets<StandardMaterial>>,
     look: Res<'w, PlayerLook>,
     phones: Res<'w, Phones>,
+    mark_look: Res<'w, MarkLook>,
+    marks: Query<'w, 's, (Entity, &'static Mark)>,
     wanted: Res<'w, Wanted>,
     dialog: ResMut<'w, Dialog>,
     guidance: ResMut<'w, Guidance>,
@@ -581,6 +653,7 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
                 End::Passed(line) => {
                     if let Some(c) = run.chain {
                         missions.done[c] += 1;
+                        missions.last = Some(c);
                     }
                     Some((true, line.unwrap_or_else(|| cx.earned(&mut run))))
                 }
@@ -613,6 +686,23 @@ impl Ctx<'_, '_> {
         self.mission_car(run).is_some_and(|c| c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius)
     }
 
+    /// On foot within `radius` of `at`, or stopped there in any car.
+    fn beside(&self, at: Vec3, radius: f32) -> bool {
+        match self.driving.0.and_then(|e| self.cars.get(e).ok()) {
+            Some((_, c, ..)) => c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius,
+            None => self.player.1.pos.xz().distance(at.xz()) < radius,
+        }
+    }
+
+    /// Takes the marks off `of` (every mark: `None`).
+    fn unmark(&mut self, of: Option<Entity>) {
+        for (e, m) in &self.marks {
+            if of.is_none_or(|o| o == m.0) {
+                self.commands.entity(e).despawn();
+            }
+        }
+    }
+
     /// What `wait` cares about this frame.
     fn seen(&self, wait: &Wait, run: &Run, deaths: &[(Entity, Option<Entity>)], busted: bool) -> Seen {
         let (pe, at) = (self.player.0, self.at());
@@ -620,7 +710,7 @@ impl Ctx<'_, '_> {
         let (arrived, person_lost) = match *wait {
             Wait::Goto { at: p, radius } => (p.distance(at) < radius, false),
             Wait::Stop { at, radius } => (self.stopped_near(run, at, radius), false),
-            Wait::PickUp { ref people, .. } => (false, people.iter().any(|&p| !matches!(self.people.get(p), Ok((_, _, false, _))))),
+            Wait::PickUp { ref people, .. } | Wait::HandOver { ref people, .. } => (false, people.iter().any(|&p| !matches!(self.people.get(p), Ok((_, _, false, _))))),
             Wait::Deliver { at: place } => (
                 run.car.and_then(|(e, _)| self.cars.get(e).ok()).is_some_and(|(e, c, ..)| {
                     let on_garage = self.map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, c.handling.height, c.handling.step) == Some(Surface::Garage);
@@ -632,6 +722,7 @@ impl Ctx<'_, '_> {
         };
         let picked = match wait {
             Wait::PickUp { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.stopped_near(run, p.pos, *radius))),
+            Wait::HandOver { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.beside(p.pos, *radius))),
             _ => None,
         };
         let kills = match wait {
@@ -687,6 +778,17 @@ impl Ctx<'_, '_> {
                     self.commands.entity(person).try_despawn();
                 }
                 // 1-based, for the script's list
+                picked.map(|i| i + 1).into_lua_multi(lua)
+            }
+            (Wait::HandOver { people, .. }, Reply::Aboard(picked)) => {
+                // handed over: they're done waiting, and on their way
+                if let Some(person) = picked.map(|i| people[i]) {
+                    if let Ok((.., Some(w))) = self.people.get(person) {
+                        self.commands.entity(w.wave).try_despawn();
+                    }
+                    self.commands.entity(person).try_remove::<Waiting>();
+                    self.unmark(Some(person));
+                }
                 picked.map(|i| i + 1).into_lua_multi(lua)
             }
             (_, Reply::Seconds(dt)) => dt.into_lua_multi(lua),
@@ -774,6 +876,27 @@ impl Ctx<'_, '_> {
                 wait(Wait::Kill { target, count: count.unwrap_or(1) })
             }
             "wait_wanted" => wait(Wait::Wanted(lua.unpack_multi(args)?)),
+            "wait_enter" => {
+                // that car is the mission's car from now on: wrecked = failed, kept simulated
+                let car: Ent = lua.unpack_multi(args)?;
+                run.car = Some((car.0, 0));
+                wait(Wait::Enter)
+            }
+            "wait_hand_over" => {
+                let (what, radius): (Value, Option<f32>) = lua.unpack_multi(args)?;
+                wait(Wait::HandOver { people: people(lua, what)?, radius: radius.unwrap_or(1.0) })
+            }
+            "mark" => {
+                let Ent(on) = lua.unpack_multi(args)?;
+                let flat = Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+                self.commands.spawn((InPlay, Mark(on), Mesh3d(self.mark_look.mesh.clone()), MeshMaterial3d(self.mark_look.material.clone()), flat, NotShadowCaster));
+                none()
+            }
+            "unmark" => {
+                let of: Option<Ent> = lua.unpack_multi(args)?;
+                self.unmark(of.map(|e| e.0));
+                none()
+            }
             "wait_stop" | "wait_pick_up" => {
                 if run.car.is_none() {
                     return Err(mlua::Error::runtime("no mission car to stop"));
@@ -783,15 +906,7 @@ impl Ctx<'_, '_> {
                 if name == "wait_stop" {
                     wait(Wait::Stop { at: v3(lua.unpack(what)?), radius })
                 } else {
-                    // one person, or a list of them (any of them, the index picked is returned)
-                    let people: Vec<Entity> = match what {
-                        Value::Table(t) => t.sequence_values::<Ent>().map(|e| e.map(|e| e.0)).collect::<mlua::Result<_>>()?,
-                        v => vec![Ent::from_lua(v, lua)?.0],
-                    };
-                    if people.is_empty() {
-                        return Err(mlua::Error::runtime("pick up whom? an empty list"));
-                    }
-                    wait(Wait::PickUp { people, radius })
+                    wait(Wait::PickUp { people: people(lua, what)?, radius })
                 }
             }
             "objective" => {
@@ -868,7 +983,9 @@ impl Ctx<'_, '_> {
             "kerb_near" => {
                 let (from, min, max): (mlua::Vector, u32, u32) = lua.unpack_multi(args)?;
                 let map = &self.map.map;
-                let dist = crate::taxis::road_distances(map, crate::taxis::road_cell(v3(from)));
+                // from the road nearest `from` (the player may be on a sidewalk, at a phone)
+                let start = road_near(map, v3(from), 4).unwrap_or(v3(from));
+                let dist = crate::taxis::road_distances(map, crate::taxis::road_cell(start));
                 let Some((k, cells)) = crate::taxis::pick_kerb(&crate::taxis::kerbs(map), &dist, [min, max], &mut self.rng) else { return ret(Value::Nil) };
                 let road = k.road.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
                 ret(Value::Table(lua.create_table_from([("at", Value::Vector(vector(k.at))), ("road", Value::Vector(vector(road))), ("heading", k.heading.into_lua(lua)?), ("cells", cells.into_lua(lua)?)])?))
@@ -960,7 +1077,8 @@ impl Ctx<'_, '_> {
             Some(Wait::Deliver { .. }) if self.driving.0 != run.car.map(|c| c.0) => run.car.and_then(|(e, _)| follow(e)),
             Some(Wait::Deliver { at }) => *at,
             Some(Wait::Goto { at, .. } | Wait::Stop { at, .. }) => Some(*at),
-            Some(Wait::PickUp { people, .. }) => nearest(at, people.iter().filter_map(|&p| follow(p))),
+            Some(Wait::PickUp { people, .. } | Wait::HandOver { people, .. }) => nearest(at, people.iter().filter_map(|&p| follow(p))),
+            Some(Wait::Enter) => run.car.and_then(|(e, _)| follow(e)),
             _ => match run.target {
                 Some(Target::At(p)) => Some(p),
                 Some(Target::Follow(e)) => follow(e),
@@ -1017,8 +1135,9 @@ mod tests {
         assert_eq!(run.car, Some((car, 1500)));
         let deliver = Wait::Deliver { at: None };
         assert_eq!(play(&deliver, &mut run, &Seen::default(), 10), Progress::Going);
-        assert_eq!(play(&deliver, &mut run, &Seen { arrived: true, ..default() }, 1), Progress::Done(Reply::Value(1500)));
-        assert_eq!(run.car, None);
+        run.stay_in_car = Some("You left the car".into());
+        assert_eq!(play(&deliver, &mut run, &Seen { arrived: true, in_car: true, ..default() }, 1), Progress::Done(Reply::Value(1500)));
+        assert_eq!((run.car, run.stay_in_car.as_ref()), (None, None), "the garage has it: no car to stay in");
     }
 
     fn losing_the_car_fails() {
@@ -1093,6 +1212,32 @@ mod tests {
         assert_eq!(missions.waiting(), Some((0, 1)));
         missions.done[0] = 2;
         assert_eq!(missions.waiting(), None, "all done");
+        // two chains take turns: after a mission of one, the phone rings for the other
+        let mut missions = Missions::new(chains(["a_1_x", "a_2_y", "b_1_z", "b_2_w"].into_iter()));
+        assert_eq!(missions.waiting(), Some((0, 0)));
+        (missions.done[0], missions.last) = (1, Some(0));
+        assert_eq!(missions.waiting(), Some((1, 0)), "b's turn");
+        (missions.done[1], missions.last) = (1, Some(1));
+        assert_eq!(missions.waiting(), Some((0, 1)), "a's turn");
+        (missions.done[0], missions.last) = (2, Some(0));
+        assert_eq!(missions.waiting(), Some((1, 1)), "a is done: b");
+        (missions.done[1], missions.last) = (2, Some(1));
+        assert_eq!(missions.waiting(), None);
+    }
+
+    fn enter_one_car_and_hand_over() {
+        let car = entity();
+        // `wait_enter` makes it the mission's car at once: in it = done, wrecked first = failed
+        let mut run = Run { car: Some((car, 0)), ..default() };
+        assert_eq!(play(&Wait::Enter, &mut run, &Seen::default(), 10), Progress::Going);
+        assert_eq!(play(&Wait::Enter, &mut run, &Seen { in_car: true, ..default() }, 1), Progress::Done(Reply::Nothing));
+        assert_eq!(play(&Wait::Enter, &mut run, &Seen { car_lost: true, ..default() }, 1), Progress::Failed("The car was destroyed".into()));
+        let give = Wait::HandOver { people: vec![entity(), entity()], radius: 1.0 };
+        let mut run = Run::default();
+        assert_eq!(play(&give, &mut run, &Seen::default(), 10), Progress::Going);
+        assert_eq!(play(&give, &mut run, &Seen { picked: Some(0), ..default() }, 1), Progress::Done(Reply::Aboard(Some(0))));
+        assert_eq!(run.passengers, 0, "handed over, not aboard");
+        assert_eq!(play(&give, &mut run, &Seen { person_lost: true, ..default() }, 1), Progress::Done(Reply::Aboard(None)));
     }
 
     /// The rules above, in one test: each test costs start-up instructions (tools/test-times.sh).
@@ -1108,6 +1253,7 @@ mod tests {
         stops_and_pick_ups();
         crashes_cost_time();
         a_chain_rings_for_the_next_mission();
+        enter_one_car_and_hand_over();
     }
 }
 
@@ -1257,7 +1403,8 @@ mod app_tests {
     #[test]
     fn the_intro_call() {
         let mut game = Game::new(0, &[]);
-        assert_eq!(game.missions().chains, [Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into()] }]);
+        assert_eq!(game.missions().chains[0], Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into()] });
+        assert_eq!(game.missions().chains[1].name, "lola");
         assert!(game.guidance().phone && game.guidance().target.is_some_and(|t| t.distance(PHONE) < 0.5), "the arrow points to the ringing phone");
         let (who, said) = game.answer(KeyCode::KeyE);
         assert_eq!(who, "Jake");
@@ -1267,15 +1414,15 @@ mod app_tests {
         assert!(!keys.pressed(KeyCode::KeyE) && !keys.just_pressed(KeyCode::KeyE));
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
         assert_eq!((game.missions().done[0], game.on()), (1, None));
-        // the phone rings for the next one, but not while you're still standing at it
-        assert_eq!(game.missions().waiting(), Some((0, 1)));
+        // the phone rings for the next one (Lola's turn), but not while you're still standing at it
+        assert_eq!(game.missions().waiting(), Some((1, 0)));
         game.frames(30);
         assert_eq!(game.on(), None);
         game.walk_to(AWAY);
         game.frames(2);
         game.walk_to(PHONE);
         game.frames(2);
-        assert_eq!(game.on(), Some(("jake_2_cars", Some(&Wait::Dialog))), "back at the phone: the car mission");
+        assert_eq!(game.on(), Some(("lola_1_convertible", Some(&Wait::Dialog))), "back at the phone: Lola calls");
     }
 
     #[test]
@@ -1351,7 +1498,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting(), None, "the chain is done");
+        assert_eq!(game.missions().waiting().map(|w| w.0), Some(1), "Jake's chain is done, Lola's rings");
     }
 
     #[test]

@@ -60,6 +60,11 @@
       "text": "This car's alarm went off. If a cop sees it, you're wanted; if not, drive off quickly. A car you stole before is yours to get back into.",
       "keys": ""
     },
+    "mark": {
+      "title": "A marked job",
+      "text": "A pink ring marks the car or the person this job is about: only that one counts. To hand something over, walk up to the person or stop beside them in a car.",
+      "keys": ""
+    },
     "night": {
       "title": "Night falls",
       "text": "Street lights and windows come on and cars drive with their lights. The time is under your name; {time} jumps an hour ahead.",
