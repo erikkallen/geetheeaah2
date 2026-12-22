@@ -6,14 +6,17 @@ mod character;
 mod common;
 mod damage;
 mod defs;
+mod dialog;
 mod editor;
 mod events;
 mod garage;
 mod grid;
 mod graphics;
+mod guidance;
 mod hud;
 mod map;
 mod melee;
+mod missions;
 mod parking;
 mod pedestrians;
 mod pickups;
@@ -80,6 +83,12 @@ fn main() -> AppExit {
             pickups::PickupsPlugin,
             garage::GaragePlugin,
             character::CharacterPlugin,
+        ))
+        // (the tuple above is full)
+        .add_plugins((
+            missions::MissionsPlugin,
+            dialog::DialogPlugin,
+            guidance::GuidancePlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {

@@ -8,7 +8,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `test/fast-checks` (after the branches now in progress are merged; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
+- `perf/sim-chunks` (after `refactor/simple-traffic`; `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`): simulation chunks, so the cost stays flat however big the map gets. Only cars and pedestrians within a few map chunks (`map::CHUNK`) of the player run AI and physics. Further away they are frozen, or despawned and respawned near the player as they move, keeping traffic and crowd density around the player the same as now. Police chasing you and mission targets always stay active. Parked cars and map objects stay as they are. Check: `perf-big` and the island `perf` log how many cars and pedestrians are active, and play time no longer grows with map size; traffic and pedestrian scenarios still pass.
+
+- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
+
+## In progress
+
+- `test/fast-checks` (started early; skips the traffic and player-walking scenarios, which their own branches change; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
 - `refactor/simple-traffic` (`traffic.rs`, `parking.rs`, the patrol part of `police.rs`, the traffic scenarios): replace the traffic AI with a very simple tile-based one.
   - Lanes: every road tile has two lanes, the right-hand side in each direction. A car drives along its lane's centre line.
   - Junctions: a tile's `flow` (`Block::flow`, 0 = every neighbouring road) gives the exits. Entering a tile with more than one exit, the car picks one at random (straight, left or right; no U-turns) and follows a fixed arc into the new lane.
@@ -16,36 +22,19 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - No path planning, dodging or parking manoeuvres: AI cars never park; parked cars stay put as decoration (bays stay on the map).
   - Police: patrols follow the lanes like traffic; chasing or searching, they steer straight at the player or the last known spot as now.
   - Checks: `traffic` and `traffic-long` become short and reliable (well under a minute of real time): cars stay in their lane, take every kind of exit, and none stays stopped for long. Drop `parking-ai`. Aim for far less code than the current `traffic.rs` (1,215 lines).
-- `feat/drive-align` (`vehicles.rs`, with `fix/lamp-posts`): when you drive on a road tile and don't steer, the car eases back to the nearest of the four tile directions, but only within about 25 degrees, so a quick tap changes lane and a real turn at a junction isn't undone. Off-road you steer freely. AI cars aren't affected.
 - `fix/player-directions` (`player.rs`): walking goes back from turn-and-walk (A/D turn on the spot, W/S forward/back, `PERSON_TURN`) to moving by direction: W/A/S/D (and the arrows) move up/left/down/right on screen, diagonals too, and the player faces the way they move. Driving stays as it is. Check the scenarios that walk the player by key (punching, police-foot, outrun-foot, catch, weapon-bar, stamina) and update them.
-- `fix/lamp-posts` (`vehicles.rs`; with `feat/drive-align`): cars don't hit lamp posts (`street_light`, `street_light_double` in `objects.json`): they no longer bump, stop or take crash damage on them. People still walk around them and bullets still stop at them.
 - `fix/dumpster-height` (`assets/defs/decorations.json`, maybe `sprite.rs`): dumpsters stand far too high (`lift` 0.15 with `size` 0.36), so their shadows land far away from them. Put them on the ground at a sensible size, then check the other decorations and objects for the same problem (lift too big for their size, shadow far off).
-- `perf/sim-chunks` (after `refactor/simple-traffic`; `traffic.rs`, `vehicles.rs`, `pedestrians.rs`, `police.rs`): simulation chunks, so the cost stays flat however big the map gets. Only cars and pedestrians within a few map chunks (`map::CHUNK`) of the player run AI and physics. Further away they are frozen, or despawned and respawned near the player as they move, keeping traffic and crowd density around the player the same as now. Police chasing you and mission targets always stay active. Parked cars and map objects stay as they are. Check: `perf-big` and the island `perf` log how many cars and pedestrians are active, and play time no longer grows with map size; traffic and pedestrian scenarios still pass.
-
+- `feat/drive-align` (`vehicles.rs`, with `fix/lamp-posts`): when you drive on a road tile and don't steer, the car eases back to the nearest of the four tile directions, but only within about 25 degrees, so a quick tap changes lane and a real turn at a junction isn't undone. Off-road you steer freely. AI cars aren't affected.
+- `fix/lamp-posts` (`vehicles.rs`; with `feat/drive-align`): cars don't hit lamp posts (`street_light`, `street_light_double` in `objects.json`): they no longer bump, stop or take crash damage on them. People still walk around them and bullets still stop at them.
 - `feat/hospital-gunshop` (after `feat/missions`): a hospital and a gun shop on the map, each with a menu like the garage's (walk in, choose, buy).
   - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
   - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
-- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 - `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
-
-## In progress
-
-- `feat/building-looks` (with or after `feat/map-expansion`; textures and `tools/gen_map.py`):
-  - Wall variety: more wall textures (colours, window styles, shop fronts, ground floors that differ from upper floors) so buildings don't all look alike.
-  - Roofs: a border or parapet around every roof edge, a few roof types (gravel, tar, tiles for houses), and the 8-bit versions of all of them.
-- `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
-  - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
-  - Phones: phone booths and phone poles on the map ring when a mission is waiting: a ringing indicator above them, and a marker on the HUD arrow. Walking up to a ringing phone opens the dialog.
-  - Dialog: a bevy_ui dialog box with the speaker's name and lines, advanced with Enter or E, which pauses play while open.
-  - Guidance: an arrow at the edge of the screen pointing to the current target (car, garage, person), plus an objective line in the HUD.
-  - Example chain, from Jake, a loan shark. The player is called Sam for now.
-    1. Intro call: Sam owes Jake a favour because of the $500,000 Sam owes him. To pay part of it back, Sam has to steal expensive cars.
-    2. Steal a car: the mission picks an expensive car (sports or an upgraded one) and a garage. The arrow guides Sam to the car, then to the garage. Delivering it pays $1,000–2,000, depending on the car.
-    3. Kill a cop and get away with it: the wanted level has to drop back to 0 without dying. Dying fails the mission.
-  - Check: scenarios that play each example mission through by script, plus a failure case.
 
 ## Done
 
+- `feat/missions`: phones ring when a mission waits; walk up to answer; dialog box (pauses play); objective line, target arrow, MISSION PASSED/FAILED; missions as JSON chains (`assets/missions/jake.json`: intro, steal and deliver a car, kill a cop and lose the police); tested headless in `cargo test`.
+- `feat/building-looks`: 13 wall looks (7 city styles, shop fronts on ~60% of city ground floors, 3 house colours), 6 roof types, parapets and eaves on every roof edge; atlas 16x16; city layout unchanged.
 - `feat/map-expansion`: a mainland ring around the island (145x145 cells) with farms, suburbs (150 houses) and industry (warehouses, containers, cranes, platforms with ramps and a walkway), 4 bridges; `map-areas` scenario; `src/grid.rs` car grid makes traffic, bumps and walkers near-linear (perf-big 177 -> 17-40 ms).
 - `feat/weapon-bar`: fists plus every gun you pick up; 1-9, Z/X or the mouse wheel; HUD bar top right with the ammo of the gun in hand; a fist icon.
 - `feat/character`: character screen on the first play of a session (body, skin, hair, shirt, cap, name; Skip = default Sam); the player sprite is tinted from `PlayerLook`.
@@ -80,6 +69,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Builds are slow (about a minute after one change, minutes under load): debug info on, default linker, Bevy linked statically. Try `debug = "line-tables-only"`, lld, and `bevy/dynamic_linking` for dev.
+- The editor tile palette shows 256 slots, mostly empty magenta.
+- 8-bit beige gravel looks grey-green (no beige in the palette).
+- Missions: a cop killed by anyone counts; a delivered car stays in the garage; mission unlocks are stored but nothing reads them yet.
 - Pedestrians (fixed 40) are spread thin over the whole map now.
 - Fences and bridge railings don't block: you can drive off a bridge into the water.
 - The mainland has no garages or shops yet.
