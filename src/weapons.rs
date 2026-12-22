@@ -106,6 +106,18 @@ pub fn wall_distance(map: &Map, from: Vec3, dir: Vec2, range: f32) -> f32 {
     raycast(map, from, Vec3::new(dir.x, 0.0, dir.y), None).map_or(range, |h| h.point.xz().distance(from.xz()).min(range))
 }
 
+/// How far a shot from `from` along `dir` gets before an object standing in the way (tree
+/// trunk, lamp post, bench: anything with a blocking radius) on level `y`, up to `range`.
+pub fn object_distance(map: &Map, from: Vec2, dir: Vec2, y: f32, range: f32) -> f32 {
+    let to = from + dir * range;
+    map.objects_in(from.min(to), from.max(to))
+        .into_iter()
+        .map(|i| &map.objects[i])
+        .filter(|o| (o.pos[1] - y).abs() < LEVEL_REACH)
+        .filter_map(|o| ray_circle(from, dir, Vec2::new(o.pos[0], o.pos[2]), o.radius))
+        .fold(range, f32::min)
+}
+
 /// Left Ctrl held: fire at the gun's rate while there is ammo.
 #[allow(clippy::too_many_arguments)]
 fn fire(
@@ -153,6 +165,7 @@ fn fire(
         let heading = p.heading + rng.range(-0.5, 0.5) * def.spread;
         let dir = forward(heading);
         let mut end = wall_distance(&map.map, hand, dir, def.range);
+        end = object_distance(&map.map, hand2, dir, p.pos.y, end);
         let mut target = None;
         let peds = pedestrians.iter().filter(|(_, ped, _)| near_level(ped.pos.y)).filter_map(|(e, ped, h)| Some((ray_circle(hand2, dir, ped.pos.xz(), PERSON_RADIUS)?, e, Some(h))));
         let hit_cars = cars.iter().filter(|(_, c)| near_level(c.pos.y)).filter_map(|(e, c)| Some((ray_car(hand2, dir, c)?, e, None)));
@@ -227,5 +240,18 @@ mod tests {
         assert!(car.covers(Vec2::new(t + 0.01, 0.0), 0.0));
         assert_eq!(ray_car(Vec2::ZERO, -east, &car), None, "behind");
         assert_eq!(ray_car(Vec2::new(0.0, 1.0), east, &car), None, "passes behind its back");
+    }
+
+    #[test]
+    fn shots_stop_at_trunks_and_posts() {
+        let mut map = Map::default();
+        let tree = |x: f32, y: f32, radius: f32| crate::map::Object { pos: [x, y, 0.5], angle: 0.0, sprite: "tree_top".into(), size: [0.5, 0.5], lift: 0.5, radius, trunk: 0.03 };
+        // a tree 3 cells east, one on the roof above it, a knocked-over can (radius 0) on the way
+        map.objects.extend([tree(3.5, 1.0, 0.1), tree(2.0, 3.0, 0.1), tree(1.5, 1.0, 0.0)]);
+        let (from, east) = (Vec2::new(0.5, 0.5), Vec2::X);
+        assert!((object_distance(&map, from, east, 1.0, 8.0) - 2.9).abs() < 1e-5, "stops at the trunk");
+        assert_eq!(object_distance(&map, from, east, 1.0, 2.0), 2.0, "out of range");
+        assert_eq!(object_distance(&map, from, -east, 1.0, 8.0), 8.0, "behind");
+        assert_eq!(object_distance(&map, Vec2::new(0.5, 1.5), east, 1.0, 8.0), 8.0, "beside");
     }
 }
