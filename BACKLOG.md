@@ -79,3 +79,4 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
 - `crash_damage` in `vehicles.json` / defs and the garage armour's crash factor are unused since crash damage became hit-counted: clean up. Police rams count as crash hits (six rams blow up your car): maybe too harsh.
 - Adding textures: `gen_textures.py --8bit` re-derives the palette from all textures, so every 8-bit file changes; pixelate only new images with the existing palette, or regenerate everything on purpose.
+- The knock-over check in `vehicles.rs` scans every map object for every moving car each frame; use the per-cell object index (from `perf/big-map`) before the map grows.
