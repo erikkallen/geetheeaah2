@@ -10,7 +10,7 @@
 //! they lose you. Close by and (nearly) stopped, or
 //! stuck where the car can't follow, the officers get out and chase you on foot; from 3 stars
 //! they shoot. Caught (an officer or a stopped police car next to you on foot, or boxed in in
-//! your car) = busted: back at the respawn point, on foot, not wanted and without a weapon
+//! your car) = busted: on foot at the hospital (shops.rs moves you there), not wanted and without a weapon
 //! (`Busted` event). Dying (WASTED) also ends being wanted. The police car kind:
 //! assets/defs/police.json.
 //!

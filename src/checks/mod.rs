@@ -10,6 +10,7 @@
 //! of waiting for it to build up. One file per area.
 
 mod character;
+mod crowds;
 mod garage;
 mod hud;
 mod map_data;

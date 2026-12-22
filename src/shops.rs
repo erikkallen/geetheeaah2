@@ -2,18 +2,22 @@
 //! and a clothes shop (a new shirt or cap, which also takes a wanted star off). Each is a floor
 //! sign (map object, tools/gen_map.py puts one in the room of a city building); standing on it
 //! opens its menu. Keys like the garage's: Up/Down choose, Enter buys, Esc closes (until you
-//! step off and on again). What each shop sells and for how much: assets/defs/shops.json.
+//! step off and on again). Clothes first ask for the colour (the character screen's lists):
+//! Enter on "New shirt" lists the shirts, Enter buys the one chosen, Esc goes back. What each
+//! shop sells and for how much: assets/defs/shops.json.
 //!
 //! Better guns are only on sale once their `unlock` is in `Missions::unlocked`. After WASTED the
 //! player wakes up at the shop with a `respawn_fee` (the hospital) and pays it, as far as their
-//! money goes; BUSTED still goes to the start spot (police.rs).
+//! money goes. After BUSTED they are let go at the hospital too, for free: the map has no police
+//! building, and the hospital is the one place every map with shops has (police.rs takes the
+//! weapon and the stars, as before).
 
 use crate::AppState;
-use crate::character::{Field, PlayerLook};
+use crate::character::{CAPS, PlayerLook, Rgb, SHIRTS};
 use crate::common::{Armor, Driving, Health, InPlay, Money, Player, Wanted};
 use crate::defs::Defs;
 use crate::editor::MapRes;
-use crate::events::Died;
+use crate::events::{Busted, Died};
 use crate::hud::{PANEL, money_text};
 use crate::missions::Missions;
 use crate::pickups::ARMOR_MAX;
@@ -39,7 +43,7 @@ impl Plugin for ShopsPlugin {
             .add_systems(OnEnter(AppState::Play), spawn_menu)
             // before toggle_play (Update) sees Esc, so closing the menu doesn't leave play mode
             .add_systems(PreUpdate, shop.after(InputSystems).run_if(in_state(AppState::Play)))
-            // after player.rs has put the dead player at the start spot (Stage::Deaths)
+            // after player.rs / police.rs have put the player at the start spot (Stage::Deaths)
             .add_systems(Update, wake_at_hospital.in_set(Stage::Effects))
             .add_systems(Update, show_menu.in_set(Stage::Presentation));
     }
@@ -54,7 +58,7 @@ pub enum Kind {
     Gun,
     /// `amount` more ammo for gun `weapon`, if carried.
     Ammo,
-    /// The next shirt or cap colour (`PlayerLook`).
+    /// A shirt or cap in the colour picked (`PlayerLook`).
     Shirt,
     Cap,
 }
@@ -118,6 +122,17 @@ pub struct Buyer {
     pub bar: WeaponBar,
     pub look: PlayerLook,
     pub wanted: u32,
+    /// The colour picked for clothes: an index into `colours(kind)`.
+    pub colour: usize,
+}
+
+/// The colours clothes of `kind` come in (the character screen's), name and colour; None: no cap.
+pub fn colours(kind: Kind) -> Vec<(&'static str, Option<Rgb>)> {
+    match kind {
+        Kind::Shirt => SHIRTS.iter().map(|&(n, c)| (n, Some(c))).collect(),
+        Kind::Cap => CAPS.to_vec(),
+        _ => Vec::new(),
+    }
 }
 
 /// Buys `item` for `b`: pays and gets it, or changes nothing and says why not.
@@ -138,8 +153,9 @@ pub fn buy(item: &ShopItem, defs: &Defs, b: &mut Buyer) -> Result<(), &'static s
         }
         Kind::Ammo if !carried => return Err("No gun for it"),
         Kind::Ammo => _ = b.bar.add(&item.weapon, item.amount as u32),
+        Kind::Shirt | Kind::Cap if b.colour >= colours(item.kind).len() => return Err("No such colour"),
         Kind::Shirt | Kind::Cap => {
-            b.look.step(if item.kind == Kind::Shirt { Field::Shirt } else { Field::Cap }, 1);
+            *(if item.kind == Kind::Shirt { &mut b.look.shirt } else { &mut b.look.cap }) = b.colour;
             b.wanted = b.wanted.saturating_sub(item.wanted);
         }
     }
@@ -157,6 +173,8 @@ pub fn respawn_fee(money: u32, fee: u32) -> u32 {
 pub struct ShopMenu {
     pub sign: Option<usize>,
     pub selected: usize,
+    /// Choosing the colour of clothes item `n` (of `on_sale`); `selected` is the colour.
+    pub picking: Option<usize>,
     /// Closed with Esc (or woke up here): stays closed until the player steps off the sign.
     dismissed: bool,
     pub message: String,
@@ -207,15 +225,32 @@ fn shop(
     }
     let items = def.on_sale(&missions.unlocked);
     let n = items.len().max(1);
+    let n = match menu.picking.and_then(|i| items.get(i)) {
+        Some(i) => colours(i.kind).len(),
+        None => n,
+    };
     if fresh.contains(&KeyCode::Escape) {
         keys.clear_just_pressed(KeyCode::Escape);
-        *menu = ShopMenu { dismissed: true, ..default() };
+        match menu.picking.take() {
+            Some(i) => menu.selected = i,
+            None => *menu = ShopMenu { dismissed: true, ..default() },
+        }
     } else if fresh.contains(&KeyCode::ArrowUp) {
         menu.selected = (menu.selected + n - 1) % n;
     } else if fresh.contains(&KeyCode::ArrowDown) {
         menu.selected = (menu.selected + 1) % n;
     } else if fresh.contains(&KeyCode::Enter) {
-        let Some(item) = items.get(menu.selected) else { return };
+        let Some(&item) = items.get(menu.picking.unwrap_or(menu.selected)) else { return };
+        if menu.picking.is_none() && matches!(item.kind, Kind::Shirt | Kind::Cap) {
+            // clothes: first the colour, starting at the one worn
+            menu.picking = Some(menu.selected);
+            menu.selected = if item.kind == Kind::Shirt { look.shirt } else { look.cap };
+            return;
+        }
+        let colour = menu.selected;
+        if let Some(i) = menu.picking.take() {
+            menu.selected = i;
+        }
         let mut b = Buyer {
             money: money.0,
             health: *health,
@@ -223,6 +258,7 @@ fn shop(
             bar: bar.cloned().unwrap_or_default(),
             look: look.clone(),
             wanted: wanted.level,
+            colour,
         };
         match buy(item, &defs, &mut b) {
             Err(why) => menu.message = why.into(),
@@ -244,9 +280,11 @@ fn shop(
     }
 }
 
-/// WASTED: wake up at the hospital (the shop with a `respawn_fee`) and pay for it.
+/// WASTED: wake up at the hospital (the shop with a `respawn_fee`) and pay for it. BUSTED: let go
+/// there, free.
 fn wake_at_hospital(
     mut died: MessageReader<Died>,
+    mut busted: MessageReader<Busted>,
     map: Res<MapRes>,
     shops: Res<ShopDefs>,
     mut money: ResMut<Money>,
@@ -254,14 +292,18 @@ fn wake_at_hospital(
     mut player: Query<(Entity, &mut Player)>,
 ) {
     let Ok((e, mut p)) = player.single_mut() else { return };
-    if !died.read().any(|d| d.entity == e) {
+    let wasted = died.read().any(|d| d.entity == e);
+    let busted = busted.read().any(|b| b.player == e);
+    if !wasted && !busted {
         return;
     }
     let hospital = map.map.objects.iter().find_map(|o| Some((Vec3::from(o.pos), shops.by_sprite(&o.sprite)?.respawn_fee?)));
     let Some((at, fee)) = hospital else { return };
     p.pos = at;
     p.vy = 0.0;
-    money.0 -= respawn_fee(money.0, fee);
+    if wasted {
+        money.0 -= respawn_fee(money.0, fee);
+    }
     // no menu popping up on waking: step off the sign and on again for it
     *menu = ShopMenu { dismissed: true, ..default() };
 }
@@ -309,7 +351,8 @@ fn spawn_menu(mut commands: Commands, mut menu: ResMut<ShopMenu>) {
     commands.spawn((text(MenuText::Footer), ChildOf(panel)));
 }
 
-/// Fills in the menu: the shop and the money, a line per item with its price, the chosen one lit.
+/// Fills in the menu: the shop and the money, a line per item with its price, the chosen one lit;
+/// while picking a colour, a line per colour (in that colour) with the item's price.
 fn show_menu(
     menu: Res<ShopMenu>,
     money: Res<Money>,
@@ -326,16 +369,31 @@ fn show_menu(
     };
     *vis = Visibility::Inherited;
     let items = def.on_sale(&missions.unlocked);
+    let picking = menu.picking.and_then(|i| items.get(i));
+    // (name, price, colour) per line
+    let lines: Vec<(&str, u32, Option<Color>)> = match picking {
+        Some(item) => colours(item.kind).into_iter().map(|(n, c)| (n, item.price, c.map(|[r, g, b]| Color::srgb_u8(r, g, b)))).collect(),
+        None => items.iter().map(|i| (i.name.as_str(), i.price, None)).collect(),
+    };
     for (mut text, mut colour, &which) in &mut texts {
         let new = match which {
-            MenuText::Title => format!("{}   {}", def.title, money_text(money.0)),
+            MenuText::Title => match picking {
+                Some(item) => format!("{}: {}   {}", def.title, item.name, money_text(money.0)),
+                None => format!("{}   {}", def.title, money_text(money.0)),
+            },
+            MenuText::Footer if picking.is_some() => format!("{}\nUp/Down colour   Enter buy   Esc back", menu.message),
             MenuText::Footer => format!("{}\nUp/Down choose   Enter buy   Esc close", menu.message),
             MenuText::Cell(row, col) => {
-                colour.0 = if row == menu.selected { SELECTED } else { Color::WHITE };
-                match (items.get(row), col) {
+                let line = lines.get(row);
+                colour.0 = match line {
+                    Some((_, _, Some(c))) if col == 0 => *c,
+                    _ if row == menu.selected => SELECTED,
+                    _ => Color::WHITE,
+                };
+                match (line, col) {
                     (None, _) => String::new(),
-                    (Some(i), 0) => format!("{} {}", if row == menu.selected { ">" } else { " " }, i.name),
-                    (Some(i), _) => money_text(i.price),
+                    (Some((name, ..)), 0) => format!("{} {}", if row == menu.selected { ">" } else { " " }, name),
+                    (Some((_, price, _)), _) => money_text(*price),
                 }
             }
         };
@@ -358,6 +416,7 @@ mod tests {
             bar: WeaponBar::default(),
             look: PlayerLook::default(),
             wanted: 3,
+            colour: 0,
         }
     }
 
@@ -425,14 +484,19 @@ mod tests {
         let shirt = item(&shops, "clothes", "New shirt");
         let mut b = buyer(shirt.price);
         b.wanted = 1;
+        b.colour = 3;
         assert_eq!(buy(shirt, &defs, &mut b), Ok(()));
-        assert_ne!(b.look.shirt, PlayerLook::default().shirt);
+        assert_eq!(b.look.shirt, 3, "the colour picked");
         assert_eq!((b.wanted, b.money), (0, 0));
         assert_eq!(buy(shirt, &defs, &mut b), Err("Not enough money"));
         let mut b = buyer(1000);
         b.wanted = 0;
         assert_eq!(buy(item(&shops, "clothes", "New cap"), &defs, &mut b), Ok(()), "not wanted: still a new cap");
         assert_eq!(b.wanted, 0);
+        b.colour = CAPS.len();
+        assert_eq!(buy(item(&shops, "clothes", "New cap"), &defs, &mut b), Err("No such colour"));
+        assert_eq!(colours(Kind::Shirt).len(), SHIRTS.len());
+        assert_eq!(colours(Kind::Cap)[0], ("none", None));
     }
 
     #[test]
@@ -456,6 +520,7 @@ mod app_tests {
     const HOSPITAL: Vec3 = Vec3::new(2.5, 1.0, 2.5);
     const GUNS: Vec3 = Vec3::new(6.5, 1.0, 2.5);
     const AWAY: Vec3 = Vec3::new(4.5, 1.0, 6.5);
+    const CLOTHES: Vec3 = Vec3::new(6.5, 1.0, 6.5);
 
     fn sign(at: Vec3, sprite: &str) -> Object {
         Object { pos: at.to_array(), angle: 0.0, sprite: sprite.into(), size: [0.4, 0.4], lift: 0.02, radius: 0.0, trunk: 0.0 }
@@ -468,7 +533,7 @@ mod app_tests {
                 map.blocks.insert([x, 0, z], Block { corners: [FULL; 4], faces: [Some(Tile::default()); 5], collides: true, surface: Surface::Ground, flow: 0 });
             }
         }
-        map.objects = vec![sign(HOSPITAL, "shop_hospital"), sign(GUNS, "shop_guns")];
+        map.objects = vec![sign(HOSPITAL, "shop_hospital"), sign(GUNS, "shop_guns"), sign(CLOTHES, "shop_clothes")];
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
@@ -538,10 +603,45 @@ mod app_tests {
     }
 
     #[test]
+    fn pick_a_shirt_colour_and_lose_a_star() {
+        let (mut app, player) = app();
+        app.world_mut().resource_mut::<Money>().0 = 1000;
+        app.world_mut().resource_mut::<Wanted>().level = 2;
+        walk_to(&mut app, player, CLOTHES);
+        tap(&mut app, KeyCode::Enter); // "New shirt": the colours, at the one worn
+        assert_eq!(app.world().resource::<ShopMenu>().picking, Some(0));
+        assert_eq!(app.world().resource::<ShopMenu>().selected, PlayerLook::default().shirt);
+        for _ in 0..3 {
+            tap(&mut app, KeyCode::ArrowDown);
+        }
+        tap(&mut app, KeyCode::Enter);
+        let price = app.world().resource::<ShopDefs>().0["clothes"].items[0].price;
+        assert_eq!(app.world().resource::<PlayerLook>().shirt, PlayerLook::default().shirt + 3);
+        assert_eq!((money(&app), app.world().resource::<Wanted>().level), (1000 - price, 1));
+        assert_eq!(app.world().resource::<ShopMenu>().picking, None, "back to the list");
+        // Esc while picking goes back to the list, not out of the shop
+        tap(&mut app, KeyCode::Enter);
+        tap(&mut app, KeyCode::Escape);
+        let menu = app.world().resource::<ShopMenu>();
+        assert_eq!((menu.sign, menu.picking), (Some(2), None));
+    }
+
+    #[test]
+    fn busted_lets_you_go_at_the_hospital_for_free() {
+        let (mut app, player) = app();
+        app.world_mut().resource_mut::<Money>().0 = 1000;
+        app.world_mut().write_message(Busted { player });
+        app.update();
+        assert_eq!(app.world().get::<Player>(player).unwrap().pos, HOSPITAL);
+        assert_eq!(money(&app), 1000, "no hospital bill");
+        assert_eq!(app.world().resource::<ShopMenu>().sign, None, "no menu either");
+    }
+
+    #[test]
     fn wasted_wakes_up_in_hospital_and_pays() {
         let (mut app, player) = app();
         app.world_mut().resource_mut::<Money>().0 = 1000;
-        app.world_mut().write_message(Died { entity: player, source: None });
+        app.world_mut().write_message(Died { entity: player, source: None, at: Vec3::ZERO });
         app.update();
         app.update();
         assert_eq!(app.world().get::<Player>(player).unwrap().pos, HOSPITAL);
