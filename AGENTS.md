@@ -32,8 +32,9 @@ Update this list when you start or finish something; one owner per file.
 - `refactor/simple-traffic`: `traffic.rs`, `parking.rs`, the patrol part of `police.rs`, the traffic scenarios.
 - `feat/drive-align` + `fix/lamp-posts`: `vehicles.rs`.
 - `feat/shops` (hospital, gun shop, clothes shop): `shops.rs` (new), `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`.
+- `test/fast-checks`: `src/scenario.rs`, `tools/scenario.sh`, `tools/gen_test_maps.py`, new test files under `src/checks/`.
 - `fix/player-directions`, `fix/dumpster-height`: `player.rs`, `assets/defs/decorations.json`.
-- (nobody): `scenario.rs`, `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
+- (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
