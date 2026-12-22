@@ -28,6 +28,7 @@ mod scenario;
 #[cfg(test)]
 mod checks;
 mod schedule;
+mod script;
 mod shops;
 mod sim_area;
 mod sprite;

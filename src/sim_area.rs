@@ -194,7 +194,7 @@ mod tests {
         let (walker, far_walker, officer) = (person(&mut app, 10.0, 10.0), person(&mut app, 90.0, 10.0), person(&mut app, 95.0, 10.0));
         app.world_mut().entity_mut(officer).insert(crate::police::test_officer(police));
         let mut missions = Missions::default();
-        missions.run = Some(crate::missions::Run { chain: 0, mission: 0, step: 0, entered: false, time_left: None, car: Some((mission, 0)), place: None, kills: 0, earned: 0 });
+        missions.run = Some(crate::missions::Run { car: Some((mission, 0)), ..default() });
         app.insert_resource(missions);
         app.update();
         let state = |app: &App| [near, far, police, mission, mine, walker, far_walker, officer].map(|e| frozen(app, e));
