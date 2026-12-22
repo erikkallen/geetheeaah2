@@ -1,0 +1,38 @@
+{
+  "shops": {
+    "hospital": {
+      "sprite": "shop_hospital",
+      "title": "HOSPITAL",
+      "respawn_fee": 250,
+      "items": [
+        { "name": "Health", "kind": "health", "amount": 100, "price": 100 },
+        { "name": "Armour", "kind": "armour", "amount": 100, "price": 300 }
+      ]
+    },
+    "guns": {
+      "sprite": "shop_guns",
+      "title": "GUN SHOP",
+      "items": [
+        { "name": "Pistol", "kind": "gun", "weapon": "pistol", "price": 400 },
+        { "name": "Pistol ammo", "kind": "ammo", "weapon": "pistol", "amount": 24, "price": 60 },
+        { "name": "SMG", "kind": "gun", "weapon": "smg", "price": 1200 },
+        { "name": "SMG ammo", "kind": "ammo", "weapon": "smg", "amount": 90, "price": 150 },
+        { "name": "Shotgun", "kind": "gun", "weapon": "shotgun", "price": 1800, "unlock": "gunshop:shotgun" },
+        { "name": "Shotgun shells", "kind": "ammo", "weapon": "shotgun", "amount": 10, "price": 120, "unlock": "gunshop:shotgun" }
+      ]
+    },
+    "clothes": {
+      "sprite": "shop_clothes",
+      "title": "CLOTHES",
+      "items": [
+        { "name": "New shirt", "kind": "shirt", "wanted": 1, "price": 200 },
+        { "name": "New cap", "kind": "cap", "wanted": 1, "price": 150 }
+      ]
+    }
+  },
+  "objects": {
+    "shop_hospital": { "sprite": "shop_hospital", "size": 0.4, "lift": 0.02 },
+    "shop_guns": { "extends": "shop_hospital", "sprite": "shop_guns" },
+    "shop_clothes": { "extends": "shop_hospital", "sprite": "shop_clothes" }
+  }
+}
