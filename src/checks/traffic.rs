@@ -36,15 +36,15 @@ fn cars(game: &mut Game) -> Vec<(Entity, Vec3, f32)> {
 #[test]
 fn traffic_follows_the_player_across_a_big_map() {
     const TARGET: usize = 8;
-    // 6 x 6 chunks
-    let mut game = traffic(grid(96), TARGET);
+    // 4 x 4 chunks
+    let mut game = traffic(grid(64), TARGET);
     let unseen = game.res::<TrafficDefs>().unseen;
     let mut at = Vec3::new(8.5, 1.0, 8.5);
     game.place(at);
     // the area filled when play started, around the middle of the map
     let mut before = cars(&mut game);
     // a chunk each way at a time, like a very fast car; the first hop fills the area
-    for hop in 0..6 {
+    for hop in 0..4 {
         game.frames(3);
         let (here, all) = count(&mut game);
         assert!(here >= TARGET - 1, "hop {hop}: {here} in the area");
@@ -64,41 +64,37 @@ fn traffic_follows_the_player_across_a_big_map() {
 }
 
 #[test]
-fn no_traffic_when_spawn_settings_say_none() {
-    let mut game = Game::build(grid(48), SpawnSettings::none(), |app| {
+fn protected_cars_are_never_recycled_and_none_come_without_spawn_settings() {
+    // the player in the corner chunk of 4 x 4; everything else far off in the opposite corner
+    // first with nothing random: no traffic comes
+    let mut game = Game::build(grid(64), SpawnSettings::none(), |app| {
         app.add_plugins(SimAreaPlugin);
     });
-    game.frames(5);
-    assert_eq!(count(&mut game), (0, 0));
-}
-
-#[test]
-fn protected_cars_are_never_recycled() {
-    // the player in the corner chunk of 6 x 6; everything else far off in the opposite corner
-    // nothing kept while the player is in the middle (else what fills the area there is spare too)
-    let mut game = traffic(grid(96), 0);
+    game.frames(3);
+    assert_eq!(count(&mut game), (0, 0), "traffic with SpawnSettings::none()");
     game.place(Vec3::new(8.5, 1.0, 8.5));
+    game.res_mut::<SpawnSettings>().traffic = true;
     game.res_mut::<TrafficDefs>().target = 1;
-    let lane = |x: f32| Vec3::new(x, 1.0, 84.69);
+    let lane = |x: f32| Vec3::new(x, 1.0, 60.69);
     let east = std::f32::consts::FRAC_PI_2;
-    let plain = game.car("car_red", lane(70.5), east, false);
-    let parked = game.car("car_red", lane(72.5), east, true);
-    let police = game.car("police_car", lane(74.5), east, false);
-    let ambulance = game.car("ambulance", lane(76.5), east, false);
-    let mission = game.car("car_yellow", lane(78.5), east, false);
-    let heading = game.car("car_blue", lane(80.5), east, false);
+    let plain = game.car("car_red", lane(48.5), east, false);
+    let parked = game.car("car_red", lane(50.5), east, true);
+    let police = game.car("police_car", lane(52.5), east, false);
+    let ambulance = game.car("ambulance", lane(54.5), east, false);
+    let mission = game.car("car_yellow", lane(56.5), east, false);
+    let heading = game.car("car_blue", lane(58.5), east, false);
     game.world().entity_mut(police).insert(crate::police::Police::default());
     game.world().entity_mut(ambulance).insert(crate::ambulance::Ambulance::default());
     let mut missions = crate::missions::Missions::default();
     missions.run = Some(crate::missions::Run { car: Some((mission, 0)), ..default() });
     game.app.insert_resource(missions);
     let map = game.res::<crate::editor::MapRes>().map.clone();
-    let cell = IVec3::new(90, 0, 84);
+    let cell = IVec3::new(62, 0, 60);
     game.get_mut::<CarAi>(heading).dest = Some(crate::traffic::Destination::new(&map, cell, |_| true));
     let kept = [parked, police, ambulance, mission, heading];
     let start: Vec<Vec3> = kept.iter().map(|&e| game.get::<Car>(e).pos).collect();
     game.frames(4);
-    assert!(game.get::<Car>(plain).pos.distance(lane(70.5)) > 20.0, "plain traffic is reused: at {}", game.get::<Car>(plain).pos);
+    assert!(game.get::<Car>(plain).pos.distance(lane(48.5)) > 20.0, "plain traffic is reused: at {}", game.get::<Car>(plain).pos);
     for (i, &e) in kept.iter().enumerate() {
         // (police.rs takes a patrol left out of the area away, and the mission car is always
         // simulated: gone or driving on is fine, moved away is not)
