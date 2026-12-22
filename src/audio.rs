@@ -9,7 +9,8 @@
 //!
 //! Volume (master, effects, mute) is kept in `$XDG_DATA_HOME/geetheeaah2/sound.json`, next to
 //! the hints' seen list. Off in scenarios and tests (no audio device on the headless screen):
-//! the requests are still made, so tests check them, but nothing is loaded or played.
+//! the requests are still made, so tests check them, but nothing is loaded or played. (Without
+//! an audio device bevy_audio plays nothing and warns once; `Voice` still clears the one-shots.)
 
 use crate::AppState;
 use crate::ambulance::{Ambulance, Job};
@@ -231,8 +232,10 @@ pub struct SoundOutput {
 
 impl Default for SoundOutput {
     /// The game: on, settings in the user's data folder; scenarios and tests: off, no file.
+    /// `SOUND=1` turns it on in a scenario too (to check playing on a machine with sound).
     fn default() -> Self {
-        if cfg!(test) || std::env::var("SCENARIO").is_ok() {
+        let forced = std::env::var("SOUND").is_ok_and(|v| v == "1");
+        if cfg!(test) || (std::env::var("SCENARIO").is_ok() && !forced) {
             return SoundOutput { on: false, file: None };
         }
         let file = crate::hints::data_file(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"), "sound.json");
