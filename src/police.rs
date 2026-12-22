@@ -1,6 +1,8 @@
-//! The police: crimes (`Crime` events) raise the wanted level (`Wanted`, 0..=5). Not wanted yet,
-//! a crime only counts when a cop sees it (`witnessed`: close, nothing in between); once wanted,
-//! every crime counts and is reported where it happened. The police only know where you are
+//! The police: crimes (`Crime` events) raise the wanted level (`Wanted`, 0..=5). A crime only
+//! counts when a cop sees it (`witnessed`: close, nothing in between), also while you're wanted;
+//! a seen crime is reported where it happened. An unseen one while you're not wanted draws the
+//! nearest patrol car: it drives to the scene and searches around it for a while
+//! (`Investigate`, assets/defs/police.json), then patrols again. The police only know where you are
 //! while a cop (a manned police car or an officer on foot) sees you; otherwise they go to where
 //! you were last seen (a bit on the way you were going) and search the roads around it
 //! (`Heat::known`). Unseen for `BLINK_SECS` the stars blink, `DROP_SECS` later one goes and the
@@ -133,7 +135,9 @@ pub struct PolicePlugin;
 
 impl Plugin for PolicePlugin {
     fn build(&self, app: &mut App) {
+        let investigate: Investigate = crate::defs::settings(crate::defs::DEFS_DIR, "police.json", "investigate").unwrap_or_else(|e| panic!("{e}"));
         app.init_resource::<Heat>()
+            .insert_resource(investigate)
             .add_systems(Startup, load_looks)
             .add_systems(OnEnter(AppState::Play), |mut wanted: ResMut<Wanted>, mut heat: ResMut<Heat>| {
                 wanted.level = 0;
@@ -160,6 +164,8 @@ pub struct Police {
     backing: f32,
     /// Searching (you're out of sight): the spot it's heading for, its road cell and seconds left.
     search: Option<(Vec3, IVec3, f32)>,
+    /// Going to `Heat::scene` (not wanted) instead of patrolling.
+    investigating: bool,
 }
 
 /// What the police know, and the timers behind the wanted level and getting busted.
@@ -177,6 +183,17 @@ struct Heat {
     caught: f32,
     /// Seconds until the next police car may turn up.
     spawn_in: f32,
+    /// An unseen crime while not wanted: where, and seconds left to investigate it.
+    scene: Option<(Vec3, f32)>,
+}
+
+/// Unseen crimes draw a patrol: the "investigate" section of assets/defs/police.json.
+#[derive(Resource, serde::Deserialize)]
+struct Investigate {
+    /// Seconds the patrol drives there and searches around it.
+    secs: f32,
+    /// Only a patrol car this close (cells) notices.
+    notice: f32,
 }
 
 /// A police officer on foot (also a `Pedestrian`), out of police car `car`.
@@ -202,6 +219,14 @@ pub fn test_officer(car: Entity) -> Officer {
 #[cfg(test)]
 pub fn set_unseen(world: &mut World, secs: f32) {
     world.resource_mut::<Heat>().unseen = secs;
+}
+
+/// For headless tests (src/checks): whether a police car (crew in) sees the player on foot.
+#[cfg(test)]
+pub fn sees_player(world: &mut World) -> bool {
+    let at = world.query::<&Player>().single(world).expect("a player").pos;
+    let cops: Vec<(Vec3, f32)> = world.query::<(&Car, &Police)>().iter(world).filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).collect();
+    witnessed(&world.resource::<MapRes>().map, &cops, at)
 }
 
 /// Officer sprites and the tracer of their shots, made once.
@@ -238,16 +263,16 @@ fn load_looks(mut commands: Commands, assets: Res<AssetServer>, mut meshes: ResM
 fn after_crime(level: u32, kind: CrimeKind) -> u32 {
     match kind {
         // a punch alone is one star, like stealing a car
-        CrimeKind::CarTheft | CrimeKind::Assault => level.max(1),
+        CrimeKind::CarTheft | CrimeKind::CarAlarm | CrimeKind::Assault => level.max(1),
         CrimeKind::RunOver | CrimeKind::Shooting => (level + 1).min(MAX_WANTED),
         CrimeKind::Murder => (level + 2).min(MAX_WANTED),
     }
 }
 
-/// The wanted level after a crime that `witnessed` says a cop saw or not: unseen, it only counts
-/// once you're wanted already (the police are after you anyway).
+/// The wanted level after a crime that `witnessed` says a cop saw or not: unseen, it doesn't
+/// count, wanted or not.
 fn after_seen_crime(level: u32, kind: CrimeKind, witnessed: bool) -> u32 {
-    if level == 0 && !witnessed { 0 } else { after_crime(level, kind) }
+    if witnessed { after_crime(level, kind) } else { level }
 }
 
 /// Whether one of `cops` (feet or wheels, and how far they see) sees something at `at`: within
@@ -431,6 +456,7 @@ fn wanted_level(
     mut deaths: MessageReader<Died>,
     mut wanted: ResMut<Wanted>,
     mut heat: ResMut<Heat>,
+    investigate: Res<Investigate>,
     driving: Res<Driving>,
     player: Single<(Entity, &Player)>,
     cars: Query<&Car>,
@@ -443,11 +469,14 @@ fn wanted_level(
     let mut reported = (wanted.level > heat.level).then_some(at);
     // who can see: officers on foot, and police cars with their officers in them
     let cops: Vec<(Vec3, f32)> = police.iter().filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).chain(officers.iter().map(|o| (o.pos, SIGHT))).collect();
+    heat.scene = heat.scene.map(|(at, left)| (at, left - time.delta_secs())).filter(|s| s.1 > 0.0 && wanted.level == 0);
     for c in crimes.read().filter(|c| c.by == pe) {
-        let counts = wanted.level > 0 || witnessed(&map.map, &cops, c.at);
+        let counts = witnessed(&map.map, &cops, c.at);
         wanted.level = after_seen_crime(wanted.level, c.kind, counts);
         if counts {
             reported = Some(c.at);
+        } else if wanted.level == 0 {
+            heat.scene = Some((c.at, investigate.secs));
         }
     }
     let seen = witnessed(&map.map, &cops, at).then_some((at, vel));
@@ -472,7 +501,8 @@ fn dispatch(
     defs: Res<Defs>,
     wanted: Res<Wanted>,
     settings: Res<crate::common::SpawnSettings>,
-    mut heat: ResMut<Heat>,
+    // (a pair: a system takes at most 16 parameters)
+    (mut heat, investigate): (ResMut<Heat>, Res<Investigate>),
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -487,8 +517,18 @@ fn dispatch(
     let known = heat.known.map_or(at, |k| k.0.xz());
     let patrols = if settings.police_patrols { PATROL_CARS } else { 0 };
     let needed = if wanted.level == 0 { patrols } else { wanted_cars(wanted.level) };
+    // an unseen crime: the nearest manned patrol in notice range goes, unless one is on it
+    let scene = heat.scene.map(|s| s.0.xz());
+    let nearest = scene.filter(|_| !police.iter().any(|q| q.2.investigating)).and_then(|s| {
+        police
+            .iter()
+            .filter(|(_, c, p, wreck, sinking, _, manned, _)| *manned && !p.out && !wreck && !sinking && c.pos.xz().distance(s) < investigate.notice)
+            .min_by(|a, b| a.1.pos.xz().distance(s).total_cmp(&b.1.pos.xz().distance(s)))
+            .map(|q| q.0)
+    });
     let mut active = 0;
     for (e, c, mut p, wreck, sinking, patrolling, manned, frozen) in &mut police {
+        p.investigating = scene.is_some() && (p.investigating || nearest == Some(e));
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
         p.out = officers.iter().any(|(o, _)| o.car == e);
         let crew_on_foot = officers.iter().any(|(o, dead)| o.car == e && !dead);
@@ -515,9 +555,10 @@ fn dispatch(
             commands.entity(e).despawn();
         } else {
             active += 1;
-            if wanted.level == 0 && !p.out && !patrolling {
+            let chasing = wanted.level > 0 || p.investigating;
+            if !chasing && !p.out && !patrolling {
                 commands.entity(e).insert(CarAi::new(c.pos, c.heading));
-            } else if wanted.level > 0 && patrolling {
+            } else if chasing && patrolling {
                 commands.entity(e).remove::<CarAi>();
             }
         }
@@ -591,7 +632,8 @@ fn chase(
         routes.clear();
     }
     for (mut c, mut p) in &mut police {
-        let known = heat.known.filter(|_| wanted.level > 0 && !p.out);
+        let scene = heat.scene.filter(|_| p.investigating).map(|s| (s.0, Vec2::ZERO));
+        let known = if wanted.level > 0 { heat.known } else { scene }.filter(|_| !p.out);
         let Some((seen_at, _)) = known else {
             // not wanted any more, or nobody at the wheel: stop (dispatch makes it a patrol again)
             c.input = Pedals { throttle: if c.speed() > STOPPED { -1.0 } else { 0.0 }, steer: 0.0 };
@@ -1031,10 +1073,11 @@ mod tests {
     }
 
     #[test]
-    fn unseen_crimes_only_count_once_wanted() {
+    fn unseen_crimes_never_count() {
         assert_eq!(after_seen_crime(0, CrimeKind::Murder, false), 0, "nobody saw it");
         assert_eq!(after_seen_crime(0, CrimeKind::Murder, true), 2);
-        assert_eq!(after_seen_crime(1, CrimeKind::Shooting, false), 2, "already wanted: it counts");
+        assert_eq!(after_seen_crime(1, CrimeKind::Shooting, false), 1, "already wanted: still nothing");
+        assert_eq!(after_seen_crime(1, CrimeKind::Shooting, true), 2);
     }
 
     #[test]

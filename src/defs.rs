@@ -272,6 +272,15 @@ impl Defs {
     }
 }
 
+/// One section of `file` in `dir` read as `T`: a feature's own settings (not entries, so
+/// `Defs` skips the section), like sim_area.rs's.
+pub fn settings<T: DeserializeOwned>(dir: &str, file: &str, name: &str) -> Result<T, String> {
+    let file = format!("{dir}/{file}");
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+    let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+    serde_json::from_value(doc[name].clone()).map_err(|e| format!("{file}: {name}: {e}"))
+}
+
 fn section<T: DeserializeOwned>(root: &Value, name: &str) -> Result<BTreeMap<String, T>, String> {
     let empty = Map::new();
     let entries = root.get(name).and_then(Value::as_object).unwrap_or(&empty);

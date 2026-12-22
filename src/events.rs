@@ -61,6 +61,8 @@ pub enum CrimeKind {
     Murder,
     /// Punched someone.
     Assault,
+    /// Set off the alarm of a parked car by breaking into it (alarms.rs).
+    CarAlarm,
 }
 
 /// `target` (a pedestrian) was punched by `by` (melee.rs), on top of the `Damage`: they fall
@@ -86,4 +88,12 @@ pub struct Knocked {
     pub object: usize,
     pub radius: f32,
     pub vel: Vec2,
+}
+
+/// `by` got into parked car `car` (player.rs E): alarms.rs marks it stolen and may set off
+/// its alarm.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct BrokeIn {
+    pub by: Entity,
+    pub car: Entity,
 }

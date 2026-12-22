@@ -1,6 +1,7 @@
 //! Shared files (common.rs, events.rs, schedule.rs, this one): only small additions, see
 //! AGENTS.md. A feature is a plugin in its own file, added with one line below.
 
+mod alarms;
 mod camera;
 mod character;
 mod common;
@@ -98,6 +99,7 @@ fn main() -> AppExit {
             shops::ShopsPlugin,
             sim_area::SimAreaPlugin,
             taxis::TaxisPlugin,
+            alarms::AlarmsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {

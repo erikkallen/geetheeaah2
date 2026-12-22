@@ -9,6 +9,7 @@
 //! Start each test from the state you want to check (set `Wanted`, `Health`, positions) instead
 //! of waiting for it to build up. One file per area.
 
+mod alarms;
 mod character;
 mod crowds;
 mod garage;
@@ -84,7 +85,8 @@ impl Game {
                 crate::parking::ParkingPlugin,
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
-            ));
+            ))
+            .add_plugins(crate::alarms::AlarmsPlugin);
         setup(&mut app);
         app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
         app.update();
