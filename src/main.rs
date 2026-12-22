@@ -15,6 +15,7 @@ mod garage;
 mod grid;
 mod graphics;
 mod guidance;
+mod hints;
 mod hud;
 mod map;
 mod melee;
@@ -102,6 +103,7 @@ fn main() -> AppExit {
             taxis::TaxisPlugin,
             ambulance::AmbulancePlugin,
             alarms::AlarmsPlugin,
+            hints::HintsPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {

@@ -14,6 +14,7 @@ mod ambulance;
 mod character;
 mod crowds;
 mod garage;
+mod hints;
 mod hud;
 mod map_data;
 mod on_foot;
@@ -86,7 +87,9 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ))
-            .add_plugins(crate::alarms::AlarmsPlugin);
+            .add_plugins(crate::alarms::AlarmsPlugin)
+            // off unless a test inserts `HintSettings` (checks/hints.rs)
+            .add_plugins(crate::hints::HintsPlugin);
         setup(&mut app);
         app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
         app.update();
