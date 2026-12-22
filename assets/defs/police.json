@@ -12,5 +12,9 @@
         "steer_speed": 10.0
       }
     }
+  },
+  "investigate": {
+    "secs": 20.0,
+    "notice": 25.0
   }
 }
