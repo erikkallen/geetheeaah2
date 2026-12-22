@@ -2,13 +2,13 @@
   "hints": {
     "start": {
       "title": "Welcome to the city",
-      "text": "Walk with {walk} or the arrows, hold {run} to run, {jump} jumps. Walk up to a car and press {enter} to get in.",
-      "keys": "{walk} walk   {run} run   {jump} jump   {enter} get in"
+      "text": "Walk with {walk} or the arrows, hold {run} to run, {jump} jumps. Walk up to a car and press {enter} to get in. {mute} turns the sound off and on, {volume} sets its volume.",
+      "keys": "{walk} walk   {run} run   {jump} jump   {enter} get in   {mute} sound"
     },
     "car": {
       "title": "Driving",
-      "text": "{forward} drives, {back} brakes and reverses, hold {handbrake} for the handbrake. Let go of the steering and the car eases back to the road's direction. {enter} gets out.",
-      "keys": "{forward} gas   {back} brake   {handbrake} handbrake   {enter} get out"
+      "text": "{forward} drives, {back} brakes and reverses, hold {handbrake} for the handbrake. Let go of the steering and the car eases back to the road's direction. {horn} sounds the horn, {enter} gets out.",
+      "keys": "{forward} gas   {back} brake   {handbrake} handbrake   {horn} horn   {enter} get out"
     },
     "taxi": {
       "title": "Taxi",
