@@ -8,12 +8,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
-- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
 
 
 ## In progress
 
+- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
+- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
+- `test/speed` (after the branches now in progress): bring every test under 1,000 M instructions (`tools/test-times.sh`). Heaviest outside the running branches: `traffic::tests::traffic_keeps_its_lane...` (3,895 M), `map::tests::chunks_add_up_to_the_whole_mesh` (2,848 M), `map::tests::object_index_matches_a_scan` (1,575 M), `map::tests::sample_map_loads` (1,207 M). Share the loaded map.ron between tests.
 - `feat/island-group` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, map-data tests in `src/checks/map_data.rs`): replace the square mainland ring with a natural island group, loosely inspired by a small real archipelago (not a copy of one).
   - The city island stays recognisable. Around it a few islands of different sizes with organic, irregular coastlines (noise, bays, headlands, small islets), not square on the inside. Some islands join by land (an isthmus or a narrow strip), others by bridges.
   - The suburbs, industry and farms are spread over the islands; roads follow the land.
@@ -21,10 +22,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Also: at least one garage, a shop or two on the outer islands; pills placed as pickups (`sprite: "pill"`); fences and bridge railings block cars and people (no driving off a bridge); phone booths on the side of the block that `gen_map.py`'s comment says.
 - `feat/crowds` (`pedestrians.rs`, `sim_area.rs`, `events.rs`): pedestrians around the player instead of a fixed 40 spread over the whole map, using the simulated area (`sim_area.rs`): keep a target number near the player and spawn or recycle them at the edge of the area. The player's death scares pedestrians (`Died` gets a position, an additive change). Panicking pedestrians don't run out of the area and freeze.
 - `fix/player-name-shops` (`hud.rs`, `character.rs`, `shops.rs`): show the player's name (`PlayerLook.name`) in the HUD; keys typed on the character screen don't reach the game (no jump after Space); the clothes shop gets a colour picker instead of stepping to the next colour; BUSTED sends you to the nearest police station or hospital instead of the start spot (pick one and say why).
-- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 
 ## Done
 
+- `feat/taxis`: yellow cars carry a taxi sign; C starts and stops taxi duty; a fare waves at a kerb 3-10 road cells away, gets in when you stop beside them, pays `20 + 4 x road cells` plus `2 x seconds left` at the marker; failures: out of time, taxi wrecked, you get out, the fare dies; built on the mission steps and arrow.
 - `test/fast-checks`: 29 scenarios became headless tests in `src/checks/` (a shared `Game` harness: MinimalPlugins, every gameplay plugin, maps built in code); 6 screen scenarios left (smoke, hud, decorations, decorations-map, 8bit, character), `tools/scenario.sh all` about 11 s, `cargo test` (157 tests) about 2 s.
 - `perf/sim-chunks`: only cars and people within 1 chunk (a 3x3 block, 48x48 cells) of the player are simulated (`Frozen` marker, `src/sim_area.rs`, `assets/defs/sim_area.json`); police while wanted, officers and the mission car always; an invisible edge keeps traffic and walkers in the area; test: 400 cars on a 160x160 map, at most 36 simulated.
 - `fix/player-directions`: WASD/arrows walk up/left/down/right on screen (diagonals too), facing the way you walk; driving unchanged.
@@ -68,6 +69,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Taxis: the taxi sign and the fare HUD have not been seen on screen; AI taxis don't pick up fares; for 2 s between fares the phone can ring.
 - 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
 - No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
 - Not yet seen on screen: the new traffic AI, walking by direction, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.

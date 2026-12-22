@@ -1,0 +1,21 @@
+#!/bin/sh
+# Measures every `cargo test` test on its own and lists the heaviest, in CPU instructions (millions):
+# unlike time, that barely depends on how busy the machine is. Budget: see "Tests must take seconds"
+# in AGENTS.md. Without `perf` it falls back to wall time.
+# Usage: tools/test-times.sh [how many to show, default 10]
+bin=$(cargo test --no-run 2>&1 | grep -oE 'target/debug/deps/geetheeaah2-[0-9a-f]+' | head -1) || exit 1
+# dynamic Bevy: the binary needs the deps folder and Rust's own libraries
+export LD_LIBRARY_PATH="$PWD/target/debug/deps:$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/lib"
+out=$(mktemp)
+"$bin" --list 2>/dev/null | sed -n 's/: test$//p' | while read -r t; do
+    if command -v perf >/dev/null; then
+        # one line per core type (performance and efficiency cores): add them up
+        perf stat -x, -e instructions:u -o "$out" "$bin" --exact "$t" --test-threads=1 >/dev/null 2>&1
+        echo "$(awk -F, '/instructions/ { n += $1 } END { printf "%d", n / 1000000 }' "$out") M  $t"
+    else
+        s=$(date +%s%N); "$bin" --exact "$t" >/dev/null 2>&1; echo "$(( ($(date +%s%N) - s) / 1000000 )) ms  $t"
+    fi
+done | sort -rn > "$out.all"
+head -n "${1:-10}" "$out.all"
+awk '{ n += $1 } END { printf "total: %d M instructions (%d tests)\n", n, NR }' "$out.all"
+rm -f "$out" "$out.all"
