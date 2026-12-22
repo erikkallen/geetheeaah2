@@ -30,13 +30,16 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
+- `feat/island-group`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`, `src/checks/map_data.rs`.
+- `feat/crowds`: `pedestrians.rs`, `sim_area.rs` (and `Died` in `events.rs`, additive).
+- `fix/player-name-shops`: `hud.rs`, `character.rs`, `shops.rs`.
 - `feat/taxis`: `taxis.rs` (new), taxi steps in `missions.rs`, small hooks in `traffic.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
 
-**Tests must take seconds, not minutes.** Don't run a simulation to check something you can compute:
+**Tests must take seconds, not minutes.** **Time budget:** the test run (`cargo test`, after building) stays under 3 s in all, and no single test takes over 0.5 s (check with `cargo test -- --list` and timing the slow ones). `tools/scenario.sh all` stays under 20 s. Load `assets/map.ron` once and share it between tests (a `std::sync::OnceLock` in `src/checks/`), use tiny maps built in code wherever you can, and step as few frames as the check needs. Report the `cargo test` time before and after your change; a merge that adds more than half a second gets sent back. Don't run a simulation to check something you can compute:
 1. Pure logic (timers, stamina, lanes, ammo, damage counts, mission steps): a unit test next to the code (`#[cfg(test)]`).
 2. Systems working together (chases, busted, traffic moving, crashes): a headless test in `cargo test`, using a Bevy `App` with `MinimalPlugins`, only the plugins needed, a tiny map built in code, a fixed timestep and `app.update()` in a loop. No window, GPU or asset loading. Each test well under a second.
 3. A real scenario (`tools/scenario.sh`) only for what needs the screen: textures, the 8-bit look, HUD/UI with a screenshot, things being drawn, plus `smoke`. A few seconds of game time at most; start from the state you want to check (e.g. stamina nearly empty), never wait for it to build up.

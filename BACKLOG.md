@@ -8,10 +8,19 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `fix/mission-gaps` (after `feat/taxis`, which also changes `missions.rs`): only kills by the player count (`Died.source` for pedestrians); the delivered car is taken away at the garage.
+- `fix/sim-area-cars` (after `feat/taxis`, which also changes `traffic.rs`): cars on a long road with no junction before the edge of the simulated area turn round instead of driving out and freezing.
 
 
 ## In progress
 
+- `feat/island-group` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, map-data tests in `src/checks/map_data.rs`): replace the square mainland ring with a natural island group, loosely inspired by a small real archipelago (not a copy of one).
+  - The city island stays recognisable. Around it a few islands of different sizes with organic, irregular coastlines (noise, bays, headlands, small islets), not square on the inside. Some islands join by land (an isthmus or a narrow strip), others by bridges.
+  - The suburbs, industry and farms are spread over the islands; roads follow the land.
+  - Roads must be correct everywhere: no sidewalk cells breaking a road, crossings only across a straight road and turned to match it, junctions complete. The user found an east-west road on the mainland broken up by sidewalk strips, with the crossings turned the wrong way. Add map-data tests: every road is continuous, every crossing matches its road's direction, and every road cell can be reached.
+  - Also: at least one garage, a shop or two on the outer islands; pills placed as pickups (`sprite: "pill"`); fences and bridge railings block cars and people (no driving off a bridge); phone booths on the side of the block that `gen_map.py`'s comment says.
+- `feat/crowds` (`pedestrians.rs`, `sim_area.rs`, `events.rs`): pedestrians around the player instead of a fixed 40 spread over the whole map, using the simulated area (`sim_area.rs`): keep a target number near the player and spawn or recycle them at the edge of the area. The player's death scares pedestrians (`Died` gets a position, an additive change). Panicking pedestrians don't run out of the area and freeze.
+- `fix/player-name-shops` (`hud.rs`, `character.rs`, `shops.rs`): show the player's name (`PlayerLook.name`) in the HUD; keys typed on the character screen don't reach the game (no jump after Space); the clothes shop gets a colour picker instead of stepping to the next colour; BUSTED sends you to the nearest police station or hospital instead of the start spot (pick one and say why).
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
 
 ## Done
@@ -59,23 +68,9 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
 - No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
-- Sim area: cars on a long road with no junction before the edge, and panicking pedestrians, can still leave the area and freeze there; perf scenarios should log `SimArea.active`.
-- Not yet seen on screen: the new traffic AI, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
-- Shops: BUSTED still sends you to the start spot; clothes step to the next colour instead of a picker; menus and sign size not yet checked on screen.
-- Builds are slow (about a minute after one change, minutes under load): debug info on, default linker, Bevy linked statically. Try `debug = "line-tables-only"`, lld, and `bevy/dynamic_linking` for dev.
+- Not yet seen on screen: the new traffic AI, walking by direction, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
 - The editor tile palette shows 256 slots, mostly empty magenta.
 - 8-bit beige gravel looks grey-green (no beige in the palette).
-- Missions: a cop killed by anyone counts; a delivered car stays in the garage; mission unlocks are stored but nothing reads them yet.
-- Pedestrians (fixed 40) are spread thin over the whole map now.
-- Fences and bridge railings don't block: you can drive off a bridge into the water.
-- The mainland has no garages or shops yet.
 - `find_bay` scans every bay on the map; `run_over` and the officer loop are still full scans (not hot spots yet).
-- The player's name (`PlayerLook.name`) is not shown anywhere yet. Keys typed into the name on the character screen also reach the game (a Space jumps once after it closes).
-- `busted` failed once under load (not busted in 40 s); passed on rerun.
-- Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so `pickups-map` does not check it.
-- `traffic-long` can exceed `tools/scenario.sh`'s 300 s limit when the machine is busy.
-- Player deaths don't scare pedestrians: `Died` carries no position.
-- gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).
-- The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
-- Adding textures: `gen_textures.py --8bit` re-derives the palette from all textures, so every 8-bit file changes; pixelate only new images with the existing palette, or regenerate everything on purpose.
