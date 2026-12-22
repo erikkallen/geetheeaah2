@@ -8,6 +8,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `test/fast-checks` (after the branches now in progress are merged; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
 - `refactor/simple-traffic` (`traffic.rs`, `parking.rs`, the patrol part of `police.rs`, the traffic scenarios): replace the traffic AI with a very simple tile-based one.
   - Lanes: every road tile has two lanes, the right-hand side in each direction. A car drives along its lane's centre line.
   - Junctions: a tile's `flow` (`Block::flow`, 0 = every neighbouring road) gives the exits. Entering a tile with more than one exit, the car picks one at random (straight, left or right; no U-turns) and follows a fixed arc into the new lane.
