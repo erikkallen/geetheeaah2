@@ -30,6 +30,8 @@ You need Rust (stable) and the [usual Bevy dependencies on Linux](https://github
 cargo run
 ```
 
+Release build (Bevy linked statically): `cargo build --release --no-default-features`.
+
 The first build takes a while: it compiles Bevy, with dependencies fully optimised so the game
 runs smoothly in debug builds. Later builds only recompile the game.
 
