@@ -85,6 +85,12 @@ pub enum Sfx {
 }
 
 impl Sfx {
+    /// How much further away a loop sounds than it is: the phone only carries a few cells
+    /// (silent from `RANGE / 3` on), everything else the full `RANGE`.
+    fn spread(self) -> f32 {
+        if self == Sfx::Phone { 3.0 } else { 1.0 }
+    }
+
     const ALL: [Sfx; 19] = [
         Sfx::Engine,
         Sfx::Tyres,
@@ -178,7 +184,7 @@ pub fn choose_once(once: &[(Sfx, Option<Vec3>)], ear: Vec3, playing: usize) -> V
 
 /// The loops to keep going, with their volume: the `MAX_LOOPS` loudest audible ones.
 pub fn choose_loops(loops: &[Loop], ear: Vec3) -> Vec<(Loop, f32)> {
-    let mut out: Vec<(Loop, f32)> = loops.iter().map(|l| (*l, loudness(Some(l.at), ear))).filter(|(_, v)| *v > 0.0).collect();
+    let mut out: Vec<(Loop, f32)> = loops.iter().map(|l| (*l, loudness(Some(ear + (l.at - ear) * l.sfx.spread()), ear))).filter(|(_, v)| *v > 0.0).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     out.truncate(MAX_LOOPS);
     out
@@ -475,6 +481,7 @@ mod tests {
         let ear = Vec3::ZERO;
         assert_eq!(loudness(None, ear), 1.0, "screen sounds are never quieter");
         assert_eq!(loudness(Some(Vec3::new(3.0, 5.0, 4.0)), ear), falloff(5.0), "height doesn't count");
+        assert!(RANGE / Sfx::Phone.spread() < 5.0, "the phone only carries a few cells");
     }
 
     #[test]
