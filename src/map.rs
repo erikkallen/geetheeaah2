@@ -341,11 +341,17 @@ impl Map {
     }
 
     /// Whether a blocking object's radius covers (x, z) within `body` of height `y`.
+    #[cfg(test)]
     fn in_object(&self, x: f32, y: f32, z: f32, body: f32) -> bool {
+        self.in_object_past(x, y, z, body, &|_| false)
+    }
+
+    /// `in_object`, leaving out the objects `pass` lets through.
+    fn in_object_past(&self, x: f32, y: f32, z: f32, body: f32, pass: &dyn Fn(&Object) -> bool) -> bool {
         self.with_blocking(|cells| {
             cells.get(&(x.floor() as i32, z.floor() as i32)).is_some_and(|list| {
                 list.iter().map(|&i| &self.objects[i as usize]).any(|o| {
-                    (o.pos[1] - y).abs() < body && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius
+                    (o.pos[1] - y).abs() < body && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius && !pass(o)
                 })
             })
         })
@@ -427,7 +433,12 @@ impl Map {
     /// (a wall, or a slope too steep to step up) or there is nothing within 8 levels below.
     // ponytail: one point per call; movers test a few points around their outline
     pub fn ground_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<f32> {
-        self.floor_block(x, y, z, body, step).map(|(top, _)| top)
+        self.floor_block(x, y, z, body, step, &|_| false).map(|(top, _)| top)
+    }
+
+    /// `ground_at`, driving through the objects `pass` lets through (cars past lamp posts).
+    pub fn ground_past(&self, x: f32, y: f32, z: f32, body: f32, step: f32, pass: &dyn Fn(&Object) -> bool) -> Option<f32> {
+        self.floor_block(x, y, z, body, step, pass).map(|(top, _)| top)
     }
 
     /// Whether the floor at this point (see `ground_at`) is water.
@@ -437,7 +448,7 @@ impl Map {
 
     /// The surface of the floor at this point (see `ground_at`).
     pub fn surface_at(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<Surface> {
-        self.floor_block(x, y, z, body, step).map(|(_, b)| b.surface)
+        self.floor_block(x, y, z, body, step, &|_| false).map(|(_, b)| b.surface)
     }
 
     /// Whether `cell` holds a road block (crossings included).
@@ -454,8 +465,8 @@ impl Map {
         Dir::ALL.into_iter().filter(|&d| (b.flow == 0 || b.flow & d.bit() != 0) && self.is_road(cell + d.step())).collect()
     }
 
-    fn floor_block(&self, x: f32, y: f32, z: f32, body: f32, step: f32) -> Option<(f32, &Block)> {
-        if self.in_object(x, y, z, body) {
+    fn floor_block(&self, x: f32, y: f32, z: f32, body: f32, step: f32, pass: &dyn Fn(&Object) -> bool) -> Option<(f32, &Block)> {
+        if self.in_object_past(x, y, z, body, pass) {
             return None;
         }
         let (cx, cz) = (x.floor() as i32, z.floor() as i32);

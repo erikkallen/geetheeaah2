@@ -16,7 +16,8 @@
       "size": 0.5,
       "lift": 0.6,
       "radius": 0.04,
-      "trunk": 0.015
+      "trunk": 0.015,
+      "cars_pass": true
     },
     "street_light_double": {
       "extends": "street_light",
