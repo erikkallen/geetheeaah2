@@ -27,10 +27,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - The suburbs, industry and farms are spread over the islands; roads follow the land.
   - Roads must be correct everywhere: no sidewalk cells breaking a road, crossings only across a straight road and turned to match it, junctions complete. The user found an east-west road on the mainland broken up by sidewalk strips, with the crossings turned the wrong way. Add map-data tests: every road is continuous, every crossing matches its road's direction, and every road cell can be reached.
   - Also: at least one garage, a shop or two on the outer islands; pills placed as pickups (`sprite: "pill"`); fences and bridge railings block cars and people (no driving off a bridge); phone booths on the side of the block that `gen_map.py`'s comment says.
-- `feat/crowds` (`pedestrians.rs`, `sim_area.rs`, `events.rs`): pedestrians around the player instead of a fixed 40 spread over the whole map, using the simulated area (`sim_area.rs`): keep a target number near the player and spawn or recycle them at the edge of the area. The player's death scares pedestrians (`Died` gets a position, an additive change). Panicking pedestrians don't run out of the area and freeze.
 
 ## Done
 
+- `feat/crowds`: 60 pedestrians kept in the simulated area around the player (far ones reused, new ones out of sight; `assets/defs/crowd.json`); `Died` has a position and the player's death scares people; panicking people stay in the area; sim_area tests 24 G -> 1.3 G instructions.
 - `fix/player-name-shops`: the player's name in the HUD; keys typed on the character screen no longer reach the game; colour picker in the clothes shop; BUSTED wakes you at the hospital (no police building on the map), free.
 - `feat/taxis`: yellow cars carry a taxi sign; C starts and stops taxi duty; a fare waves at a kerb 3-10 road cells away, gets in when you stop beside them, pays `20 + 4 x road cells` plus `2 x seconds left` at the marker; failures: out of time, taxi wrecked, you get out, the fare dies; built on the mission steps and arrow.
 - `test/fast-checks`: 29 scenarios became headless tests in `src/checks/` (a shared `Game` harness: MinimalPlugins, every gameplay plugin, maps built in code); 6 screen scenarios left (smoke, hud, decorations, decorations-map, 8bit, character), `tools/scenario.sh all` about 11 s, `cargo test` (157 tests) about 2 s.
@@ -76,6 +76,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Dead bodies are never cleaned up. A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
 - Instruction counts of tests with many threads (the `sim_area` tests) still vary by thousands of M between runs.
 - Taxis: the taxi sign and the fare HUD have not been seen on screen; AI taxis don't pick up fares; for 2 s between fares the phone can ring.
