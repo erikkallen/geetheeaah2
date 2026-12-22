@@ -7,14 +7,6 @@
 one small two-storey building against the road (x 24..26, z 13..15: a wall to stand against),
 a pistol and an SMG pickup. No cars: scenarios place what they need themselves.
 
-"escape": a 48x48 square of sidewalk with a two-lane ring road (x = 6..7 and 40..41, the same
-for z) and a walled
-yard in the middle (walls two storeys high round x 20..28, z 20..28, open inside): a place to
-hide from the police on the roads.
-
-"strip": a 240 cells long straight east-west road (z = 2) with sidewalk either side: to outrun the
-police in a fast car.
-
 "town": 96x96 cells (about 4x the island's area, for the `perf-town` scenario): a road every
 12 cells, a 4x4 building 1-4 storeys high in every block, four trees around each building.
 """
@@ -43,29 +35,6 @@ def wall(x, level, z):
 
 def done(lines):
     return "\n".join(lines + ["    },", "    objects: [],", ")", ""])
-
-
-def escape():
-    n, ring, lo, hi = 48, (6, 7, 40, 41), 20, 28
-    lines = ["(", "    blocks: {"]
-    for x in range(n):
-        for z in range(n):
-            on_ring = ring[0] <= x <= ring[-1] and ring[0] <= z <= ring[-1]
-            road = 0 if on_ring and x in ring else 1 if on_ring and z in ring else None
-            lines.append(ground(x, z, road))
-    for x in range(lo, hi + 1):
-        for z in range(lo, hi + 1):
-            if x in (lo, hi) or z in (lo, hi):
-                lines += [wall(x, level, z) for level in (1, 2)]
-    return done(lines)
-
-
-def strip():
-    lines = ["(", "    blocks: {"]
-    for x in range(240):
-        for z in range(5):
-            lines.append(ground(x, z, 1 if z == 2 else None))
-    return done(lines)
 
 
 def plain():
@@ -109,6 +78,6 @@ def town():
 
 
 OUT.mkdir(parents=True, exist_ok=True)
-for name, make in [("plain", plain), ("escape", escape), ("strip", strip), ("town", town)]:
+for name, make in [("plain", plain), ("town", town)]:
     (OUT / f"{name}.ron").write_text(make())
     print(f"wrote {OUT / f'{name}.ron'}")

@@ -5,7 +5,9 @@
 
 use crate::common::{forward, right};
 use crate::editor::MapRes;
-use crate::map::{Map, ParkingSpace};
+use crate::map::ParkingSpace;
+#[cfg(test)]
+use crate::map::Map;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
@@ -43,6 +45,7 @@ impl ParkingSpace {
     }
 
     /// Whether two bays overlap (separating axis test on the two rectangles).
+    #[cfg(test)]
     pub fn overlaps(&self, other: &ParkingSpace) -> bool {
         let (a, b) = (self.corners(), other.corners());
         let axes = [forward(self.angle), right(self.angle), forward(other.angle), right(other.angle)];
@@ -56,11 +59,13 @@ impl ParkingSpace {
 }
 
 /// The bay a car at `pos` stands in, if any.
+#[cfg(test)]
 pub fn bay_at(map: &Map, pos: Vec2) -> Option<&ParkingSpace> {
     map.parking.iter().find(|b| b.covers(pos))
 }
 
 /// The nearest bay to `at` with none of `cars` (ground positions) in it.
+#[cfg(test)]
 pub fn nearest_free_bay<'a>(map: &'a Map, cars: &[Vec2], at: Vec2) -> Option<&'a ParkingSpace> {
     map.parking
         .iter()

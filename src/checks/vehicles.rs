@@ -1,0 +1,145 @@
+//! Cars: crashing, knocking things over, carjacking.
+
+use super::*;
+use crate::common::{Car, Driver, Driving, Pedestrian, Wanted, right};
+use crate::damage::{KnockedOver, VehicleDamage, Wreck};
+use crate::defs::Defs;
+use crate::pedestrians::{Down, Panic};
+use crate::police::{Officer, Police};
+use crate::traffic::CarAi;
+
+const EAST: f32 = std::f32::consts::FRAC_PI_2;
+
+/// was `crash-damage`: rammed into a wall again and again: a light touch counts for nothing;
+/// dents from the 1st crash, a small flame by the 4th, a big one at the 6th and the boom
+/// `boom_after` later.
+#[test]
+fn crashes_dent_then_burn_then_blow_up() {
+    let mut game = Game::new(maps::plain());
+    let def = game.res::<Defs>().vehicle("car_red").clone();
+    // facing east, its bumper `back` short of the building's west wall (x = 24)
+    let start = |back: f32| Vec3::new(24.0 - def.hitbox[1] / 2.0 - back, 1.0, 14.5);
+    game.place(Vec3::new(21.5, 1.0, 10.5));
+    let car = game.car("car_red", start(1.0), EAST, true);
+    game.frame();
+    let ram = |game: &mut Game, speed: f32, back: f32| {
+        let mut c = game.get_mut::<Car>(car);
+        (c.pos, c.heading, c.vel) = (start(back), EAST, Vec2::new(speed, 0.0));
+    };
+    let state = |game: &Game| {
+        let d = game.get::<VehicleDamage>(car);
+        (d.hits(), d.dented(), d.flame())
+    };
+    ram(&mut game, def.damage.min_crash_speed * 0.4, 0.1);
+    // a crash counts only after `HIT_GAP` without touching anything
+    game.seconds(1.0);
+    assert_eq!(state(&game), (0, false, None), "a light touch counts");
+    let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
+    assert!(hard > def.damage.min_crash_speed);
+    for rams in 1..=6 {
+        ram(&mut game, hard, 0.3);
+        assert!(game.until(1.0, |g| state(g).0 == rams), "ram {rams}: {:?}", state(&game));
+        if rams == 6 {
+            // the big flame shows a frame or two later
+            game.until(0.2, |g| state(g).2 == Some(true));
+        }
+        let (_, dented, flame) = state(&game);
+        let ok = match rams {
+            1 => dented && flame.is_none(),
+            2 => dented && flame != Some(true),
+            3 => flame != Some(true),
+            4 | 5 => flame == Some(false),
+            _ => flame == Some(true),
+        };
+        assert!(ok, "after {rams} rams: dented {dented}, flame {flame:?}");
+        if rams < 6 {
+            game.seconds(0.5);
+        }
+    }
+    let t0 = game.res::<Time>().elapsed_secs();
+    assert!(game.until(def.damage.boom_after + 1.0, |g| g.has::<Wreck>(car)), "no boom");
+    let after = game.res::<Time>().elapsed_secs() - t0;
+    let boom = def.damage.boom_after;
+    assert!((boom - 0.3..boom + 0.8).contains(&after), "exploded {after:.1} s after the 6th crash (expected about {boom} s)");
+}
+
+/// was `knock-over`: a car drives through a trash can and a hydrant (both knocked over,
+/// walkable where they stood) and is stopped by a bollard.
+#[test]
+fn cars_knock_over_cans_and_hydrants_not_bollards() {
+    let mut game = Game::new(maps::plain());
+    let road = |x: f32| Vec3::new(x, 1.0, 16.5);
+    game.place(Vec3::new(10.5, 1.0, 18.0));
+    let [can, hydrant, bollard] = [("trash_can_full", 7.5), ("hydrant", 9.5), ("bollard", 12.5)].map(|(name, x)| game.object(name, road(x)));
+    let car = game.car("car_red", road(4.5), EAST, true);
+    game.frame();
+    game.get_mut::<Car>(car).input.throttle = 1.0;
+    game.seconds(1.0);
+    let stopped = game.until(8.0, |g| g.get::<Car>(car).speed().abs() < 0.05);
+    assert!(stopped, "the car didn't stop");
+    let x = game.get::<Car>(car).pos.x;
+    let map = &game.res::<crate::editor::MapRes>().map;
+    let knocked = &game.res::<KnockedOver>().0;
+    let down = |i: usize| knocked.iter().any(|&(j, _)| j == i) && map.objects[i].radius == 0.0;
+    let walk = |i: usize| map.ground_at(map.objects[i].pos[0], 1.0, map.objects[i].pos[2], crate::common::PERSON_HEIGHT, crate::common::PERSON_STEP).is_some();
+    assert!(x > map.objects[hydrant].pos[0] + 0.5 && x < map.objects[bollard].pos[0], "the car stopped at x {x:.2}");
+    assert!(down(can) && walk(can), "the can isn't down");
+    assert!(down(hydrant) && walk(hydrant), "the hydrant isn't down");
+    assert!(!down(bollard) && !walk(bollard), "the bollard went down");
+}
+
+/// Where the player stands to get in at `car`'s driver's door.
+fn at_door(game: &mut Game, car: Entity) {
+    let c = game.get::<Car>(car);
+    let side = right(c.heading) * (c.half.y + 0.1);
+    let pos = c.pos - Vec3::new(side.x, 0.0, side.y);
+    game.place(pos);
+}
+
+fn people(game: &mut Game) -> Vec<Entity> {
+    game.world().query_filtered::<Entity, (With<Pedestrian>, Without<Officer>)>().iter(game.app.world()).collect()
+}
+
+/// was `carjacking`: E at an AI car's driver's door throws the driver out and the player
+/// drives off in it; the driver gets up later and runs. E at a patrol car's door: no getting
+/// in, the player is wanted and the crew gets out.
+#[test]
+fn carjacking_and_not_a_police_car() {
+    let mut game = Game::new(maps::plain());
+    let car = game.car("car_red", Vec3::new(10.5, 1.0, 16.5), EAST, false);
+    game.seconds(0.5);
+    assert!(game.has::<Driver>(car) && game.has::<CarAi>(car), "the AI car has no driver");
+    at_door(&mut game, car);
+    game.tap(KeyCode::KeyE);
+    let t0 = game.res::<Time>().elapsed_secs();
+    assert!(game.until(1.5, |g| g.res::<Driving>().0 == Some(car)), "not in the car after 1.5 s");
+    let took = game.res::<Time>().elapsed_secs() - t0;
+    assert!(took > 0.3, "in after {took:.2} s: no time to pull the driver out");
+    assert!(!game.has::<Driver>(car) && !game.has::<CarAi>(car), "the AI still drives");
+    let thrown = people(&mut game);
+    assert_eq!(thrown.len(), 1, "one driver thrown out");
+    let (c, d) = (game.get::<Car>(car).pos, thrown[0]);
+    assert!(game.has::<Down>(d) && game.get::<Pedestrian>(d).pos.xz().distance(c.xz()) < 1.0, "the driver isn't lying beside the car");
+
+    let from = game.get::<Car>(car).pos;
+    game.press(KeyCode::KeyW);
+    game.seconds(1.0);
+    game.release(KeyCode::KeyW);
+    assert!(game.get::<Car>(car).pos.distance(from) > 0.5, "the car didn't drive off");
+    assert!(game.until(10.0, |g| !g.has::<Down>(d) && g.has::<Panic>(d)), "the driver doesn't get up and run");
+
+    // out, and at a patrol car's door
+    game.tap(KeyCode::KeyE);
+    game.frames(30);
+    assert_eq!(game.res::<Driving>().0, None, "still in the car");
+    let p = game.player_pos();
+    let cop = game.car("police_car", p + Vec3::new(0.0, 0.0, 3.0), EAST, true);
+    game.world().entity_mut(cop).insert((Police::default(), Driver));
+    game.frame();
+    at_door(&mut game, cop);
+    game.tap(KeyCode::KeyE);
+    let out = game.until(2.0, |g| !g.all::<Officer>().is_empty());
+    assert!(out, "the crew didn't get out");
+    assert_eq!(game.res::<Driving>().0, None, "the player got into a police car");
+    assert!(game.res::<Wanted>().level >= 1, "not wanted for trying");
+}
