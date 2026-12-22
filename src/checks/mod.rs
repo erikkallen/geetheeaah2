@@ -21,6 +21,7 @@ mod map_data;
 mod on_foot;
 mod pickups;
 mod taxis;
+mod tracks;
 mod police;
 mod vehicles;
 mod violence;
@@ -88,7 +89,7 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ))
-            .add_plugins((crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin))
+            .add_plugins((crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin, crate::tracks::TracksPlugin))
             // off unless a test inserts `HintSettings` (checks/hints.rs)
             .add_plugins(crate::hints::HintsPlugin);
         setup(&mut app);

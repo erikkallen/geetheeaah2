@@ -35,6 +35,7 @@ mod shops;
 mod sim_area;
 mod sprite;
 mod taxis;
+mod tracks;
 mod traffic;
 mod vehicles;
 mod weapons;
@@ -106,6 +107,7 @@ fn main() -> AppExit {
             alarms::AlarmsPlugin,
             car_lights::CarLightsPlugin,
             hints::HintsPlugin,
+            tracks::TracksPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {
