@@ -10,9 +10,9 @@ use crate::traffic::CarAi;
 
 const EAST: f32 = std::f32::consts::FRAC_PI_2;
 
-/// was `crash-damage`: rammed into a wall again and again: a light touch counts for nothing;
-/// dents from the 1st crash, a small flame by the 4th, a big one at the 6th and the boom
-/// `boom_after` later.
+/// was `crash-damage`: rammed into a wall again and again: a bump just under `min_crash_speed`
+/// (a nudge: over half a car's top speed) counts for nothing; dents from the 1st crash, a small
+/// flame at the 4th or 5th, a big one at the 8th and the boom `boom_after` later.
 #[test]
 fn crashes_dent_then_burn_then_blow_up() {
     let mut game = Game::new(maps::plain());
@@ -30,29 +30,30 @@ fn crashes_dent_then_burn_then_blow_up() {
         let d = game.get::<VehicleDamage>(car);
         (d.hits(), d.dented(), d.flame())
     };
-    ram(&mut game, def.damage.min_crash_speed * 0.4, 0.1);
+    ram(&mut game, def.damage.min_crash_speed * 0.9, 0.1);
     // a crash counts only after `HIT_GAP` without touching anything
     game.seconds(1.0);
-    assert_eq!(state(&game), (0, false, None), "a light touch counts");
+    assert_eq!(state(&game), (0, false, None), "a nudge counts");
     let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
     assert!(hard > def.damage.min_crash_speed);
-    for rams in 1..=6 {
+    let big = def.damage.big_flame_hits;
+    assert_eq!((def.damage.small_flame_hits, big), ([4, 5], 8), "the numbers this test expects");
+    for rams in 1..=big {
         ram(&mut game, hard, 0.3);
         assert!(game.until(1.0, |g| state(g).0 == rams), "ram {rams}: {:?}", state(&game));
-        if rams == 6 {
+        if rams == big {
             // the big flame shows a frame or two later
             game.until(0.2, |g| state(g).2 == Some(true));
         }
         let (_, dented, flame) = state(&game);
         let ok = match rams {
-            1 => dented && flame.is_none(),
-            2 => dented && flame != Some(true),
-            3 => flame != Some(true),
-            4 | 5 => flame == Some(false),
+            1..=3 => dented && flame.is_none(),
+            4 => dented && flame != Some(true),
+            5..=7 => flame == Some(false),
             _ => flame == Some(true),
         };
         assert!(ok, "after {rams} rams: dented {dented}, flame {flame:?}");
-        if rams < 6 {
+        if rams < big {
             game.seconds(0.5);
         }
     }
@@ -60,7 +61,7 @@ fn crashes_dent_then_burn_then_blow_up() {
     assert!(game.until(def.damage.boom_after + 1.0, |g| g.has::<Wreck>(car)), "no boom");
     let after = game.res::<Time>().elapsed_secs() - t0;
     let boom = def.damage.boom_after;
-    assert!((boom - 0.3..boom + 0.8).contains(&after), "exploded {after:.1} s after the 6th crash (expected about {boom} s)");
+    assert!((boom - 0.3..boom + 0.8).contains(&after), "exploded {after:.1} s after the last crash (expected about {boom} s)");
 }
 
 /// was `knock-over`: a car drives through a trash can and a hydrant (both knocked over,

@@ -14,15 +14,15 @@
       },
       "damage": {
         "health": 100,
-        "min_crash_speed": 0.5,
-        "police_ram_speed": 1.25,
+        "min_crash_speed": 1.0,
+        "police_ram_speed": 1.5,
         "smash_below": 60,
         "burn_below": 25,
         "burn_rate": 8,
         "explode_radius": 1.2,
         "explode_damage": 70,
-        "small_flame_hits": [3, 4],
-        "big_flame_hits": 6,
+        "small_flame_hits": [4, 5],
+        "big_flame_hits": 8,
         "boom_after": 3.0
       },
       "handling": {

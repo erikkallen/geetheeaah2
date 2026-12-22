@@ -1,7 +1,7 @@
 //! Damage: every `Damage` event comes off its target's `Health` here. For vehicles also:
-//! crashes are counted. The first one dents the car, the 3rd or 4th lights a small flame, the
-//! 6th a big one, and 3 s later it explodes, leaving a burnt-out wreck on a scorch mark. Bullets
-//! and blasts go through `Health` instead: low health dents it too, and at `burn_below` it
+//! crashes are counted (bumps from `min_crash_speed` up). The first one dents the car, the 4th
+//! or 5th lights a small flame, the 8th a big one, and 3 s later it explodes, leaving a
+//! burnt-out wreck on a scorch mark. Bullets and blasts go through `Health` instead: low health dents it too, and at `burn_below` it
 //! catches fire (the big flame) and burns down to 0. Either way the blast hurts cars around it
 //! (so fires spread) and people (`Damage`); their owners decide what dying means. Numbers per
 //! vehicle kind: "damage" in assets/defs/vehicles.json.
@@ -527,7 +527,7 @@ mod tests {
         assert!(h.bump(hard, dt, &mut rng), "a crash");
         assert!(!h.bump(hard, dt, &mut rng), "the same crash, next frame");
         assert_eq!(h.hits, 1);
-        assert!((3..=4).contains(&h.flame_hit));
+        assert!((4..=5).contains(&h.flame_hit));
         assert_eq!(h.wanted_flame(false), None);
         while h.hits < h.flame_hit {
             for _ in 0..30 {
