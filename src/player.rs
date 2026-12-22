@@ -6,7 +6,7 @@
 
 use crate::AppState;
 use crate::common::{
-    Car, Driver, Driving, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, WALK_SPEED, Walk,
+    Car, Driver, Driving, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, RUN_SPEED, WALK_SPEED, Walk,
     blocking_cars, forward, movement, person_outline, right, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
@@ -16,7 +16,6 @@ use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
 
-const RUN_SPEED: f32 = 2.4;
 /// Walking backwards is slower.
 const BACK_FACTOR: f32 = 0.6;
 /// Turning on the spot with A/D, radians per second.

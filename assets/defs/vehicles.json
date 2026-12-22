@@ -7,8 +7,8 @@
       "wreck": "wreck_car",
       "damage": {
         "health": 100,
-        "min_crash_speed": 2.0,
-        "crash_damage": 10,
+        "min_crash_speed": 1.0,
+        "crash_damage": 20,
         "smash_below": 60,
         "burn_below": 25,
         "burn_rate": 8,
@@ -16,10 +16,10 @@
         "explode_damage": 70
       },
       "handling": {
-        "max_speed": 7.0,
-        "reverse_speed": 2.5,
-        "accel": 4.0,
-        "brake": 8.0,
+        "max_speed": 3.5,
+        "reverse_speed": 1.2,
+        "accel": 2.5,
+        "brake": 5.0,
         "drag": 0.5,
         "wheelbase": 0.34,
         "max_steer": 0.6,
@@ -35,9 +35,9 @@
       "extends": "car",
       "sprites": ["car_sport", "car_sport_yellow"],
       "handling": {
-        "max_speed": 11.0,
-        "accel": 7.0,
-        "brake": 10.0,
+        "max_speed": 5.5,
+        "accel": 4.0,
+        "brake": 6.5,
         "grip": 11.0,
         "steer_speed": 10.0
       }
@@ -46,9 +46,9 @@
       "extends": "car",
       "sprites": ["car_old", "car_old_cream"],
       "handling": {
-        "max_speed": 5.0,
-        "accel": 2.5,
-        "brake": 5.0,
+        "max_speed": 2.6,
+        "accel": 1.6,
+        "brake": 3.5,
         "grip": 7.0,
         "steer_speed": 5.0,
         "steer_falloff": 0.45
@@ -62,9 +62,9 @@
       "wreck": "wreck_truck",
       "damage": { "health": 180, "burn_rate": 5, "explode_radius": 1.6, "explode_damage": 90 },
       "handling": {
-        "max_speed": 5.0,
-        "accel": 2.0,
-        "brake": 5.0,
+        "max_speed": 2.3,
+        "accel": 1.3,
+        "brake": 3.5,
         "wheelbase": 0.55,
         "max_steer": 0.5,
         "steer_speed": 4.0,
@@ -81,9 +81,10 @@
       "damage": { "health": 50, "burn_below": 15, "burn_rate": 10, "explode_radius": 0.8, "explode_damage": 40 },
       "rider": true,
       "handling": {
-        "max_speed": 9.0,
-        "reverse_speed": 1.0,
-        "accel": 6.0,
+        "max_speed": 4.5,
+        "reverse_speed": 0.6,
+        "accel": 3.8,
+        "brake": 5.0,
         "wheelbase": 0.22,
         "max_steer": 0.7,
         "steer_speed": 12.0,

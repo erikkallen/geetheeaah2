@@ -6,6 +6,14 @@ use crate::editor::MeshView;
 use crate::schedule::Stage;
 use bevy::prelude::*;
 
+/// Camera height over the player on foot, cells. The view is 45 degrees high, so ~0.83 x
+/// height cells show top to bottom: ~5 on foot.
+const WALK_HEIGHT: f32 = 6.0;
+/// Over a car standing still, and how much higher per cell/s of speed: a car at its top speed
+/// (3.5) sees ~4 cells ahead, a sports car (5.5) ~5, about a second of driving.
+const DRIVE_HEIGHT: f32 = 7.0;
+const ZOOM_PER_SPEED: f32 = 1.0;
+
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
@@ -26,7 +34,7 @@ fn follow_camera(
     let at = focus(&player, &driving, &cars);
     // zoom out with speed so you can see where you're going
     let speed = driving.0.and_then(|e| cars.get(e).ok()).map_or(0.0, |c| c.vel.length());
-    let mut target_height = if driving.0.is_some() { 7.0 + speed * 0.8 } else { 6.0 };
+    let mut target_height = if driving.0.is_some() { DRIVE_HEIGHT + speed * ZOOM_PER_SPEED } else { WALK_HEIGHT };
     // indoors: stay above the roof, so its walls don't fill the screen
     if let Some(top) = view.see_through.iter().map(|k| k[1] + 1).max() {
         target_height = target_height.max(top as f32 - at.y + 3.0);
