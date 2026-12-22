@@ -23,7 +23,7 @@ impl Plugin for CameraPlugin {
     }
 }
 
-fn follow_camera(
+pub(crate) fn follow_camera(
     time: Res<Time>,
     driving: Res<Driving>,
     player: Single<&Player>,

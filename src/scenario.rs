@@ -121,7 +121,7 @@ const SCENARIOS: [&str; 35] = [
     // wanted 1 on the long road, an officer on foot 1.5 cells behind: walking away the gap
     // doesn't grow; running it does, out of their sight before the stamina is gone
     "outrun-foot",
-    // running in a small circle: the stamina (and its HUD bar) runs dry after max / drain s,
+    // running round a small square: the stamina (and its HUD bar) runs dry after max / drain s,
     // then only walking with Shift held, running again once some is back; standing, it fills up
     "stamina",
     // run dry, then onto a pill: the stamina is back by the pill's amount and the pill is gone
@@ -2257,7 +2257,7 @@ fn outrun_foot(
         commands.entity(cop).insert(Police::default());
         test.officer = Some(crate::police::spawn_officer(&mut commands, STRIP_START - Vec3::X * 1.5, east, cop));
         (p.pos, p.heading, wanted.level) = (STRIP_START, east, 1);
-        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyD);
         (test.step, test.since) = (1, t);
         scenario.log("wanted 1, an officer on foot 1.5 cells behind: walking east");
         return;
@@ -2300,7 +2300,7 @@ struct StaminaTest {
     window: f32,
 }
 
-/// Run in a small circle until the stamina is gone; walk; run again; stand until it is full.
+/// Run round a small square until the stamina is gone; walk; run again; stand until it is full.
 #[allow(clippy::too_many_arguments)]
 fn stamina(
     time: Res<Time>,
@@ -2318,7 +2318,7 @@ fn stamina(
     if t > 60.0 {
         return scenario.finish(&time, false, format!("stuck at step {} (stamina {:.0})", test.step, s.left));
     }
-    // the speed over the last half second (the circle is wide enough for steps to be straight)
+    // the speed over the last half second (each step is straight)
     let step = test.last.map_or(0.0, |l| l.xz().distance(p.pos.xz()));
     test.last = Some(p.pos);
     test.path += step;
@@ -2333,15 +2333,22 @@ fn stamina(
         Val::Percent(w) => w,
         _ => -1.0,
     };
+    // round a 1.5-cell square while running or walking: up, right, down, left, a second each
+    if matches!(test.step, 1 | 2) {
+        let side = [KeyCode::KeyW, KeyCode::KeyD, KeyCode::KeyS, KeyCode::KeyA];
+        let now = side[(since as usize) % 4];
+        for k in side.into_iter().filter(|&k| k != now) {
+            keys.release(k);
+        }
+        keys.press(now);
+    }
     match test.step {
         0 => {
             p.pos = Vec3::new(8.5, 1.0, 8.5);
             (test.last, test.path, test.window) = (Some(p.pos), 0.0, 0.0);
-            keys.press(KeyCode::KeyW);
             keys.press(KeyCode::ShiftLeft);
-            keys.press(KeyCode::KeyA);
             (test.step, test.since) = (1, t);
-            scenario.log("running in a circle");
+            scenario.log("running round a small square");
         }
         1 => {
             if let Some(v) = speed.filter(|_| since < 3.0 && !s.spent)
@@ -2461,7 +2468,7 @@ fn catch(
         let e = spawn_pedestrian(&mut commands, STRIP_START + Vec3::X * 1.5, east);
         commands.entity(e).insert(Panic { from: STRIP_START.xz(), left: 60.0 });
         *test = (Some(e), t);
-        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyD);
         keys.press(KeyCode::ShiftLeft);
         keys.press(crate::weapons::FIRE_KEY);
         scenario.log("a pedestrian flees 1.5 cells ahead: running after them");
