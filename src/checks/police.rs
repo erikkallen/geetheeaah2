@@ -173,11 +173,13 @@ fn a_sports_car_gets_away() {
     let east = std::f32::consts::FRAC_PI_2;
     let at = Vec3::new(14.5, 1.0, 2.5);
     let car = game.car("car_sport", at, east, true);
-    let cop = police_car(&mut game, at - Vec3::X * 4.5, east);
+    let cop = police_car(&mut game, at - Vec3::X * 8.25, east);
     game.drive(Some(car));
     game.res_mut::<Wanted>().level = 1;
     game.record::<crate::events::Busted>();
     game.press(KeyCode::KeyW);
+    // 3.75 cells further off than it started (it was 7.5, from 4.5, before the cars went half
+    // as fast: the same time)
     let away = game.until(20.0, |g| g.get::<Car>(car).pos.x - g.get::<Car>(cop).pos.x > 12.0);
     let gap = game.get::<Car>(car).pos.x - game.get::<Car>(cop).pos.x;
     assert!(away, "the police car is still {gap:.1} cells behind after 20 s");

@@ -245,7 +245,8 @@ mod tests {
 
     /// Every vehicle def's parts are on its sprites, where the texture generator drew them:
     /// headlights on the pale yellow lamps, tail lights on the red ones, roof lights on the red
-    /// and blue bar, indicators on the body; axles front to back within the sprite.
+    /// and blue bar, indicators on the body; axles front to back within the sprite. Also the
+    /// turning and the lights' logic, folded in.
     #[test]
     fn parts_sit_where_the_sprites_draw_them() {
         use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
@@ -282,9 +283,37 @@ mod tests {
                 }
             }
         }
+        turning_pivots_on_the_rear_axle(&defs);
+        what_lights_up();
     }
 
-    #[test]
+    /// Turning: the rear axle comes from the sprite (`parts.axles`) and stays put while the car
+    /// turns; the turning circle at full lock is what it was with the old hand-set wheelbases.
+    fn turning_pivots_on_the_rear_axle(defs: &Defs) {
+        // wheelbase and max_steer before the axles came from the sprites
+        let old = |name: &str| match name {
+            "truck" => (0.55, 0.5),
+            "motorbike" => (0.22, 0.7),
+            "ambulance" => (0.4, 0.55),
+            _ => (0.34, 0.6f32),
+        };
+        for (name, d) in &defs.vehicles {
+            let h = d.handling;
+            let sprite_axle = crate::defs::Parts::offset([0.0, d.parts.axles[1]], d.size).y;
+            assert!((h.rear_axle + sprite_axle).abs() < 1e-5 && h.rear_axle > 0.0, "{name}: rear axle {}", h.rear_axle);
+            let (pos, heading, turned) = (Vec2::new(3.0, 4.0), 0.3, 0.8);
+            let next = crate::vehicles::pivot(pos, heading, turned, h.rear_axle);
+            let axle = |p: Vec2, a: f32| p - crate::common::forward(a) * h.rear_axle;
+            assert!(axle(pos, heading).distance(axle(next, turned)) < 1e-5, "{name}: the rear axle moved");
+            assert!(next.distance(pos) > 0.01, "{name}: the middle didn't swing round");
+            let (wb, steer) = old(name);
+            let (was, is) = (wb / steer.tan(), h.wheelbase / h.max_steer.tan());
+            assert!((is / was - 1.0).abs() < 0.03, "{name}: turning circle {is} (was {was})");
+        }
+    }
+
+
+    /// What lights up when (one test with the parts': each test costs its start-up).
     fn what_lights_up() {
         let s = |brake, alarm, flashing| State { night: false, brake, indicate: Indicate::Off, alarm, flashing };
         let idle = s(false, None, false);

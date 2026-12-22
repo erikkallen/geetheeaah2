@@ -119,7 +119,7 @@ fn car_floor(map: &Map, p: Vec3, outline: &[Vec2], h: &Handling, pass: &dyn Fn(&
 
 /// Where a car's middle goes when it turns from `heading` to `turned` about its rear axle,
 /// `rear` cells behind the middle (the bicycle model: the rear axle stays put).
-fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
+pub(crate) fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
     pos - forward(heading) * rear + forward(turned) * rear
 }
 
@@ -293,33 +293,6 @@ mod tests {
         assert!(touches(fp(&a), Vec2::new(0.5, 0.5 - a.half.x - 0.02), 0.03), "a can at the bumper");
         assert!(!touches(fp(&a), Vec2::new(0.5 + a.half.y + 0.05, 0.5), 0.03), "a can beside it");
         assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
-    }
-
-    /// The rear axle comes from the sprite (`parts.axles`) and stays put while the car turns;
-    /// the turning circle at full lock is what it was with the old hand-set wheelbases.
-    #[test]
-    fn turning_pivots_on_the_rear_axle() {
-        let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
-        // wheelbase and max_steer before the axles came from the sprites
-        let old = |name: &str| match name {
-            "truck" => (0.55, 0.5),
-            "motorbike" => (0.22, 0.7),
-            "ambulance" => (0.4, 0.55),
-            _ => (0.34, 0.6f32),
-        };
-        for (name, d) in &defs.vehicles {
-            let h = d.handling;
-            let sprite_axle = crate::defs::Parts::offset([0.0, d.parts.axles[1]], d.size).y;
-            assert!((h.rear_axle + sprite_axle).abs() < 1e-5 && h.rear_axle > 0.0, "{name}: rear axle {}", h.rear_axle);
-            let (pos, heading, turned) = (Vec2::new(3.0, 4.0), 0.3, 0.8);
-            let next = pivot(pos, heading, turned, h.rear_axle);
-            let axle = |p: Vec2, a: f32| p - forward(a) * h.rear_axle;
-            assert!(axle(pos, heading).distance(axle(next, turned)) < 1e-5, "{name}: the rear axle moved");
-            assert!(next.distance(pos) > 0.01, "{name}: the middle didn't swing round");
-            let (wb, steer) = old(name);
-            let (was, is) = (wb / steer.tan(), h.wheelbase / h.max_steer.tan());
-            assert!((is / was - 1.0).abs() < 0.03, "{name}: turning circle {is} (was {was})");
-        }
     }
 
     #[test]
