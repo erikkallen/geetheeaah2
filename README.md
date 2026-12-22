@@ -18,7 +18,7 @@ consequences. It comes with an in-game map editor; press F5 to play the map you'
 - **Cars, trucks and motorbikes,** each with its own handling: rear-axle steering, drifting with
   the handbrake, collisions, damage, fire and explosions that leave burnt-out wrecks.
 - **A living city:** AI traffic that follows the roads, pedestrians who wander, cross at zebra
-  crossings and flee from danger, and police who come after you when you're wanted.
+  crossings and flee from danger, and police who come after you when you're wanted: they only find you by sight, so get out of view (or outrun them in a fast car) and the stars blink and drop.
 - **A HUD** with health, wanted stars, weapon and ammo, and speed.
 
 ## Running it
