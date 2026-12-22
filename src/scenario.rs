@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 35] = [
+const SCENARIOS: [&str; 36] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -132,6 +132,10 @@ const SCENARIOS: [&str; 35] = [
     // a pedestrian fleeing 1.5 cells ahead on the long road: running after them, the player
     // catches up and punches them
     "catch",
+    // the character screen (screenshot target/scenario-character-screen.png): a look picked
+    // with its buttons' actions and a name typed, Enter: the player's sprite has the look and
+    // the name is kept; opened again, Skip gives the default look and "Sam"
+    "character",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -163,6 +167,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("stamina", "plain"),
     ("pill", "plain"),
     ("catch", "strip"),
+    ("character", "plain"),
 ];
 
 #[derive(Resource)]
@@ -219,6 +224,9 @@ impl Plugin for ScenarioPlugin {
             }
             app.add_systems(Update, perf.after(Stage::Presentation).before(wrap_up));
         }
+        if name == "character" {
+            app.insert_resource(crate::character::CharacterSelect { pending: true });
+        }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
@@ -236,6 +244,7 @@ impl Plugin for ScenarioPlugin {
                     .before(wrap_up)
                     .run_if(in_state(AppState::Play)),
             )
+            .add_systems(Update, character.run_if(is("character")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             // (the tuple below is full)
             .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
@@ -2534,5 +2543,96 @@ fn catch(
     }
     if since > 15.0 {
         scenario.finish(&time, false, format!("not caught in 15 s: {gap:.2} cells ahead (stamina {:.0})", s.left));
+    }
+}
+
+/// A key typed on the keyboard: pressed and released.
+fn type_key(keys: &mut MessageWriter<bevy::input::keyboard::KeyboardInput>, window: Entity, key_code: KeyCode, logical_key: bevy::input::keyboard::Key) {
+    use bevy::input::{ButtonState, keyboard::{Key, KeyboardInput}};
+    let text = if let Key::Character(c) = &logical_key { Some(c.clone()) } else { None };
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        keys.write(KeyboardInput { key_code, logical_key: logical_key.clone(), state, text: text.clone().filter(|_| state == ButtonState::Pressed), repeat: false, window });
+    }
+}
+
+/// The character screen: pick a look and a name, Enter; open it again and Skip.
+#[allow(clippy::too_many_arguments)]
+fn character(
+    mut commands: Commands,
+    time: Res<Time>,
+    virtual_time: Res<Time<bevy::time::Virtual>>,
+    mut scenario: ResMut<Scenario>,
+    mut select: ResMut<crate::character::CharacterSelect>,
+    look: Res<crate::character::PlayerLook>,
+    sprite: Res<crate::character::PlayerSprite>,
+    images: Res<Assets<Image>>,
+    materials: Res<Assets<StandardMaterial>>,
+    screen: Query<(), With<crate::character::CharacterScreen>>,
+    player: Single<&MeshMaterial3d<StandardMaterial>, With<Player>>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+    mut actions: MessageWriter<crate::character::Action>,
+    mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    mut test: Local<(u32, u32, u32)>,
+) {
+    use crate::character::{Action, CAPS, Field, PlayerLook, SHIRTS};
+    use bevy::input::keyboard::Key;
+    let (step, frames, total) = &mut *test;
+    *frames += 1;
+    *total += 1;
+    let next = |s: &mut u32, f: &mut u32, to| (*s, *f) = (to, 0);
+    if *total > 3000 {
+        return scenario.finish(&time, false, format!("stuck at step {step}"));
+    }
+    let open = !screen.is_empty();
+    let sheet = images.get(&sprite.sheet).and_then(|i| i.data.clone()).unwrap_or_default();
+    // frame 0 of the sheet at (x, y) close to `rgb`
+    let near = |x: usize, y: usize, rgb: [u8; 3]| {
+        let p = &sheet[(y * 128 + x) * 4..][..4];
+        p[3] == 255 && (0..3).all(|c| p[c].abs_diff(rgb[c]) <= 12)
+    };
+    let worn = materials.get(&player.0).is_some_and(|m| m.base_color_texture.as_ref() == Some(&sprite.sheet));
+    let picked = PlayerLook { body: 2, skin: 3, hair: 3, shirt: 1, cap: 2, name: "Alex".into() };
+    match *step {
+        // the screen is up, the game waits, the parts are loaded
+        0 if open && virtual_time.is_paused() && *frames > 30 && sheet.chunks(4).any(|p| p[3] > 0) => {
+            for (f, by) in [(Field::Body, 1), (Field::Skin, 3), (Field::Hair, 2), (Field::Shirt, 1), (Field::Cap, 1)] {
+                actions.write(Action::Change(f, by));
+            }
+            for _ in 0..3 {
+                type_key(&mut keys, *window, KeyCode::Backspace, Key::Backspace);
+            }
+            for (code, c) in [(KeyCode::KeyA, "A"), (KeyCode::KeyL, "l"), (KeyCode::KeyE, "e"), (KeyCode::KeyX, "x")] {
+                type_key(&mut keys, *window, code, Key::Character(c.into()));
+            }
+            next(step, frames, 1);
+        }
+        1 if *frames > 10 => {
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-character-screen.png"));
+            next(step, frames, 2);
+        }
+        2 if *frames > 20 => {
+            type_key(&mut keys, *window, KeyCode::Enter, Key::Enter);
+            next(step, frames, 3);
+        }
+        3 if *frames > 5 => {
+            let looks = near(8, 17, SHIRTS[1].1) && near(16, 16, CAPS[2].1.unwrap());
+            scenario.log(&format!("after Enter: screen open {open}, paused {}, look {:?}, worn {worn}, sprite has the colours {looks}", virtual_time.is_paused(), *look));
+            if open || virtual_time.is_paused() || *look != picked || !worn || !looks {
+                return scenario.finish(&time, false, format!("picked look not applied: {:?}", *look));
+            }
+            select.pending = true;
+            next(step, frames, 4);
+        }
+        4 if open => {
+            actions.write(Action::Skip);
+            next(step, frames, 5);
+        }
+        5 if *frames > 5 => {
+            let looks = near(10, 17, SHIRTS[0].1) && near(16, 16, CAPS[1].1.unwrap());
+            let ok = !open && !virtual_time.is_paused() && *look == PlayerLook::default() && look.name == "Sam" && worn && looks;
+            scenario.finish(&time, ok, format!("picked {picked:?} and it was worn; Skip: look {:?}, sprite default {looks}, screen open {open}", *look));
+            next(step, frames, 6);
+        }
+        _ => {}
     }
 }
