@@ -26,13 +26,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `fix/dumpster-height` (`assets/defs/decorations.json`, maybe `sprite.rs`): dumpsters stand far too high (`lift` 0.15 with `size` 0.36), so their shadows land far away from them. Put them on the ground at a sensible size, then check the other decorations and objects for the same problem (lift too big for their size, shadow far off).
 - `feat/drive-align` (`vehicles.rs`, with `fix/lamp-posts`): when you drive on a road tile and don't steer, the car eases back to the nearest of the four tile directions, but only within about 25 degrees, so a quick tap changes lane and a real turn at a junction isn't undone. Off-road you steer freely. AI cars aren't affected.
 - `fix/lamp-posts` (`vehicles.rs`; with `feat/drive-align`): cars don't hit lamp posts (`street_light`, `street_light_double` in `objects.json`): they no longer bump, stop or take crash damage on them. People still walk around them and bullets still stop at them.
-- `feat/hospital-gunshop` (after `feat/missions`): a hospital and a gun shop on the map, each with a menu like the garage's (walk in, choose, buy).
-  - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
-  - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
-- `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
 
 ## Done
 
+- `feat/shops`: hospital (health $100, armour $300; after WASTED you wake up there and pay up to $250), gun shop (pistol, SMG, ammo; shotgun after Jake's third mission), clothes shop (new shirt or cap, -1 star); three city buildings with their own fronts and floor signs; prices in `assets/defs/shops.json`.
 - `feat/missions`: phones ring when a mission waits; walk up to answer; dialog box (pauses play); objective line, target arrow, MISSION PASSED/FAILED; missions as JSON chains (`assets/missions/jake.json`: intro, steal and deliver a car, kill a cop and lose the police); tested headless in `cargo test`.
 - `feat/building-looks`: 13 wall looks (7 city styles, shop fronts on ~60% of city ground floors, 3 house colours), 6 roof types, parapets and eaves on every roof edge; atlas 16x16; city layout unchanged.
 - `feat/map-expansion`: a mainland ring around the island (145x145 cells) with farms, suburbs (150 houses) and industry (warehouses, containers, cranes, platforms with ramps and a walkway), 4 bridges; `map-areas` scenario; `src/grid.rs` car grid makes traffic, bumps and walkers near-linear (perf-big 177 -> 17-40 ms).
@@ -69,6 +66,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Shops: BUSTED still sends you to the start spot; clothes step to the next colour instead of a picker; menus and sign size not yet checked on screen.
 - Builds are slow (about a minute after one change, minutes under load): debug info on, default linker, Bevy linked statically. Try `debug = "line-tables-only"`, lld, and `bevy/dynamic_linking` for dev.
 - The editor tile palette shows 256 slots, mostly empty magenta.
 - 8-bit beige gravel looks grey-green (no beige in the palette).
