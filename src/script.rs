@@ -199,7 +199,6 @@ mod tests {
         panic!("still running: {calls:?}");
     }
 
-    #[test]
     fn a_script_calls_game_functions_and_ends() {
         let s = scripts("objective('go')\nwait_seconds(1)\nreturn 'done'");
         let (calls, end) = run(&s, 10);
@@ -207,7 +206,6 @@ mod tests {
         assert!(matches!(end, Resumed::Ended(Some(ref l)) if l == "done"), "{end:?}");
     }
 
-    #[test]
     fn errors_name_the_file_and_line() {
         let (_, end) = run(&scripts("objective('a')\nlocal x = nil + 1"), 5);
         assert!(matches!(end, Resumed::Error(ref m) if m.starts_with("t.luau:2:")), "{end:?}");
@@ -221,7 +219,6 @@ mod tests {
         assert!(matches!(s.resume(&thread, refused), Resumed::Error(ref m) if m == "t.luau:3: bad text"));
     }
 
-    #[test]
     fn the_sandbox() {
         let (_, end) = run(&scripts("return tostring(io) .. tostring(os) .. tostring(require)"), 2);
         assert!(matches!(end, Resumed::Ended(Some(ref l)) if l == "nilnilnil"), "{end:?}");
@@ -240,5 +237,13 @@ mod tests {
         // only game functions yield
         let (_, end) = run(&scripts("coroutine.yield(5)"), 2);
         assert!(matches!(end, Resumed::Error(_)), "{end:?}");
+    }
+
+    /// In one test: each test costs start-up instructions (tools/test-times.sh).
+    #[test]
+    fn the_runtime() {
+        a_script_calls_game_functions_and_ends();
+        errors_name_the_file_and_line();
+        the_sandbox();
     }
 }

@@ -194,7 +194,6 @@ mod tests {
     use super::*;
     use crate::checks::maps;
 
-    #[test]
     fn the_fare_numbers_make_sense() {
         let text = std::fs::read_to_string(format!("{}/taxis.json", crate::defs::DEFS_DIR)).unwrap();
         let d = &serde_json::from_str::<serde_json::Value>(&text).unwrap()["taxis"];
@@ -218,7 +217,6 @@ mod tests {
         map
     }
 
-    #[test]
     fn destinations_are_reachable_kerbs_a_trip_away() {
         let map = map(60);
         let kerbs = kerbs(&map);
@@ -238,5 +236,12 @@ mod tests {
             assert!((k.at.z < 2.0) == (k.heading.abs() > 3.0), "{k:?}");
         }
         assert!(pick_kerb(&kerbs, &dist, [100, 200], &mut rng).is_none(), "nothing that far");
+    }
+
+    /// In one test: each test costs start-up instructions (tools/test-times.sh).
+    #[test]
+    fn taxi_rules() {
+        the_fare_numbers_make_sense();
+        destinations_are_reachable_kerbs_a_trip_away();
     }
 }

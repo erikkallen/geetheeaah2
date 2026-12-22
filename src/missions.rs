@@ -919,14 +919,12 @@ mod tests {
         Progress::Going
     }
 
-    #[test]
     fn chains_come_from_script_names() {
         let names = ["jake_2_cars", "taxi", "jake_10_last", "amy_1_hi", "jake_1_intro", "side_job"];
         let c = chains(names.into_iter());
         assert_eq!(c, [Chain { name: "amy".into(), missions: vec!["amy_1_hi".into()] }, Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_10_last".into()] }]);
     }
 
-    #[test]
     fn what_a_car_is_worth() {
         let steal = Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: Some(1000), per_upgrade: 40 };
         assert_eq!(car_value(&steal, "sports", 0), Some(1500));
@@ -937,7 +935,6 @@ mod tests {
         assert_eq!(car_value(&Wait::Wanted(0), "sports", 0), None);
     }
 
-    #[test]
     fn steal_and_deliver_hand_back_the_car() {
         let mut run = Run::default();
         assert_eq!(play(&Wait::Dialog, &mut run, &Seen { dialog_open: true, ..default() }, 10), Progress::Going);
@@ -953,7 +950,6 @@ mod tests {
         assert_eq!(run.car, None);
     }
 
-    #[test]
     fn losing_the_car_fails() {
         let steal = Wait::Steal { cars: [("sports".into(), 1500)].into(), upgraded: None, per_upgrade: 0 };
         let mut run = Run::default();
@@ -962,7 +958,6 @@ mod tests {
         assert_eq!(play(&Wait::Deliver { at: None }, &mut run, &Seen { car_lost: true, ..default() }, 1), Progress::Failed("The car was destroyed".into()));
     }
 
-    #[test]
     fn dying_or_getting_busted_fails() {
         for why in ["WASTED", "BUSTED"] {
             let mut run = Run::default();
@@ -970,7 +965,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn kill_a_cop_then_lose_the_police() {
         let kill = Wait::Kill { target: Victim::Cop, count: 2 };
         let mut run = Run::default();
@@ -982,7 +976,6 @@ mod tests {
         assert_eq!(Victim::parse("dog"), None);
     }
 
-    #[test]
     fn time_runs_out() {
         let mut run = Run { time_left: Some(1.0), ..default() };
         let goto = Wait::Goto { at: Vec3::ZERO, radius: 1.0 };
@@ -992,7 +985,6 @@ mod tests {
         assert_eq!(play(&Wait::Frame, &mut Run::default(), &tick, 1), Progress::Done(Reply::Seconds(0.25)));
     }
 
-    #[test]
     fn stops_and_pick_ups() {
         let taxi = entity();
         let mut run = Run { car: Some((taxi, 0)), stay_in_car: Some("You left the taxi".into()), ..default() };
@@ -1008,7 +1000,6 @@ mod tests {
         assert_eq!(play(&stop, &mut run, &Seen::default(), 1), Progress::Failed("You left the taxi".into()));
     }
 
-    #[test]
     fn a_chain_rings_for_the_next_mission() {
         let mut missions = Missions::new(chains(["a_1_x", "a_2_y"].into_iter()));
         assert_eq!(missions.waiting(), Some((0, 0)));
@@ -1019,6 +1010,20 @@ mod tests {
         assert_eq!(missions.waiting(), Some((0, 1)));
         missions.done[0] = 2;
         assert_eq!(missions.waiting(), None, "all done");
+    }
+
+    /// The rules above, in one test: each test costs start-up instructions (tools/test-times.sh).
+    #[test]
+    fn mission_rules() {
+        chains_come_from_script_names();
+        what_a_car_is_worth();
+        steal_and_deliver_hand_back_the_car();
+        losing_the_car_fails();
+        dying_or_getting_busted_fails();
+        kill_a_cop_then_lose_the_police();
+        time_runs_out();
+        stops_and_pick_ups();
+        a_chain_rings_for_the_next_mission();
     }
 }
 
@@ -1298,47 +1303,56 @@ mod app_tests {
         assert_eq!(game.missions().done[0], 1);
     }
 
-    /// Side job `script` (one of `extra`) started, run until it ends (at most `frames`); the
-    /// banner.
-    fn side(extra: &[(&str, &str)], frames: u32) -> (Game, Option<(bool, String)>) {
-        let mut game = Game::new(3, extra);
-        game.world().resource_mut::<Missions>().start_side(extra[0].0, None);
+    /// Plays side job `script` until it ends (at most `frames`); the banner.
+    fn side(game: &mut Game, script: &str, frames: u32) -> Option<(bool, String)> {
+        game.world().resource_mut::<Missions>().start_side(script, None);
         for _ in 0..frames {
             game.frames(1);
             if game.on().is_none() {
                 break;
             }
         }
-        let banner = game.banner();
-        (game, banner)
+        game.banner()
     }
 
+    /// One game for every side-job script (each test costs start-up instructions).
     #[test]
-    fn time_runs_out() {
-        let (game, banner) = side(&[("t", "timer(0.5)\nobjective('Hurry')\nwait_seconds(10)")], 60);
-        assert_eq!(banner, Some((false, "Out of time".into())));
+    fn side_jobs_timers_errors_and_spawns() {
+        let in_time = "timer(2)\nwait_seconds(0.5)\nlocal left = time_left()\ntimer(nil)\n\
+                       assert(left < 1.6 and left > 1.4, left)\nassert(player_name() == 'Sam')\n\
+                       assert(nearest_phone() == vec(5.5, 1, 5.5))\nassert(nearest_garage().x > 9)\n\
+                       wait_until(function() return player_pos().x > 3 end)\nreward(7)";
+        let errors = [("syntax", "objective('a'\n"), ("runtime", "wait_frame()\nlocal x = nil + 1"), ("argument", "wait_kill('dog')"), ("io", "io.write('x')"), ("os", "os.exit(1)")];
+        let mut scripts = vec![
+            ("late", "timer(0.5)\nobjective('Hurry')\nwait_seconds(10)"),
+            ("in_time", in_time),
+            ("hung_up", "fail('Jake hung up')"),
+            ("car", "local c = spawn_car('car_red', vec(6.5, 1, 6.5))\ntarget(c)\nwait_frame()\nwait_frame()"),
+        ];
+        scripts.extend(errors);
+        let mut game = Game::new(3, &scripts);
+
+        assert_eq!(side(&mut game, "late", 60), Some((false, "Out of time".into())));
         assert_eq!(game.missions().done[0], 3, "a side job is no story mission");
         // in time: waits, timers and the game functions that answer at once
-        let script = "timer(2)\nwait_seconds(0.5)\nlocal left = time_left()\ntimer(nil)\n\
-                      assert(left < 1.6 and left > 1.4, left)\nassert(player_name() == 'Sam')\n\
-                      assert(nearest_phone() == vec(5.5, 1, 5.5))\nassert(nearest_garage().x > 9)\n\
-                      wait_until(function() return player_pos().x > 3 end)\nreward(7)";
-        let (mut game, banner) = side(&[("t", script)], 40);
-        assert_eq!(game.on().map(|o| o.0), Some("t"), "{banner:?}");
+        let banner = side(&mut game, "in_time", 40);
+        assert_eq!(game.on().map(|o| o.0), Some("in_time"), "{banner:?}");
         game.walk_to(Vec3::new(4.0, 1.0, 1.5));
         game.frames(3);
         assert_eq!(game.banner(), Some((true, "$ 7".into())));
         assert_eq!(game.on(), None);
-    }
-
-    #[test]
-    fn script_errors_fail_the_mission_not_the_game() {
-        for (source, why) in [("objective('a'\n", "syntax"), ("wait_frame()\nlocal x = nil + 1", "runtime"), ("wait_kill('dog')", "bad argument"), ("io.write('x')", "no io"), ("os.exit(1)", "no os")] {
-            let (game, banner) = side(&[("t", source)], 5);
-            assert_eq!((game.on().is_none(), banner), (true, Some((false, "Script error".into()))), "{why}");
-        }
         // fail() is the script's own: its reason on the banner
-        let (_, banner) = side(&[("t", "fail('Jake hung up')")], 5);
-        assert_eq!(banner, Some((false, "Jake hung up".into())));
+        assert_eq!(side(&mut game, "hung_up", 5), Some((false, "Jake hung up".into())));
+        // a broken script fails the mission, not the game
+        for (name, _) in errors {
+            assert_eq!(side(&mut game, name, 5), Some((false, "Script error".into())), "{name}");
+            assert_eq!(game.on(), None);
+        }
+        // spawned cars: the arrow follows them
+        game.world().resource_mut::<Missions>().start_side("car", None);
+        game.frames(2);
+        let cars: Vec<Vec3> = game.world().query::<&Car>().iter(game.app.world()).map(|c| c.pos).collect();
+        assert_eq!(cars.len(), 1);
+        assert!(cars[0].distance(Vec3::new(6.5, 1.0, 6.5)) < 0.01 && game.guidance().target == Some(cars[0]), "{cars:?} {:?}", game.guidance().target);
     }
 }

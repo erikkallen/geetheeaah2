@@ -90,34 +90,27 @@ fn a_whole_fare() {
 }
 
 #[test]
-fn getting_out_fails_the_fare_and_the_fare_gets_out_too() {
+fn a_dead_fare_fails_the_next_waves_and_getting_out_ends_duty() {
     let mut game = mission_game(maps::strip(80));
     let taxi = game.car("car_yellow", Vec3::new(5.5, 1.0, 2.69), std::f32::consts::FRAC_PI_2, true);
     game.frames(2);
     game.drive(Some(taxi));
     game.tap(DUTY_KEY);
     game.frames(2);
+    // the fare dies while waving: failed, but still on duty and the next one waves
+    let (fare, _) = waving(&mut game).unwrap();
+    game.world().entity_mut(fare).insert(crate::common::Dead);
+    assert!(game.until(0.2, |g| g.res::<Guidance>().banner.is_some()));
+    assert_eq!(game.res_mut::<Guidance>().banner.take(), Some((false, "The fare is dead".into())));
+    assert!(game.until(0.2, |g| waving(g).is_some_and(|w| w.0 != fare)) && game.res::<Duty>().on, "no next fare");
+    // picked up, then out of the taxi: failed, off duty, and the fare gets out too
     let (_, at) = waving(&mut game).unwrap();
     stop_at(&mut game, taxi, at);
     assert!(game.until(0.5, |g| aboard(g) == 1));
+    let people = game.all::<Pedestrian>().len();
     game.drive(None);
     game.frames(3);
     assert_eq!(game.res::<Guidance>().banner, Some((false, "You left the taxi".into())));
     assert!(!game.res::<Duty>().on && !on(&game));
-    assert_eq!(game.all::<Pedestrian>().len(), 1, "the fare gets out of the car");
-}
-
-#[test]
-fn a_dead_fare_fails_and_the_next_one_waves() {
-    let mut game = mission_game(maps::strip(80));
-    let taxi = game.car("car_yellow", Vec3::new(5.5, 1.0, 2.69), std::f32::consts::FRAC_PI_2, true);
-    game.frames(2);
-    game.drive(Some(taxi));
-    game.tap(DUTY_KEY);
-    game.frames(2);
-    let (fare, _) = waving(&mut game).unwrap();
-    game.world().entity_mut(fare).insert(crate::common::Dead);
-    assert!(game.until(0.2, |g| g.res::<Guidance>().banner.is_some()));
-    assert_eq!(game.res::<Guidance>().banner, Some((false, "The fare is dead".into())));
-    assert!(game.until(0.2, |g| on(g)) && game.res::<Duty>().on, "still on duty");
+    assert_eq!(game.all::<Pedestrian>().len(), people + 1, "the fare gets out of the car");
 }
