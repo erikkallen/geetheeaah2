@@ -13,10 +13,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
-- `test/fast-checks` (started early; skips the traffic and player-walking scenarios, which their own branches change; `src/scenario.rs`, tests in every feature file): every check runs in seconds (see "Tests must take seconds" in AGENTS.md). Go through every scenario in `SCENARIOS`: move what it checks into unit tests or headless `App` tests in `cargo test`, delete the scenario, and keep only those that need the screen (textures, 8bit, HUD/character screen screenshots, decorations drawn, smoke), each a few seconds of game time. Add timing to `tools/scenario.sh` (real seconds per scenario). Target: `cargo test` under 30 s, `tools/scenario.sh all` under a minute. `perf*` stay as measurements.
 
 ## Done
 
+- `test/fast-checks`: 29 scenarios became headless tests in `src/checks/` (a shared `Game` harness: MinimalPlugins, every gameplay plugin, maps built in code); 6 screen scenarios left (smoke, hud, decorations, decorations-map, 8bit, character), `tools/scenario.sh all` about 11 s, `cargo test` (157 tests) about 2 s.
 - `perf/sim-chunks`: only cars and people within 1 chunk (a 3x3 block, 48x48 cells) of the player are simulated (`Frozen` marker, `src/sim_area.rs`, `assets/defs/sim_area.json`); police while wanted, officers and the mission car always; an invisible edge keeps traffic and walkers in the area; test: 400 cars on a 160x160 map, at most 36 simulated.
 - `fix/player-directions`: WASD/arrows walk up/left/down/right on screen (diagonals too), facing the way you walk; driving unchanged.
 - `fix/dumpster-height`: 17 street and roof objects lowered (dumpster lift 0.15 -> 0.03) so their shadows sit under them; map regenerated (only lifts changed); a defs test guards it.
@@ -59,6 +59,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
 - Sim area: cars on a long road with no junction before the edge, and panicking pedestrians, can still leave the area and freeze there; perf scenarios should log `SimArea.active`.
 - Not yet seen on screen: the new traffic AI, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
 - Shops: BUSTED still sends you to the start spot; clothes step to the next colour instead of a picker; menus and sign size not yet checked on screen.
