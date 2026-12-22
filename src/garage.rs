@@ -207,7 +207,7 @@ fn garage(
             }
         };
         match item {
-            Item::Repair if health.hp >= health.max && !burning => {
+            Item::Repair if health.hp >= health.max && !burning && vd.hits() == 0 => {
                 menu.message = "Nothing to repair".into();
                 return;
             }

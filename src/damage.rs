@@ -1,12 +1,19 @@
-//! Damage: every `Damage` event comes off its target's `Health` here. For vehicles also: crashes
-//! cost health; a badly damaged car shows dents, then catches fire, burns down and explodes,
-//! leaving a burnt-out wreck on a scorch mark. The blast hurts cars around it (so fires spread)
-//! and hurts people (`Damage`); their owners decide what dying means. All numbers per vehicle
-//! kind: "damage" in assets/defs/vehicles.json.
+//! Damage: every `Damage` event comes off its target's `Health` here. For vehicles also:
+//! crashes are counted. The first one dents the car, the 3rd or 4th lights a small flame, the
+//! 6th a big one, and 3 s later it explodes, leaving a burnt-out wreck on a scorch mark. Bullets
+//! and blasts go through `Health` instead: low health dents it too, and at `burn_below` it
+//! catches fire (the big flame) and burns down to 0. Either way the blast hurts cars around it
+//! (so fires spread) and people (`Damage`); their owners decide what dying means. Numbers per
+//! vehicle kind: "damage" in assets/defs/vehicles.json.
+//!
+//! Cars also knock over trash cans (litter left behind) and hydrants (a puddle and a water
+//! spray): vehicles.rs sends `Knocked`; shown here, undone when play mode ends.
 
-use crate::common::{Armor, Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Sinking};
-use crate::defs::{Damage as DamageDef, VehicleDef};
-use crate::events::{Damage, Exploded};
+use crate::AppState;
+use crate::common::{Armor, Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Rng, Sinking};
+use crate::defs::{Damage as DamageDef, Defs, VehicleDef};
+use crate::editor::{MapRes, ObjectSprite};
+use crate::events::{Damage, Exploded, Knocked};
 use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
@@ -15,8 +22,11 @@ pub struct DamagePlugin;
 
 impl Plugin for DamagePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (take_damage, explode, apply_damage).chain().in_set(Stage::Damage))
-            .add_systems(Update, animate_effects.in_set(Stage::Effects));
+        app.init_resource::<KnockedOver>()
+            .add_systems(Update, (take_damage, explode, apply_damage).chain().in_set(Stage::Damage))
+            .add_systems(Update, (animate_effects, knock_over, fly_debris).in_set(Stage::Effects))
+            .add_systems(Update, hide_knocked)
+            .add_systems(OnExit(AppState::Play), stand_up);
     }
 }
 
@@ -27,6 +37,19 @@ const FIRE_FPS: f32 = 10.0;
 const PLAYER_BLAST: f32 = 0.7;
 /// How hard the blast shoves cars away, cells per second at the centre.
 const BLAST_PUSH: f32 = 4.0;
+/// A crash only counts after this long without touching anything: one bump is one hit, however
+/// many frames it scrapes along.
+const HIT_GAP: f32 = 0.4;
+/// Flame sizes, times the car's width (or 0.6 of its length, if more).
+const SMALL_FLAME: f32 = 1.2;
+const BIG_FLAME: f32 = 2.0;
+/// Knocked-over objects fly off at this share of the car's speed and slow down this fast.
+const DEBRIS_SPEED: f32 = 0.7;
+const DEBRIS_DRAG: f32 = 4.0;
+/// Litter and puddle sizes, times the object's width; the water spray plays this long.
+const LITTER_SIZE: f32 = 3.5;
+const PUDDLE_SIZE: f32 = 7.0;
+const SPRAY_SECS: f32 = 3.0;
 
 /// How a vehicle takes damage and what it turns into (its hit points: `Health`).
 #[derive(Component)]
@@ -34,14 +57,32 @@ pub struct VehicleDamage {
     def: DamageDef,
     size: [f32; 2],
     wreck: String,
-    /// Overlays riding on the car (dents, fire), removed when it explodes.
-    effects: Vec<Entity>,
-    smashed: bool,
+    /// Crashes so far.
+    hits: u32,
+    /// The hit that lights the small flame, picked at the first hit (0 before).
+    flame_hit: u32,
+    /// Seconds since it last touched anything (see `HIT_GAP`).
+    quiet: f32,
+    /// Seconds until the big flame blows it up.
+    fuse: Option<f32>,
+    /// Overlays riding on the car, removed when it explodes: dents; flame and whether it's big.
+    dents: Option<Entity>,
+    flame: Option<(Entity, bool)>,
 }
 
 impl VehicleDamage {
     pub fn new(def: &VehicleDef) -> VehicleDamage {
-        VehicleDamage { def: def.damage, size: def.size, wreck: def.wreck.clone(), effects: Vec::new(), smashed: false }
+        VehicleDamage {
+            def: def.damage,
+            size: def.size,
+            wreck: def.wreck.clone(),
+            hits: 0,
+            flame_hit: 0,
+            quiet: HIT_GAP,
+            fuse: None,
+            dents: None,
+            flame: None,
+        }
     }
 
     /// The numbers it takes damage by (garage.rs changes them for armour upgrades).
@@ -53,16 +94,57 @@ impl VehicleDamage {
         self.def = def;
     }
 
-    /// Dents and fire off (garage.rs); the caller also removes `Burning` and heals `Health`.
+    /// Crashes so far (0 again after a repair).
+    pub fn hits(&self) -> u32 {
+        self.hits
+    }
+
+    /// The flame showing: `Some(true)` big, `Some(false)` small.
+    pub fn flame(&self) -> Option<bool> {
+        self.flame.map(|(_, big)| big)
+    }
+
+    pub fn dented(&self) -> bool {
+        self.dents.is_some()
+    }
+
+    /// Dents, fire and crash count off (garage.rs); the caller also removes `Burning` and heals `Health`.
     pub fn repair(&mut self, commands: &mut Commands) {
-        for fx in self.effects.drain(..) {
+        self.clear_effects(commands);
+        (self.hits, self.flame_hit, self.fuse) = (0, 0, None);
+    }
+
+    fn clear_effects(&mut self, commands: &mut Commands) {
+        for fx in self.dents.take().into_iter().chain(self.flame.take().map(|f| f.0)) {
             commands.entity(fx).despawn();
         }
-        self.smashed = false;
+    }
+
+    /// This frame's bump (closing speed, 0 = none): whether it counts as a new crash.
+    fn bump(&mut self, impact: f32, dt: f32, rng: &mut Rng) -> bool {
+        let counts = impact >= self.def.min_crash_speed && self.quiet >= HIT_GAP;
+        self.quiet = if impact > 0.0 { 0.0 } else { self.quiet + dt };
+        if counts {
+            self.hits += 1;
+            if self.flame_hit == 0 {
+                let [lo, hi] = self.def.small_flame_hits;
+                self.flame_hit = lo + rng.pick((hi.max(lo) - lo + 1) as usize) as u32;
+            }
+        }
+        counts
+    }
+
+    /// The flame it should show: big when burning, small after enough crashes.
+    fn wanted_flame(&self, burning: bool) -> Option<bool> {
+        if burning {
+            Some(true)
+        } else {
+            (self.flame_hit > 0 && self.hits >= self.flame_hit).then_some(false)
+        }
     }
 }
 
-/// On fire: losing health until it explodes.
+/// On fire (the big flame): losing health until it explodes.
 #[derive(Component)]
 pub struct Burning;
 
@@ -79,13 +161,6 @@ pub struct Anim {
     once: bool,
 }
 
-/// Health lost in a crash at `speed` (closing speed). Crashes alone never finish a car off:
-/// at worst it catches fire, and the fire does the rest.
-fn after_crash(def: &DamageDef, hp: f32, speed: f32) -> f32 {
-    let loss = (speed - def.min_crash_speed).max(0.0) * def.crash_damage;
-    if loss > 0.0 { (hp - loss).max(1.0_f32.min(hp)) } else { hp }
-}
-
 /// The texture, if it exists: a missing image would show as a white square.
 fn texture(assets: &AssetServer, name: &str) -> Option<Handle<Image>> {
     std::path::Path::new(&format!("assets/textures/{name}.png")).exists().then(|| assets.load(format!("textures/{name}.png")))
@@ -95,11 +170,13 @@ fn sheet(meshes: &mut Assets<Mesh>, w: f32, h: f32, n: usize) -> Vec<Handle<Mesh
     (0..n).map(|i| meshes.add(sprite::quad(w, h, i as f32 / n as f32, (i + 1) as f32 / n as f32))).collect()
 }
 
-/// Crashes (recorded by `drive` in `Car::impact`), dents, catching fire and burning down.
+/// Crashes (recorded by `drive` in `Car::impact`), dents, flames, the fuse and burning down.
+#[allow(clippy::too_many_arguments)]
 fn take_damage(
     mut commands: Commands,
     time: Res<Time>,
     assets: Res<AssetServer>,
+    mut rng: ResMut<Rng>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cars: Query<(Entity, &mut Car, &mut Health, &mut VehicleDamage, Has<Burning>), (Without<Wreck>, Without<Sinking>)>,
@@ -107,37 +184,55 @@ fn take_damage(
     let dt = time.delta_secs();
     for (e, mut car, mut health, mut h, burning) in &mut cars {
         let def = h.def;
-        health.hp = after_crash(&def, health.hp, std::mem::take(&mut car.impact));
+        let impact = std::mem::take(&mut car.impact);
+        h.bump(impact, dt, &mut rng);
+        if h.hits >= def.big_flame_hits && h.fuse.is_none() {
+            h.fuse = Some(def.boom_after);
+            commands.entity(e).insert(Burning);
+        }
+        if let Some(fuse) = &mut h.fuse {
+            *fuse -= dt;
+            if *fuse <= 0.0 {
+                health.hp = 0.0;
+            }
+        }
         if burning {
             health.hp -= def.burn_rate * dt;
         }
+        if health.hp <= def.burn_below && !burning {
+            commands.entity(e).insert(Burning);
+        }
         // overlays are children: they follow the car and go when it sinks
         let [w, l] = h.size;
-        if health.hp < def.smash_below && !h.smashed {
-            h.smashed = true;
+        if (h.hits > 0 || health.hp < def.smash_below) && h.dents.is_none() {
             if let Some(tex) = texture(&assets, "car_damage") {
                 let overlay = commands
                     .spawn((Mesh3d(meshes.add(sprite::quad(w, l, 0.0, 1.0))), MeshMaterial3d(materials.add(sprite::material(tex))), Transform::from_xyz(0.0, 0.004, 0.0)))
                     .id();
                 commands.entity(e).add_child(overlay);
-                h.effects.push(overlay);
+                h.dents = Some(overlay);
             }
         }
-        if health.hp <= def.burn_below && !burning {
-            commands.entity(e).insert(Burning);
-            if let Some(tex) = texture(&assets, "fire") {
-                let size = w.max(l * 0.6) * 1.3;
+        let flame = h.wanted_flame(burning);
+        if flame != h.flame() {
+            if let Some((old, _)) = h.flame.take() {
+                commands.entity(old).despawn();
+            }
+            if let (Some(big), Some(tex)) = (flame, texture(&assets, "fire")) {
+                let size = w.max(l * 0.6) * if big { BIG_FLAME } else { SMALL_FLAME };
                 let frames = sheet(&mut meshes, size, size, 4);
+                // the small one on the bonnet (the front: -z in the car's frame), the big one all over
+                let at = if big { Vec3::Y * 0.008 } else { Vec3::new(0.0, 0.008, -l * 0.25) };
                 let fire = commands
                     .spawn((
                         Mesh3d(frames[0].clone()),
                         MeshMaterial3d(materials.add(sprite::material(tex))),
-                        Transform::from_xyz(0.0, 0.008, 0.0),
+                        Transform::from_translation(at),
                         Anim { frames, fps: FIRE_FPS, t: 0.0, once: false },
                     ))
                     .id();
                 commands.entity(e).add_child(fire);
-                h.effects.push(fire);
+                h.flame = Some((fire, big));
             }
         }
     }
@@ -163,9 +258,8 @@ fn explode(
     for &(e, pos, def) in &blasts {
         // the car itself: wreck texture, effects off, no driver
         let Ok((_, mut car, _, mut h, mut mat, _)) = cars.get_mut(e) else { continue };
-        for fx in h.effects.drain(..) {
-            commands.entity(fx).despawn();
-        }
+        h.clear_effects(&mut commands);
+        h.fuse = None;
         if let Some(tex) = texture(&assets, &h.wreck) {
             mat.0 = materials.add(sprite::material(tex));
         }
@@ -256,6 +350,121 @@ fn animate_effects(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity
     }
 }
 
+/// Map objects knocked over this session (index into `Map::objects`) and their old `radius`,
+/// put back when play ends; their map sprites are hidden meanwhile.
+#[derive(Resource, Default)]
+pub struct KnockedOver(pub Vec<(usize, f32)>);
+
+/// A knocked-over object flying off and sliding to a stop, lying on its side.
+#[derive(Component)]
+struct Debris {
+    pos: Vec3,
+    vel: Vec2,
+    angle: f32,
+    spin: f32,
+    lift: f32,
+}
+
+/// A car knocked something over: its sprite flies off as `Debris`, its decal (litter, a
+/// puddle) stays where it stood, a hydrant sprays water for a while.
+#[allow(clippy::too_many_arguments)]
+fn knock_over(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    defs: Res<Defs>,
+    map: Res<MapRes>,
+    mut rng: ResMut<Rng>,
+    mut knocked: MessageReader<Knocked>,
+    mut list: ResMut<KnockedOver>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for k in knocked.read() {
+        let Some(o) = map.map.objects.get(k.object) else { continue };
+        list.0.push((k.object, k.radius));
+        let pos = Vec3::from(o.pos);
+        let w = o.size[0];
+        // a flat sprite where it stood, at a random angle
+        let mut flat = |commands: &mut Commands, name: &str, mesh: Handle<Mesh>, lift: f32| {
+            let tex = texture(&assets, name)?;
+            let angle = rng.range(0.0, std::f32::consts::TAU);
+            Some(commands.spawn((InPlay, Mesh3d(mesh), MeshMaterial3d(materials.add(sprite::material(tex))), sprite::transform(pos, angle, lift))).id())
+        };
+        let def = defs.object(&o.sprite);
+        if let Some(decal) = def.and_then(|d| d.knock.as_deref()) {
+            let size = w * if decal == "puddle" { PUDDLE_SIZE } else { LITTER_SIZE };
+            flat(&mut commands, decal, meshes.add(sprite::quad(size, size, 0.0, 1.0)), 0.006);
+        }
+        if def.is_some_and(|d| d.spray) {
+            let size = w * 3.0;
+            let frames = sheet(&mut meshes, size, size, 4);
+            // ponytail: "once" over the frames repeated, so the spray stops by itself
+            let frames: Vec<_> = frames.iter().cycle().take((SPRAY_SECS * FIRE_FPS) as usize).cloned().collect();
+            if let Some(e) = flat(&mut commands, "water_spray", frames[0].clone(), 0.3) {
+                commands.entity(e).insert(Anim { frames, fps: FIRE_FPS, t: 0.0, once: true });
+            }
+        }
+        // the object itself, tumbling off the way the car went
+        let tex = assets.load(format!("textures/{}.png", o.sprite));
+        let vel = k.vel * DEBRIS_SPEED + Vec2::new(rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
+        commands.spawn((
+            InPlay,
+            Debris { pos, vel, angle: o.angle, spin: rng.range(-12.0, 12.0), lift: o.lift.min(0.03) },
+            Mesh3d(meshes.add(sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
+            MeshMaterial3d(materials.add(sprite::material(tex))),
+            sprite::transform(pos, o.angle, o.lift),
+        ));
+    }
+}
+
+/// Knocked-over objects slide and spin to a stop, squashed a little: lying on their side.
+fn fly_debris(time: Res<Time>, mut debris: Query<(&mut Debris, &mut Transform)>) {
+    let dt = time.delta_secs();
+    for (mut d, mut t) in &mut debris {
+        if d.vel == Vec2::ZERO {
+            continue;
+        }
+        let step = d.vel * dt;
+        d.pos += Vec3::new(step.x, 0.0, step.y);
+        d.angle += d.spin * dt;
+        let slow = (-DEBRIS_DRAG * dt).exp();
+        d.vel *= slow;
+        d.spin *= slow;
+        if d.vel.length() < 0.05 {
+            d.vel = Vec2::ZERO;
+        }
+        *t = sprite::transform(d.pos, d.angle, d.lift).with_scale(Vec3::new(1.0, 1.0, 0.7));
+    }
+}
+
+/// The map sprites of knocked-over objects stay hidden (shrunk to nothing: pickups.rs owns
+/// their `Visibility`), also when the editor redraws them.
+fn hide_knocked(list: Res<KnockedOver>, mut sprites: Query<(&ObjectSprite, &mut Transform)>) {
+    if list.0.is_empty() {
+        return;
+    }
+    for (o, mut t) in &mut sprites {
+        if list.0.iter().any(|&(i, _)| i == o.0) {
+            t.scale = Vec3::ZERO;
+        }
+    }
+}
+
+/// Play ends: everything knocked over stands where it was again, in the way as before.
+fn stand_up(mut list: ResMut<KnockedOver>, mut map: ResMut<MapRes>, mut sprites: Query<(&ObjectSprite, &mut Transform)>) {
+    for (i, radius) in list.0.drain(..) {
+        if let Some(o) = map.map.objects.get_mut(i) {
+            o.radius = radius;
+        }
+        for (o, mut t) in &mut sprites {
+            if o.0 == i {
+                t.scale = Vec3::ONE;
+            }
+        }
+    }
+    map.map.objects_changed(); // ground_at's object index
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,14 +481,28 @@ mod tests {
     }
 
     #[test]
-    fn crashes_hurt_but_only_fire_finishes_a_car() {
-        let def = Defs::load(DEFS_DIR).unwrap().vehicle("car_red").damage;
-        let full = def.health;
-        assert_eq!(after_crash(&def, full, def.min_crash_speed * 0.9), full, "a nudge does nothing");
-        let hit = after_crash(&def, full, def.min_crash_speed + 3.0);
-        assert_eq!(hit, full - 3.0 * def.crash_damage);
-        // a huge crash leaves it burning, not gone
-        assert_eq!(after_crash(&def, full, 100.0), 1.0);
-        assert!(after_crash(&def, full, 100.0) <= def.burn_below);
+    fn crashes_count_once_each_and_light_flames() {
+        let defs = Defs::load(DEFS_DIR).unwrap();
+        let def = defs.vehicle("car_red");
+        let (mut h, mut rng, hard) = (VehicleDamage::new(def), Rng(7), def.damage.min_crash_speed + 1.0);
+        let dt = 1.0 / 60.0;
+        assert!(!h.bump(def.damage.min_crash_speed * 0.5, dt, &mut rng), "a light touch");
+        for _ in 0..30 {
+            h.bump(0.0, dt, &mut rng);
+        }
+        assert!(h.bump(hard, dt, &mut rng), "a crash");
+        assert!(!h.bump(hard, dt, &mut rng), "the same crash, next frame");
+        assert_eq!(h.hits, 1);
+        assert!((3..=4).contains(&h.flame_hit));
+        assert_eq!(h.wanted_flame(false), None);
+        while h.hits < h.flame_hit {
+            for _ in 0..30 {
+                h.bump(0.0, dt, &mut rng);
+            }
+            h.bump(hard, dt, &mut rng);
+        }
+        assert_eq!(h.wanted_flame(false), Some(false), "small flame");
+        assert_eq!(h.wanted_flame(true), Some(true), "burning: big flame");
+        assert!(def.damage.big_flame_hits > def.damage.small_flame_hits[1]);
     }
 }

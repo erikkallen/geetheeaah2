@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 25] = [
+const SCENARIOS: [&str; 27] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -96,6 +96,12 @@ const SCENARIOS: [&str; 25] = [
     // doorway or parking bay or overlaps another object; they bob up and down over a glow
     // (screenshot: the player beside one)
     "pickups-map",
+    // a car rammed into a wall again and again: a light touch counts for nothing; dents after
+    // the 1st crash, a small flame by the 4th, a big one at the 6th and the boom about 3 s later
+    "crash-damage",
+    // a car drives along the road through a trash can and a hydrant: both knocked over (litter,
+    // a puddle; walkable where they stood) without stopping it; a bollard further on stops it
+    "knock-over",
     // frame times on the island: 2 s idle in the editor, 2 s of editor edits (a block added and
     // removed every 10 frames), then 10 s of play. Prints mean and worst; fails only on a gross
     // regression. PERF_AI=0: nothing random spawned, to see what the AI costs
@@ -119,6 +125,8 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("pickups", "plain"),
     ("decorations", "plain"),
     ("carjacking", "plain"),
+    ("crash-damage", "plain"),
+    ("knock-over", "plain"),
     ("perf-town", "town"),
 ];
 
@@ -179,6 +187,13 @@ impl Plugin for ScenarioPlugin {
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
+            .add_systems(
+                Update,
+                (crash_damage.run_if(is("crash-damage")), knock_over.run_if(is("knock-over")))
+                    .after(Stage::Presentation)
+                    .before(wrap_up)
+                    .run_if(in_state(AppState::Play)),
+            )
             // (the tuple below is full)
             .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
@@ -1795,5 +1810,174 @@ fn perf(
         // ponytail: only a gross regression fails; the numbers are for reading
         let ok = pm < 100.0 && ew < 2000.0;
         scenario.finish(&time, ok, format!("play mean {pm:.2} ms, worst {pw:.1} ms; editor edit worst {ew:.1} ms"));
+    }
+}
+
+/// What the crash-damage scenario tracks.
+#[derive(Default)]
+struct CrashTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// When the big flame showed.
+    big_at: Option<f32>,
+}
+
+fn crash_damage(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<(&mut Car, &crate::damage::VehicleDamage, Has<Wreck>)>,
+    mut test: Local<CrashTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 30.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    let def = defs.vehicle("car_red");
+    // facing east, its bumper just short of the building's west wall (x = 24)
+    let start = |back: f32| Vec3::new(24.0 - def.hitbox[1] / 2.0 - back, 1.0, 14.5);
+    let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
+    if test.step == 0 {
+        // the player well away from the blast, looking on
+        player.pos = Vec3::new(21.5, 1.0, 15.5);
+        let spawn = CarSpawn { pos: start(1.0).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+        test.car = Some(spawn_car(&mut commands, spawn));
+        (test.step, test.since) = (1, t);
+        return;
+    }
+    let Some(Ok((mut c, h, wreck))) = test.car.map(|e| cars.get_mut(e)) else { return };
+    let (hits, flame, dented) = (h.hits(), h.flame(), h.dented());
+    let push = |c: &mut Car, speed: f32, back: f32| (c.pos, c.heading, c.vel) = (start(back), std::f32::consts::FRAC_PI_2, Vec2::new(speed, 0.0));
+    match test.step {
+        1 if since > 0.5 => {
+            scenario.log(&format!("a light touch at {:.1} (crashes count from {})", def.damage.min_crash_speed * 0.4, def.damage.min_crash_speed));
+            push(&mut c, def.damage.min_crash_speed * 0.4, 0.1);
+            (test.step, test.since) = (2, t);
+        }
+        // then rams 1 to 6, 1 s apart
+        n @ 2..=7 if since > 1.0 => {
+            let rams = n - 2;
+            scenario.log(&format!("after {rams} rams: {hits} hits, dented {dented}, flame {flame:?}"));
+            let ok = match rams {
+                0 => hits == 0 && !dented,
+                1 | 2 => hits == rams && dented && flame.is_none() || rams == 2 && flame == Some(false),
+                3..=5 => hits == rams && (flame == Some(false) || rams == 3 && flame.is_none()),
+                _ => true,
+            };
+            if !ok || hard <= def.damage.min_crash_speed {
+                return scenario.finish(&time, false, format!("after {rams} rams at {hard:.1}: {hits} hits, dented {dented}, flame {flame:?}"));
+            }
+            if rams == 5 {
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-small.png"));
+            }
+            push(&mut c, hard, 0.3);
+            (test.step, test.since) = (n + 1, t);
+        }
+        8 if since > 0.5 => {
+            scenario.log(&format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            if hits != 6 || flame != Some(true) {
+                return scenario.finish(&time, false, format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            }
+            test.big_at = Some(t - since);
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-big.png"));
+            (test.step, test.since) = (9, t);
+        }
+        9 if wreck => {
+            let after = t - test.big_at.unwrap_or(t);
+            let boom = def.damage.boom_after;
+            scenario.finish(&time, (boom - 0.3..boom + 0.8).contains(&after), format!("exploded {after:.1} s after the 6th crash (expected about {boom} s)"));
+        }
+        _ => {}
+    }
+}
+
+/// What the knock-over scenario tracks.
+#[derive(Default)]
+struct KnockTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// Indexes into the map's objects: trash can, hydrant, bollard.
+    placed: Vec<usize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn knock_over(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut map: ResMut<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<&mut Car>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Transform)>,
+    knocked: Res<crate::damage::KnockedOver>,
+    mut test: Local<KnockTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 20.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    // along the road (z = 16), a car driving east from x = 4.5
+    let road = |x: f32| Vec3::new(x, 1.0, 16.5);
+    match test.step {
+        0 => {
+            player.pos = Vec3::new(10.5, 1.0, 18.0);
+            for (name, x) in [("trash_can_full", 7.5), ("hydrant", 9.5), ("bollard", 12.5)] {
+                let Some(d) = defs.object(name) else { return scenario.finish(&time, false, format!("no {name} preset")) };
+                test.placed.push(map.map.objects.len());
+                map.map.objects.push(crate::map::Object { pos: road(x).into(), angle: 0.0, sprite: d.sprite.clone(), size: [d.size, d.size], lift: d.lift, radius: d.radius, trunk: d.trunk });
+            }
+            map.generation += 1;
+            let spawn = CarSpawn { pos: road(4.5).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+            test.car = Some(spawn_car(&mut commands, spawn));
+            (test.step, test.since) = (1, t);
+        }
+        1 if since > 0.5 => {
+            scenario.log("full throttle east, through a trash can and a hydrant, at a bollard");
+            if let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) {
+                c.input.throttle = 1.0;
+            }
+            (test.step, test.since) = (2, t);
+        }
+        // stopped: by the bollard, we hope
+        2 if since > 1.0 => {
+            let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) else { return scenario.finish(&time, false, "the car is gone".into()) };
+            if c.speed().abs() > 0.05 && since < 8.0 {
+                return;
+            }
+            c.input.throttle = 0.0;
+            let x = c.pos.x;
+            let [can, hydrant, bollard] = test.placed[..] else { return };
+            let objects = &map.map.objects;
+            let down = |i: usize| knocked.0.iter().any(|&(j, _)| j == i) && objects[i].radius == 0.0;
+            let hidden = |i: usize| sprites.iter().filter(|(o, _)| o.0 == i).all(|(_, tr)| tr.scale == Vec3::ZERO);
+            let walk = |i: usize| map.map.ground_at(objects[i].pos[0], 1.0, objects[i].pos[2], crate::common::PERSON_HEIGHT, crate::common::PERSON_STEP).is_some();
+            let shown = format!(
+                "car stopped at x {x:.2} (bollard at {:.1}); can down {} hidden {} walkable {}; hydrant down {} hidden {} walkable {}; bollard down {} walkable {}",
+                objects[bollard].pos[0],
+                down(can), hidden(can), walk(can),
+                down(hydrant), hidden(hydrant), walk(hydrant),
+                down(bollard), walk(bollard),
+            );
+            let ok = x > objects[hydrant].pos[0] + 0.5
+                && x < objects[bollard].pos[0]
+                && down(can) && hidden(can) && walk(can)
+                && down(hydrant) && hidden(hydrant) && walk(hydrant)
+                && !down(bollard) && !walk(bollard);
+            if !ok {
+                return scenario.finish(&time, false, shown);
+            }
+            scenario.log(&shown);
+            (test.step, test.since) = (3, t);
+        }
+        // a moment for the litter, puddle and spray to load and show
+        3 if since > 1.0 => scenario.finish(&time, true, "the can and the hydrant went down, the bollard held".into()),
+        _ => {}
     }
 }

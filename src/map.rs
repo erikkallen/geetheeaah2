@@ -1081,6 +1081,13 @@ mod tests {
         map.objects[0] = post(4.0);
         map.objects_changed();
         assert!(map.in_object(3.95, 1.0, 0.5, 0.4) && map.in_object(4.05, 1.0, 0.5, 0.4));
+        // knocked over (crash damage): no longer in the way, then standing again after play
+        map.objects[0].radius = 0.0;
+        map.objects_changed();
+        assert!(!map.in_object(4.0, 1.0, 0.5, 0.4), "knocked over");
+        map.objects[0].radius = 0.1;
+        map.objects_changed();
+        assert!(map.in_object(4.05, 1.0, 0.5, 0.4), "stands again");
         map.objects.clear();
         assert!(!map.in_object(4.0, 1.0, 0.5, 0.4), "removed");
     }

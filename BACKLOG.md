@@ -42,11 +42,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Simulation: look up objects per cell instead of checking every object in `ground_at`. AI only for cars and people near the player (park the rest).
   - Measure frame time on the current map and on a 4× map before and after.
 - `feat/police-escape`: police find you only by line of sight, search your last known position, stars blink and drop when unseen (never at 5); fast cars can outrun them; `police` scenario made reliable.
-- `feat/crash-damage`: hit-counted car damage (dents, small flame, big flame, boom); cars knock over trash cans (litter) and hydrants (puddle).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
+- `feat/crash-damage`: crash damage by hit count (dents at hit 1, small flame at 3-4, big flame at 6, boom 3 s later); cars knock over trash cans (litter) and hydrants (puddle, spray); garage repair resets it (`c324318`).
 - `feat/pickups-map`: 33 more pickups on the island (41 in all: health, armour, guns, ammo, cash); every pickup bobs and glows (`pickups.rs`).
 - `fix/speeds`: cars about half as fast (car 3.5, police 4.25, motorbike 4.5, sports 5.5 cells/s), walk 0.8, run 1.5, officers on foot 0.8; order guarded by a test (`13c01db`).
 - `feat/carjacking`: E at an occupied car pulls the driver out (tumble, knocked down, flees); police crews get out and arrest you (`7cf6eb6`).
@@ -77,3 +77,5 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - Bullets pass through tree trunks and lamp posts.
 - gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).
 - The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
+- `crash_damage` in `vehicles.json` / defs and the garage armour's crash factor are unused since crash damage became hit-counted: clean up. Police rams count as crash hits (six rams blow up your car): maybe too harsh.
+- Adding textures: `gen_textures.py --8bit` re-derives the palette from all textures, so every 8-bit file changes; pixelate only new images with the existing palette, or regenerate everything on purpose.
