@@ -1,11 +1,11 @@
 # geetheeaah2
 
 A top-down 2.5D city game in Rust and [Bevy](https://bevyengine.org) 0.20, in the spirit of the
-early top-down crime games: walk around a group of islands, take cars, drive, do jobs and deal
-with the consequences. It comes with an in-game map editor; press F5 to play the map you're
+early top-down crime games, with an 80s Miami look: walk around a group of islands, take cars,
+drive, do jobs and deal with the consequences. It comes with an in-game map editor; press F5 to play the map you're
 editing.
 
-![The game: a city street with the HUD, shop fronts, crossings, parking bays and a ringing phone](docs/screenshot.png)
+![The game: a city street with pastel Art Deco fronts, palms, the HUD and a ringing phone](docs/screenshot.png)
 
 ## What's in it
 
@@ -14,13 +14,17 @@ editing.
   from above, so buildings lean out as you drive past.
 - **An in-game editor** to build and paint the map, place objects (trees, street lights,
   decorations, pickups), set road traffic directions and paint parking bays.
-- **On foot:** walk, run, jump onto cars, punch people, pick up guns and shoot. The building
-  you're in turns see-through. Water drowns you.
-- **Cars, trucks and motorbikes,** each with its own handling: rear-axle steering, drifting with
-  the handbrake, collisions, damage, fire and explosions that leave burnt-out wrecks.
+- **On foot:** walk, run, jump onto cars, punch people, pick up guns and shoot. You slide round
+  posts, bins and corners instead of getting stuck. The building you're in turns see-through.
+  Water drowns you.
+- **Cars, trucks and motorbikes,** always faster than a runner, each with its own handling:
+  rear-axle steering, handbrake skids that leave tyre marks, brake lights and indicators,
+  collisions, damage, fire and explosions that leave burnt-out wrecks.
 - **An island group:** a city island in the middle, with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
-- **A living city:** AI traffic in two lanes per road that picks a random way at junctions,
+- **Day and night:** a 12-minute day; at night windows and neon glow, street lights cast pools of
+  light and cars turn their headlights on.
+- **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
   pedestrians who wander, cross at zebra crossings and flee from danger, and ambulances that
   come for the dead. Only the area around you is simulated, so a bigger map costs no more.
 - **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
@@ -36,6 +40,8 @@ editing.
   fists and every gun you carry; first-time hints explain the keys.
 - **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
   mission objective and an arrow to your target.
+- **Sound:** engines, tyres, sirens, alarms, shots, crashes, footsteps and the phone, all generated
+  by `tools/gen_sounds.py`, quieter with distance.
 - **An 8-bit look** (F8) for every texture.
 
 ![The islands, from above](docs/map.png)
@@ -68,7 +74,10 @@ Play mode (F5 from the editor, Esc or F5 to go back):
 | Left Ctrl | shoot (with a gun), punch (without) | |
 | 1-9, Z / X, mouse wheel | pick a weapon from the bar | |
 | C | | start or stop taxi duty (in a taxi) or an ambulance shift (in an ambulance) |
+| Q | | horn |
 | H | close a hint | close a hint |
+| N | skip an hour | skip an hour |
+| M, - / = | mute, volume down / up | mute, volume down / up |
 
 Let go of the steering on a road and the car lines up with it again by itself.
 
@@ -76,9 +85,9 @@ Missions: walk up to a ringing phone to answer it; Enter or E reads the next lin
 
 F8 (here and in the editor, or the editor's "8-bit" checkbox) switches between the normal look and an 8-bit one.
 
-In a garage (drive onto its floor) or a shop (walk onto its sign): ↑ / ↓ choose, Enter buys, Esc closes the menu.
+In a garage (drive onto its floor), a shop or the police desk (walk onto its sign): ↑ / ↓ choose, Enter buys, Esc closes the menu.
 
-Hints show once; start with `HINTS_RESET=1` to see them all again.
+Hints show once; start with `HINTS_RESET=1` to see them all again. `TIME_OF_DAY=22` starts at 22:00. Sound settings and the seen hints are kept in `~/.local/share/geetheeaah2/`.
 
 Editor:
 
@@ -96,6 +105,7 @@ Editor:
 | G | change the surface of the block under the mouse (ground, road, crossing, water) |
 | X | textures on / off |
 | F8 | normal / 8-bit look |
+| N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
 | left / right click | use the tool / remove or pick |
 
 The map is saved to and loaded from `assets/map.ron` with the buttons in the editor panel.

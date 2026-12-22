@@ -12,11 +12,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 
 ## In progress
-- `fix/slide-around` (`common.rs` collision helpers, `player.rs`, `pedestrians.rs` walking, not `PEDESTRIAN_SPRITES` which feat/miami-look changes): people and the player get stuck on objects; it feels like an object grabs you. Bodies are circles against objects' round hitboxes (`radius`, `trunk`): when a step runs into one, keep the part of the move along its edge (slide round it) instead of stopping, so you can inch past a lamp post, bin, tree or hydrant. Walls and corners the same: slide along a wall, round off a corner. Officers and wandering pedestrians use the same so they stop snagging too. Tests: walking diagonally into a post slides past it; walking straight into it stops; along a wall keeps the along-wall speed; no getting through.
 
 
 ## Done
 
+- `fix/slide-around`: the body is a circle that slides round objects (pushed to the edge of their circle), along walls and round corners, in sub-steps so nothing is passed at speed; one shared `common::slide` for the player, pedestrians and officers; the headless harness seeds `Rng`, which fixes a 1% flaky police test.
 - `feat/traffic-density`: `keep_traffic` keeps moving AI traffic around the player everywhere (target 24, at most one per 6 road cells; far cars reused, new ones out of view facing in; a weighted mix with more taxis; `assets/defs/traffic.json`); AI cars may steer past the player's full lock and follow the lane tighter: on a test grid, cars stuck over 3 s went from 14 to 7 of 56.
 - `feat/miami-look` (another session): a Miami / 80s restyle of every texture with one shared palette for both looks (`tools/textures/_palette.py`), redrawn walls, shops, cars and palms, beach umbrellas, 6 new cars, 9 pedestrian looks, neon glowing in its own colour at night, a turquoise sea through the day.
 - `feat/editor-time`: a time-of-day slider, play/pause and dawn/noon/dusk/midnight buttons in the editor panel; N skips an hour in the editor too; the time carries into play and back.
