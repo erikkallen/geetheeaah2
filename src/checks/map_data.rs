@@ -4,7 +4,7 @@
 use crate::common::{PERSON_HEIGHT, PERSON_STEP, forward, right};
 use crate::map::{Block, FULL, Map, Object, Surface};
 use bevy::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 static MAP: LazyLock<Map> =
@@ -23,7 +23,7 @@ fn decoration_problems(
     usize,
     Vec<String>,
 ) {
-    use crate::common::{floor_for, person_outline};
+    use crate::common::person_outline;
     use crate::parking::bay_at;
     let deco = |o: &crate::map::Object| sprites.contains(&o.sprite);
     let block = |x: i32, y: i32, z: i32| map.blocks.get(&[x, y, z]);
@@ -48,7 +48,30 @@ fn decoration_problems(
     };
     let (mut counts, mut roof, mut street, mut problems) =
         (std::collections::BTreeMap::new(), 0, 0, Vec::new());
+    // every object by the cell it stands in, to look only at the ones near another
+    let mut by_cell: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (i, o) in map.objects.iter().enumerate() {
+        by_cell
+            .entry((o.pos[0].floor() as i32, o.pos[2].floor() as i32))
+            .or_default()
+            .push(i);
+    }
+    let widest = map.objects.iter().map(fp).fold(0.0, f32::max);
+    let near = |o: &crate::map::Object, r: f32| {
+        let (x0, x1) = ((o.pos[0] - r).floor() as i32, (o.pos[0] + r).floor() as i32);
+        let (z0, z1) = ((o.pos[2] - r).floor() as i32, (o.pos[2] + r).floor() as i32);
+        let by_cell = &by_cell;
+        (x0..=x1).flat_map(move |x| {
+            (z0..=z1).flat_map(move |z| by_cell.get(&(x, z)).into_iter().flatten().copied())
+        })
+    };
     let mut local = map.clone();
+    // the floor of each cell without objects (street level is flat: one look per cell)
+    let mut bare = map.clone();
+    bare.objects.clear();
+    bare.objects_changed();
+    let cells: std::cell::RefCell<HashMap<(i32, i32), Option<Option<(f32, Surface)>>>> =
+        Default::default();
     for (i, o) in map.objects.iter().enumerate().filter(|(_, o)| deco(o)) {
         *counts.entry(o.sprite.clone()).or_insert(0) += 1;
         let at = Vec3::from(o.pos);
@@ -78,11 +101,16 @@ fn decoration_problems(
                 break;
             }
         }
-        if let Some(other) = map.objects.iter().enumerate().find(|&(j, p)| {
-            j != i
-                && (p.pos[1] - o.pos[1]).abs() < 0.5
-                && Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < fp(o) + fp(p)
-        }) {
+        if let Some(other) =
+            near(o, fp(o) + widest)
+                .map(|j| (j, &map.objects[j]))
+                .find(|&(j, p)| {
+                    j != i
+                        && (p.pos[1] - o.pos[1]).abs() < 0.5
+                        && Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length()
+                            < fp(o) + fp(p)
+                })
+        {
             problems.push(format!(
                 "{} at {at} overlaps {} at {:?}",
                 o.sprite, other.1.sprite, other.1.pos
@@ -95,15 +123,60 @@ fn decoration_problems(
             let pieces = |local: &crate::map::Map| {
                 const N: usize = 30;
                 let origin = at.floor().xz() - Vec2::ONE;
+                // the floor of the 5x5 cells the points and outlines reach, without objects (from
+                // the shared cache; None where a ramp makes it vary inside the cell), and the
+                // circles of the objects around: floor_for and surface_at, much cheaper
+                let (ox, oz) = (origin.x as i32 - 1, origin.y as i32 - 1);
+                let flat: Vec<Option<Option<(f32, Surface)>>> = (0..25)
+                    .map(|i| {
+                        let (cx, cz) = (ox + i % 5, oz + i / 5);
+                        *cells.borrow_mut().entry((cx, cz)).or_insert_with(|| {
+                            let (x, z) = (cx as f32 + 0.5, cz as f32 + 0.5);
+                            (0..3)
+                                .all(|l| {
+                                    map.blocks
+                                        .get(&[cx, l, cz])
+                                        .is_none_or(|b| b.corners == [FULL; 4])
+                                })
+                                .then(|| {
+                                    bare.ground_at(x, at.y, z, PERSON_HEIGHT, PERSON_STEP).zip(
+                                        bare.surface_at(x, at.y, z, PERSON_HEIGHT, PERSON_STEP),
+                                    )
+                                })
+                        })
+                    })
+                    .collect();
+                let circles: Vec<(Vec2, f32)> = local
+                    .objects
+                    .iter()
+                    .filter(|o| o.radius > 0.0 && (o.pos[1] - at.y).abs() < PERSON_HEIGHT)
+                    // reaching into the 3x3 cells (and the outlines just past them)
+                    .filter(|o| {
+                        let d = (Vec2::new(o.pos[0], o.pos[2]) - origin - Vec2::splat(1.5)).abs();
+                        d.max_element() < 1.6 + o.radius
+                    })
+                    .map(|o| (Vec2::new(o.pos[0], o.pos[2]), o.radius * o.radius))
+                    .collect();
+                let floor = |q: Vec2| -> Option<(f32, Surface)> {
+                    let (cx, cz) = (q.x.floor() as i32 - ox, q.y.floor() as i32 - oz);
+                    match flat[(cz * 5 + cx) as usize] {
+                        Some(f) => {
+                            f.filter(|_| !circles.iter().any(|&(c, r2)| c.distance_squared(q) < r2))
+                        }
+                        None => local
+                            .ground_at(q.x, at.y, q.y, PERSON_HEIGHT, PERSON_STEP)
+                            .zip(local.surface_at(q.x, at.y, q.y, PERSON_HEIGHT, PERSON_STEP)),
+                    }
+                };
                 let free: Vec<bool> = (0..N * N)
                     .map(|k| {
                         let p =
                             origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.1;
                         let p3 = Vec3::new(p.x, at.y, p.y);
-                        floor_for(local, p3, &person_outline(), PERSON_HEIGHT, PERSON_STEP)
-                            .is_some_and(|y| (y - at.y).abs() < 0.1)
-                            && local.surface_at(p.x, at.y, p.y, PERSON_HEIGHT, PERSON_STEP)
-                                == Some(Surface::Ground)
+                        person_outline().iter().all(|&d| floor(p + d).is_some())
+                            && floor(p).is_some_and(|(y, s)| {
+                                (y - p3.y).abs() < 0.1 && s == Surface::Ground
+                            })
                             && bay_at(local, p).is_none()
                     })
                     .collect();
@@ -133,10 +206,15 @@ fn decoration_problems(
                 }
                 count
             };
-            local.objects = map
-                .objects
-                .iter()
+            local.objects = near(o, 3.0)
+                .map(|j| &map.objects[j])
                 .filter(|p| Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < 3.0)
+                .cloned()
+                .collect();
+            local.parking = map
+                .parking
+                .iter()
+                .filter(|b| Vec2::new(b.pos[0] - o.pos[0], b.pos[2] - o.pos[2]).length() < 3.0)
                 .cloned()
                 .collect();
             local.objects_changed();
@@ -271,34 +349,123 @@ fn parked_cars_stand_in_bays_off_the_road() {
     assert_eq!(overlapping, 0, "overlapping bays");
 }
 
-/// Which area of the generated map a cell is in (tools/gen_map.py: the city's island is 0..55,
-/// the mainland's ring road runs at -10 and 64).
-fn map_area(x: i32, z: i32) -> &'static str {
-    if (0..55).contains(&x) && (0..55).contains(&z) {
-        "city"
-    } else if z < -10 {
-        "farms"
-    } else if x > 64 {
-        "industry"
-    } else {
-        "suburbs"
-    }
+/// Tile indices from `ATLAS` in tools/gen_map.py (its order is the atlas's: append only).
+mod tiles {
+    pub const CROSSWALK: u16 = 10;
+    pub const FIELDS: [u16; 2] = [24, 25];
+    pub const CONTAINERS: [u16; 3] = [31, 32, 33];
+    pub const HOUSES: [u16; 6] = [36, 37, 38, 39, 48, 49];
 }
 
-/// was `map-areas`: the farms, suburbs and industry can each be reached by road from the city;
-/// the industry has ramps and a walkway on level 2 to stand on.
+/// The directions a paved road tile is drawn joining (bits of `Dir::bit`), from its canonical
+/// tile turned `rot` quarters clockwise, as gen_map.py's `road_tile`; `None` for other tiles.
+fn drawn_exits(t: crate::map::Tile) -> Option<u8> {
+    use crate::map::Dir::*;
+    let canon: &[crate::map::Dir] = match t.index {
+        5 | 10 => &[North, South],
+        6 => &[North, East],
+        7 => &[North, East, South],
+        8 => &[North, East, South, West],
+        9 => &[North],
+        _ => return None,
+    };
+    Some(canon.iter().fold(0, |m, d| m | d.rotated(t.rot).bit()))
+}
+
+/// Every paved road cell on level 0: (cell, the exits its tile draws, the roads beside it).
+fn road_tiles(map: &Map) -> Vec<(IVec3, u8, u8)> {
+    map.blocks
+        .iter()
+        .filter(|(k, b)| k[1] == 0 && b.surface.drivable())
+        .filter_map(|(k, b)| {
+            let c = IVec3::from(*k);
+            let drawn = drawn_exits(b.faces[0]?)?;
+            let beside = crate::map::Dir::ALL
+                .iter()
+                .filter(|d| map.is_road(c + d.step()))
+                .fold(0, |m, d| m | d.bit());
+            Some((c, drawn, beside))
+        })
+        .collect()
+}
+
+/// Every road is continuous: each way a road tile is drawn going leads onto another road cell
+/// (no sidewalk, grass or sand between two pieces of a road).
 #[test]
-fn every_area_is_reached_by_road() {
-    let map = &*MAP;
-    let start = map
-        .blocks
-        .keys()
-        .find(|k| k[1] == 0 && map_area(k[0], k[2]) == "city" && map.is_road(IVec3::from(**k)))
-        .expect("a road in the city");
-    let (mut seen, mut todo) = (
-        HashSet::from([IVec3::from(*start)]),
-        vec![IVec3::from(*start)],
+fn roads_are_continuous() {
+    let broken: Vec<_> = road_tiles(&MAP)
+        .into_iter()
+        .filter(|&(_, drawn, beside)| drawn & !beside != 0)
+        .map(|r| r.0)
+        .collect();
+    assert!(
+        broken.is_empty(),
+        "{} road tiles run into something else: {:?}",
+        broken.len(),
+        &broken[..broken.len().min(10)]
     );
+}
+
+/// Every junction is complete: a road cell beside another is drawn joining it.
+#[test]
+fn junctions_are_complete() {
+    let open: Vec<_> = road_tiles(&MAP)
+        .into_iter()
+        .filter(|&(_, drawn, beside)| beside & !drawn != 0)
+        .map(|r| r.0)
+        .collect();
+    assert!(
+        open.is_empty(),
+        "{} road tiles not joined to the road beside them: {:?}",
+        open.len(),
+        &open[..open.len().min(10)]
+    );
+}
+
+/// Every zebra crossing sits on a straight road (two roads beside it, opposite each other) and
+/// its tile is turned to run with it; crossings are where pedestrians may cross (`Crossing`).
+#[test]
+fn crossings_sit_on_straight_roads_turned_to_match() {
+    use crate::map::Dir;
+    let ns = Dir::North.bit() | Dir::South.bit();
+    let ew = Dir::East.bit() | Dir::West.bit();
+    let (mut n, mut wrong) = ((0, 0), Vec::new());
+    for (c, drawn, beside) in road_tiles(&MAP) {
+        let b = &MAP.blocks[&c.to_array()];
+        if b.faces[0].unwrap().index != tiles::CROSSWALK {
+            continue;
+        }
+        if beside == ew {
+            n.1 += 1
+        } else {
+            n.0 += 1
+        }
+        if (beside != ns && beside != ew) || drawn != beside || b.surface != Surface::Crossing {
+            wrong.push(c);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} crossings not on a straight road or turned wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(10)]
+    );
+    assert!(
+        n.0 >= 20 && n.1 >= 20,
+        "{} north-south and {} east-west crossings",
+        n.0,
+        n.1
+    );
+}
+
+/// Every road cell can be reached by road from the middle of the city (the city's island is
+/// 0..55 in gen_map.py).
+#[test]
+fn every_road_can_be_reached_from_the_city() {
+    let map = &*MAP;
+    let start = IVec3::new(24, 0, 24);
+    assert!(map.is_road(start), "no road in the middle of the city");
+    let (mut seen, mut todo) = (HashSet::from([start]), vec![start]);
     while let Some(c) = todo.pop() {
         for d in crate::map::Dir::ALL {
             let n = c + d.step();
@@ -307,38 +474,211 @@ fn every_area_is_reached_by_road() {
             }
         }
     }
-    let mut reached = BTreeMap::new();
-    for c in &seen {
-        *reached.entry(map_area(c.x, c.z)).or_insert(0) += 1;
-    }
-    assert!(
-        ["farms", "suburbs", "industry"]
-            .iter()
-            .all(|a| reached.get(a).is_some_and(|&n| n >= 50)),
-        "road cells reached by area: {reached:?}"
-    );
-    let ramps = map
+    let roads: Vec<IVec3> = map
         .blocks
-        .values()
-        .filter(|b| b.corners != [crate::map::FULL; 4])
+        .iter()
+        .filter(|(k, b)| k[1] == 0 && b.surface.drivable())
+        .map(|(k, _)| IVec3::from(*k))
+        .collect();
+    let cut_off: Vec<_> = roads.iter().filter(|c| !seen.contains(c)).collect();
+    let outside = seen
+        .iter()
+        .filter(|c| !(0..55).contains(&c.x) || !(0..55).contains(&c.z))
         .count();
-    assert!(ramps >= 2, "{ramps} ramps");
-    let walkway = map.blocks.keys().find(|k| {
-        k[1] == 2
+    assert!(
+        cut_off.is_empty(),
+        "{} road cells cut off from the city: {:?}",
+        cut_off.len(),
+        &cut_off[..cut_off.len().min(10)]
+    );
+    assert!(
+        outside >= 500,
+        "only {outside} road cells outside the city's island"
+    );
+}
+
+/// The islands: pieces of land (not water; a road with water beside it is a bridge, not land).
+/// Each big one (over 200 cells; islands joined by land count as one) has roads, a phone and pickups; together they have farms,
+/// suburbs and industry (with ramps and a walkway on level 2 to stand on), and outside the
+/// city a garage and a shop.
+#[test]
+fn each_island_has_its_parts() {
+    let map = &*MAP;
+    let at = |c: IVec3| map.blocks.get(&c.to_array());
+    let water = |c: IVec3| at(c).is_some_and(|b| b.surface == Surface::Water);
+    let land = |c: IVec3| {
+        at(c).is_some_and(|b| b.surface != Surface::Water)
+            && !(map.is_road(c) && crate::map::Dir::ALL.iter().any(|d| water(c + d.step())))
+    };
+    // island number of every land cell
+    let mut island: HashMap<IVec3, usize> = HashMap::new();
+    let mut sizes = Vec::new();
+    for k in map.blocks.keys().filter(|k| k[1] == 0) {
+        let c = IVec3::from(*k);
+        if island.contains_key(&c) || !land(c) {
+            continue;
+        }
+        let i = sizes.len();
+        let (mut todo, mut n) = (vec![c], 1);
+        island.insert(c, i);
+        while let Some(c) = todo.pop() {
+            for d in crate::map::Dir::ALL {
+                let m = c + d.step();
+                if !island.contains_key(&m) && land(m) {
+                    island.insert(m, i);
+                    todo.push(m);
+                    n += 1;
+                }
+            }
+        }
+        sizes.push(n);
+    }
+    let city = island[&IVec3::new(24, 0, 24)];
+    let big: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i] > 200).collect();
+    // the isthmus and the causeway join two islands each: the city and two more
+    assert!(big.len() >= 3, "{} big islands, sizes {sizes:?}", big.len());
+    // what each island has
+    let mut has: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+    let mut note = |c: IVec3, what| {
+        if let Some(&i) = island.get(&c.with_y(0)) {
+            has.entry(i).or_default().insert(what);
+        }
+    };
+    for (k, b) in &map.blocks {
+        let c = IVec3::from(*k);
+        let faces = || b.faces.iter().flatten().map(|t| t.index);
+        if k[1] == 0 && b.surface.drivable() {
+            note(c, "roads")
+        }
+        if k[1] == 0 && b.surface == Surface::Garage {
+            note(c, "garage")
+        }
+        if k[1] == 0 && faces().any(|t| tiles::FIELDS.contains(&t)) {
+            note(c, "fields")
+        }
+        if k[1] == 1 && faces().any(|t| tiles::HOUSES.contains(&t)) {
+            note(c, "houses")
+        }
+        if k[1] >= 1 && faces().any(|t| tiles::CONTAINERS.contains(&t)) {
+            note(c, "containers")
+        }
+        if b.corners != [FULL; 4] {
+            note(c, "ramps")
+        }
+        if k[1] == 2
             && !map.blocks.contains_key(&[k[0], 1, k[2]])
-            && map_area(k[0], k[2]) == "industry"
-    });
-    let &[x, _, z] = walkway.expect("a walkway in the industry");
-    assert_eq!(
-        map.ground_at(
-            x as f32 + 0.5,
-            3.0,
-            z as f32 + 0.5,
-            PERSON_HEIGHT,
-            PERSON_STEP
-        ),
-        Some(3.0),
-        "can't stand on the walkway"
+            && map.ground_at(
+                k[0] as f32 + 0.5,
+                3.0,
+                k[2] as f32 + 0.5,
+                PERSON_HEIGHT,
+                PERSON_STEP,
+            ) == Some(3.0)
+        {
+            note(c, "walkway")
+        }
+    }
+    for o in &map.objects {
+        let c = Vec3::from(o.pos).floor().as_ivec3();
+        if ["phone_booth", "phone_pole"].contains(&o.sprite.as_str()) {
+            note(c, "phone")
+        } else if DEFS.pickup(&o.sprite).is_some() || o.sprite == "pill" {
+            note(c, "pickups")
+        } else if o.sprite.starts_with("shop_") {
+            note(c, "shop")
+        }
+    }
+    for &i in &big {
+        let missing: Vec<_> = ["roads", "phone", "pickups"]
+            .into_iter()
+            .filter(|w| !has.get(&i).is_some_and(|h| h.contains(w)))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "island {i} ({} cells): no {missing:?}",
+            sizes[i]
+        );
+    }
+    for (what, n) in [
+        ("fields", 1),
+        ("houses", 2),
+        ("containers", 1),
+        ("ramps", 1),
+        ("walkway", 1),
+        ("garage", 1),
+        ("shop", 2),
+    ] {
+        let on = big
+            .iter()
+            .filter(|&&i| i != city && has.get(&i).is_some_and(|h| h.contains(what)))
+            .count();
+        assert!(
+            on >= n,
+            "{what} on {on} islands besides the city, want {n}: {has:?}"
+        );
+    }
+}
+
+/// Bridges have railings that block: along both sides of every road cell with water either side,
+/// nobody gets from the road to the water (posts across every way straight out), and the lanes
+/// stay clear.
+#[test]
+fn bridges_have_railings_that_block() {
+    use crate::map::Dir;
+    let map = &*MAP;
+    let water = |c: IVec3| {
+        map.blocks
+            .get(&c.to_array())
+            .is_some_and(|b| b.surface == Surface::Water)
+    };
+    let mut cells = 0;
+    let mut leaks = Vec::new();
+    for (c, drawn, _) in road_tiles(map) {
+        for (along, across) in [(Dir::North, Dir::East), (Dir::East, Dir::South)] {
+            if drawn != along.bit() | along.rotated(2).bit()
+                || !water(c + across.step())
+                || !water(c - across.step())
+            {
+                continue;
+            }
+            cells += 1;
+            let mid = c.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
+            let (a, x) = (along.normal(), across.normal());
+            for k in 0..10 {
+                let u = (k as f32 + 0.5) / 10.0 - 0.5;
+                // walking straight out to the water, from the bridge's edge on: blocked on the way
+                for side in [-1.0, 1.0] {
+                    let p = |out: f32| mid + a * u + x * side * out;
+                    if (0..8).all(|i| {
+                        map.ground_at(
+                            p(0.5 + 0.05 * i as f32).x,
+                            1.0,
+                            p(0.5 + 0.05 * i as f32).z,
+                            PERSON_HEIGHT,
+                            PERSON_STEP,
+                        )
+                        .is_some()
+                    }) {
+                        leaks.push(p(0.5));
+                    }
+                }
+            }
+            for lane in [-0.3, 0.0, 0.3] {
+                let p = mid + x * lane;
+                assert!(
+                    map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP)
+                        .is_some(),
+                    "bridge lane blocked at {p}"
+                );
+            }
+        }
+    }
+    assert!(cells >= 20, "only {cells} bridge cells");
+    assert!(
+        leaks.is_empty(),
+        "{} gaps in the railings: {:?}",
+        leaks.len(),
+        &leaks[..leaks.len().min(10)]
     );
 }
 
