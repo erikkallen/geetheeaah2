@@ -8,24 +8,48 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `fix/speeds` (after the two above): cars and the player move far too fast. Retune walking, running and every vehicle kind (`assets/defs/vehicles.json`, `player.rs`), and the AI cruise speeds to match. Check that the speeds feel right at the play camera's zoom; the scenarios still pass.
-- `feat/police-escape` (after `fix/speeds`; `police.rs`, `hud.rs`): you can get away from the police.
-  - Police only know where you are when one of them sees you: line of sight from a car or officer (`map::raycast`, about 8 cells; more for a car on the same road). Otherwise they go to your last known position and search around it (search patrol) instead of homing in from anywhere on the map.
-  - Cooldown: not seen for 20 s, the HUD stars blink; 10 s more unseen, one star goes. At 5 stars they never stop looking.
-  - Outrunning: a fast car (sports car, upgraded engine) can lose a police car (police cars stay below the fastest cars' top speed).
-  - Check: scenarios for losing them by hiding (stars blink, then drop), and that at 5 stars they don't.
 - `feat/stamina` (after `fix/speeds`; `player.rs`, `police.rs`, `hud.rs`, `pickups.rs`): officers on foot run as fast as the player walks, so you only get away by running, and running uses stamina: a stamina bar in the HUD that drains while running and refills while walking or standing. A pill pickup gives a burst of stamina (and a texture for it). Pedestrians run slightly slower than the player, so you can catch them to punch.
 - `feat/weapon-bar` (after `feat/stamina`, which also changes `player.rs`; `weapons.rs`, `melee.rs`, `hud.rs`): an item bar to swap between fists and the guns you carry (keys 1-9 or the scroll wheel; Q/E to cycle), shown in the HUD with the icons. Fists are always there, so punching is always possible on foot; picking up a gun adds it to the bar instead of replacing the one you hold.
-- `feat/crash-damage` (`damage.rs`, `vehicles.rs`, `decorations`): cars get hurt by every real bump, counted per hit: the 1st hit shows dents, the 3rd or 4th a small flame, the 6th a big flame, and 3 s later it explodes. Applies to bumps into walls, objects and other cars (light touches below a minimum speed don't count). Knockable by a car (they don't stop it): trash cans and bins (`trash_can`, `trash_can_full`) fall over or fly off and leave litter; hydrants (`hydrant`) break off and leave a water puddle (a flat decal you can walk and drive through, not water you drown in; a short water spray where it stood is a nice extra). Everything else stays solid: bollards, phone booths and phone poles, newspaper boxes, benches, lights, dumpsters.
-- `feat/pickups-map` (`tools/gen_map.py`, `pickups.rs`): the generator places pickups on the map (health, armor, guns, ammo, pills, some cash) in sensible spots: parks, alleys, roofs reachable by stairs or ramps. Pickups bob up and down and glow softly so they catch the eye.
+
+- `feat/missions` (after `feat/weapon-bar`): a mission system, with missions defined in JSON (`assets/missions/*.json`), plus the first missions.
+  - Building blocks: a mission is a list of steps. Step kinds: phone call / dialog, go to a place, steal a car (of a class or value), deliver a car to a garage, kill a target (pedestrian, cop, ...), lose the wanted level, reach a place in time. Each step has success and fail conditions (dying = MISSION FAILED, car destroyed, time up), a money reward and unlocks (e.g. better guns in the gun shop). Missions form a chain: completing one makes the next phone ring. Progress is kept for the session (a save game later).
+  - Phones: phone booths and phone poles on the map ring when a mission is waiting: a ringing indicator above them, and a marker on the HUD arrow. Walking up to a ringing phone opens the dialog.
+  - Dialog: a bevy_ui dialog box with the speaker's name and lines, advanced with Enter or E, which pauses play while open.
+  - Guidance: an arrow at the edge of the screen pointing to the current target (car, garage, person), plus an objective line in the HUD.
+  - Example chain, from Jake, a loan shark. The player is called Sam for now.
+    1. Intro call: Sam owes Jake a favour because of the $500,000 Sam owes him. To pay part of it back, Sam has to steal expensive cars.
+    2. Steal a car: the mission picks an expensive car (sports or an upgraded one) and a garage. The arrow guides Sam to the car, then to the garage. Delivering it pays $1,000–2,000, depending on the car.
+    3. Kill a cop and get away with it: the wanted level has to drop back to 0 without dying. Dying fails the mission.
+  - Check: scenarios that play each example mission through by script, plus a failure case.
+- `feat/hospital-gunshop` (after `feat/missions`): a hospital and a gun shop on the map, each with a menu like the garage's (walk in, choose, buy).
+  - Hospital: buy health and armour. After WASTED you respawn at the hospital (replacing the start spot) and pay a fee.
+  - Gun shop: buy guns and ammo. Better guns unlock by finishing missions.
+- `feat/taxis` (after `feat/missions`): taxis in traffic (the yellow cars get a taxi sign), and taxi-fare missions. In a taxi, press a key to start a fare. A pedestrian waves you down; drive them to a destination (arrow) within a time limit; the fare depends on distance and speed.
+- `feat/character` (no dependencies; `player.rs`, the player textures): a character select and design screen when play starts: body, skin, hair, clothes colours, and the player's name (default Sam). It can be skipped (a "Skip" button, and always skipped in scenarios). The look is stored as a `PlayerLook` and the player's sprites are generated or tinted from it.
+- `feat/clothes-shop` (after `feat/character`): a clothes shop on the map with a menu to change your outfit (the `PlayerLook`). Costs money; a new outfit also lowers the wanted level by a star, like a respray.
+- `feat/map-expansion` (after `perf/big-map`): a much bigger island in `tools/gen_map.py`.
+  - Areas: the city as now; suburbs (houses with gardens, fences, quiet streets); an industrial area with platforms at different heights, metal walkways and ramps between them, warehouses, containers and cranes; farms (fields, barns, dirt roads, fences).
+  - A bridge to a second part of the map. Roads connect every area.
+  - Traffic, pedestrians, police, parking, pickups and decorations work everywhere.
+- `feat/building-looks` (with or after `feat/map-expansion`; textures and `tools/gen_map.py`):
+  - Wall variety: more wall textures (colours, window styles, shop fronts, ground floors that differ from upper floors) so buildings don't all look alike.
+  - Roofs: a border or parapet around every roof edge, a few roof types (gravel, tar, tiles for houses), and the 8-bit versions of all of them.
 
 ## In progress
 
-- `feat/carjacking`: taking an occupied car throws the driver out (knocked down, then flees or fights back).
+- `perf/big-map` (before `feat/map-expansion`): get the game ready for a much bigger map.
+  - Rendering: split the map mesh into chunks, so an edit rebuilds only its chunk, and add hidden-face culling. Batch the object sprites, and skip far-away objects.
+  - Simulation: look up objects per cell instead of checking every object in `ground_at`. AI only for cars and people near the player (park the rest).
+  - Measure frame time on the current map and on a 4× map before and after.
+- `feat/police-escape`: police find you only by line of sight, search your last known position, stars blink and drop when unseen (never at 5); fast cars can outrun them; `police` scenario made reliable.
+- `feat/crash-damage`: hit-counted car damage (dents, small flame, big flame, boom); cars knock over trash cans (litter) and hydrants (puddle).
 - `feat/parking-ai`: AI drivers now and then pull into a free parking bay and out again; also fixes `traffic-long` on main (cars stopping when police patrols are in the traffic), after merging main into its branch.
 
 ## Done
 
+- `feat/pickups-map`: 33 more pickups on the island (41 in all: health, armour, guns, ammo, cash); every pickup bobs and glows (`pickups.rs`).
+- `fix/speeds`: cars about half as fast (car 3.5, police 4.25, motorbike 4.5, sports 5.5 cells/s), walk 0.8, run 1.5, officers on foot 0.8; order guarded by a test (`13c01db`).
+- `feat/carjacking`: E at an occupied car pulls the driver out (tumble, knocked down, flees); police crews get out and arrest you (`7cf6eb6`).
 - `feat/8bit`: switchable 8-bit look: F8 or the editor checkbox swaps all textures in place; `gen_textures.py --8bit` / `tools/pixelate.py` make the set (`b567731`).
 - `feat/test-maps`: test map `plain`, `SpawnSettings`, `spawn_car`/`spawn_pedestrian` helpers; 8 scenarios on the test map; `punching` and `busted` 5/5.
 - `feat/garage`: 3 garages on the map; repair, engine, brakes, grip, armour, respray for money; per-car `CarUpgrades` (`a2a126f`).

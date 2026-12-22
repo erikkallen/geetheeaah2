@@ -6,6 +6,7 @@ use crate::AppState;
 use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, SpawnSettings, floor_for, forward, right, settle};
 use crate::defs::Defs;
 use crate::editor::MapRes;
+use crate::events::Knocked;
 use crate::map::CarSpawn;
 use crate::schedule::Stage;
 use crate::sprite;
@@ -13,6 +14,8 @@ use bevy::prelude::*;
 
 /// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
 const BOUNCE: f32 = 0.3;
+/// Knocking over a trash can or hydrant keeps this share of the car's speed.
+const KNOCK_SLOW: f32 = 0.85;
 
 pub struct VehiclesPlugin;
 
@@ -64,6 +67,9 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked {
             car.insert(crate::traffic::CarAi::new(pos, c.angle));
         }
+        if !c.parked || c.driver {
+            car.insert(crate::common::Driver);
+        }
     });
     e
 }
@@ -74,19 +80,29 @@ fn circles(pos: Vec2, heading: f32, half: Vec2) -> [Vec2; 3] {
     [pos + f, pos, pos - f]
 }
 
+/// Whether a round object of radius `r` at `at` touches the car's box (position, heading, half size).
+fn touches(car: (Vec2, f32, Vec2), at: Vec2, r: f32) -> bool {
+    let (pos, heading, half) = car;
+    let d = at - pos;
+    d.dot(forward(heading)).abs() < half.x + r && d.dot(right(heading)).abs() < half.y + r
+}
+
 /// Whether two car footprints (position, heading, half size) overlap.
 fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
     let reach = a.2.y + b.2.y;
     circles(a.0, a.1, a.2).iter().any(|ca| circles(b.0, b.1, b.2).iter().any(|cb| ca.distance(*cb) < reach))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    map: Res<MapRes>,
+    defs: Res<Defs>,
+    mut map: ResMut<MapRes>,
     driving: Res<Driving>,
     mut cars: Query<(Entity, &mut Car, &mut Transform), Without<Sinking>>,
+    mut knocked: MessageWriter<Knocked>,
 ) {
     let dt = time.delta_secs();
     // where everyone was at the start of the frame, for car-to-car bumps
@@ -128,6 +144,23 @@ fn drive(
         let next = centre + vel * dt;
 
         if next != c.pos.xz() || heading != c.heading {
+            // trash cans and hydrants in the way: knocked over (radius 0: no longer in the way)
+            // rather than stopping the car; not a crash. The map file never changes: damage.rs
+            // puts the radius back after play.
+            let knock: Vec<usize> = map.map.objects.iter().enumerate()
+                .filter(|(_, o)| {
+                    o.radius > 0.0
+                        && (o.pos[1] - c.pos.y).abs() < h.height
+                        && touches((next, heading, c.half), Vec2::new(o.pos[0], o.pos[2]), o.radius)
+                        && defs.object(&o.sprite).is_some_and(|d| d.knock.is_some())
+                })
+                .map(|(i, _)| i)
+                .collect();
+            for &i in &knock {
+                let o = &mut map.map.objects[i];
+                knocked.write(Knocked { object: i, radius: o.radius, vel });
+                o.radius = 0.0;
+            }
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
             let floor = floor_for(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, h.height, h.step);
@@ -142,7 +175,7 @@ fn drive(
                 (Some(floor), None) => {
                     c.pos = Vec3::new(next.x, settle(c.pos.y, floor, dt), next.y);
                     c.heading = heading;
-                    c.vel = vel;
+                    c.vel = if knock.is_empty() { vel } else { vel * KNOCK_SLOW };
                 }
                 // bump: equal masses, share the speed along the line between them
                 (Some(_), Some(o)) => {
@@ -192,6 +225,8 @@ mod tests {
         let fp = |c: &Car| (c.pos.xz(), c.heading, c.half);
         assert!(!overlap(fp(&a), fp(&side_by_side)), "parked next to each other");
         assert!(overlap(fp(&a), fp(&nose_to_tail)), "bumper in the boot");
+        assert!(touches(fp(&a), Vec2::new(0.5, 0.5 - a.half.x - 0.02), 0.03), "a can at the bumper");
+        assert!(!touches(fp(&a), Vec2::new(0.5 + a.half.y + 0.05, 0.5), 0.03), "a can beside it");
         assert!(a.covers(Vec2::new(0.5, 0.5 - a.half.x + 0.01), 0.0) && !a.covers(Vec2::new(0.5 + a.half.y + 0.01, 0.5), 0.0));
     }
 }

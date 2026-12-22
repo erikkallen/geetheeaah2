@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 21] = [
+const SCENARIOS: [&str; 25] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -90,6 +90,21 @@ const SCENARIOS: [&str; 21] = [
     // nearly every texture shows other pixels; back to normal: all exactly as before; then
     // 8-bit again for the screenshot
     "8bit",
+    // an AI car driving past; the player at its driver's door presses E: the driver tumbles out
+    // and lies knocked down beside the car while the player drives off in it (no Driver, no
+    // CarAi); later the driver gets up and runs. Then E at a patrol car's door: no getting in, the
+    // player is wanted and the crew gets out
+    "carjacking",
+    // the generated map has pickups of every kind; none stands on a road, crossing, garage,
+    // doorway or parking bay or overlaps another object; they bob up and down over a glow
+    // (screenshot: the player beside one)
+    "pickups-map",
+    // a car rammed into a wall again and again: a light touch counts for nothing; dents after
+    // the 1st crash, a small flame by the 4th, a big one at the 6th and the boom about 3 s later
+    "crash-damage",
+    // a car drives along the road through a trash can and a hydrant: both knocked over (litter,
+    // a puddle; walkable where they stood) without stopping it; a bollard further on stops it
+    "knock-over",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -104,6 +119,9 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("punching", "plain"),
     ("pickups", "plain"),
     ("decorations", "plain"),
+    ("carjacking", "plain"),
+    ("crash-damage", "plain"),
+    ("knock-over", "plain"),
 ];
 
 #[derive(Resource)]
@@ -151,6 +169,16 @@ impl Plugin for ScenarioPlugin {
         }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
+            .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
+            .add_systems(
+                Update,
+                (crash_damage.run_if(is("crash-damage")), knock_over.run_if(is("knock-over")))
+                    .after(Stage::Presentation)
+                    .before(wrap_up)
+                    .run_if(in_state(AppState::Play)),
+            )
+            // (the tuple below is full)
+            .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
                 Update,
                 (
@@ -294,7 +322,7 @@ fn burning(
             // one of each kind in a row north of the player, 2.5 cells apart
             for (i, def) in defs.vehicles.values().enumerate() {
                 let pos = player.pos + Vec3::new(i as f32 * 2.5 - 5.0, 0.0, -3.0);
-                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true });
+                spawn_car(&mut commands, CarSpawn { pos: pos.into(), angle: 0.0, sprite: def.sprites[0].clone(), parked: true, driver: false });
             }
         }
         1 => {
@@ -581,7 +609,7 @@ fn shooting(
             // a target of each kind, out of the way for now (moved into the line of fire later)
             let aside = p.pos + Vec3::new(0.0, 0.0, -6.0);
             spawn_pedestrian(&mut commands, aside, 0.0);
-            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true });
+            spawn_car(&mut commands, CarSpawn { pos: (aside + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false });
             let Some(gun) = map.map.objects.iter().find(|o| o.sprite == "gun_smg") else {
                 scenario.finish(&time, false, "no gun_smg pickup on the map".into());
                 return;
@@ -700,7 +728,7 @@ fn punching(
     match test.step {
         Punch::Settle if test.car.is_none() => {
             // a parked car and a pedestrian a few cells away; the steps below move them into place
-            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true };
+            let car = CarSpawn { pos: (player.pos + Vec3::X * 3.0).into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false };
             test.car = Some(spawn_car(&mut commands, car));
             test.ped = Some(spawn_pedestrian(&mut commands, player.pos - Vec3::X * 3.0, 0.0));
         }
@@ -1166,6 +1194,61 @@ mod tests {
     }
 }
 
+/// What `pickups_map` saw: the pickup sprites' heights at the first look, and when.
+#[derive(Default)]
+struct BobTest {
+    first: Vec<(Entity, f32)>,
+    at: f32,
+}
+
+#[allow(clippy::type_complexity)]
+fn pickups_map(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    items: Query<(Entity, &crate::editor::ObjectSprite, &Transform), With<crate::pickups::Bob>>,
+    glows: Query<(), With<crate::pickups::Glow>>,
+    mut test: Local<BobTest>,
+) {
+    let t = scenario.clock(&time);
+    let map = &map.map;
+    if scenario.result.is_some() {
+        return;
+    }
+    if test.first.is_empty() {
+        if t < 1.0 || items.is_empty() {
+            return; // the sprites are drawn a frame or two into play
+        }
+        let sprites: std::collections::BTreeSet<String> = defs.pickups.values().map(|p| p.sprite.clone()).collect();
+        let (counts, _, _, problems) = decoration_problems(map, &sprites);
+        let kinds: std::collections::BTreeSet<_> = map.objects.iter().filter_map(|o| defs.pickup(&o.sprite)).map(|p| format!("{:?}", p.kind)).collect();
+        scenario.log(&format!("pickups {counts:?}, kinds {kinds:?}"));
+        for p in problems.iter().take(10) {
+            scenario.log(p);
+        }
+        let n: usize = counts.values().sum();
+        if counts.len() < sprites.len() || kinds.len() < 5 || n < 30 || !problems.is_empty() {
+            return scenario.finish(&time, false, format!("{n} pickups, {}/{} sprites, {} kinds, {} problems", counts.len(), sprites.len(), kinds.len(), problems.len()));
+        }
+        // stand beside a health pack (full health: it stays there) for the screenshot
+        if let Some(o) = map.objects.iter().find(|o| o.sprite == "health_pack") {
+            player.pos = Vec3::from(o.pos) + Vec3::new(0.45, 0.0, 0.2);
+        }
+        test.first = items.iter().map(|(e, _, tr)| (e, tr.translation.y)).collect();
+        test.at = t;
+        return;
+    }
+    if t - test.at < 3.0 {
+        return;
+    }
+    let moved = test.first.iter().filter(|(e, y)| items.get(*e).is_ok_and(|(_, _, tr)| (tr.translation.y - y).abs() > 0.005)).count();
+    let glowing = glows.iter().count();
+    let n = test.first.len();
+    scenario.finish(&time, moved * 10 >= n * 8 && glowing >= n, format!("{moved}/{n} pickup sprites moved up or down, {glowing} glows"));
+}
+
 /// The open ground cell (sky above) on the player's level nearest to them with no road within
 /// 3 cells: a park where police cars can't drive up.
 fn park_near(map: &crate::map::Map, at: Vec3) -> Option<Vec3> {
@@ -1533,6 +1616,280 @@ fn eight_bit(
             graphics.eight_bit = true;
             *step = 4;
         }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct JackTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// Where the car was when the player took it.
+    taken_at: Vec3,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn carjacking(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    driving: Res<crate::common::Driving>,
+    mut player: Single<&mut Player>,
+    cars: Query<(&Car, Has<crate::common::Driver>, Has<CarAi>)>,
+    people: Query<(&Pedestrian, Has<crate::pedestrians::Down>, Has<Panic>), Without<Officer>>,
+    police: Query<&Car, (With<Police>, With<crate::common::Driver>)>,
+    officers: Query<(), With<Officer>>,
+    wanted: Res<Wanted>,
+    mut settings: ResMut<SpawnSettings>,
+    mut test: Local<JackTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 40.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    let next = |test: &mut JackTest| (test.step, test.since) = (test.step + 1, t);
+    match test.step {
+        0 => {
+            // on the road beside the player, heading east, with its AI driver
+            let pos = Vec3::new(player.pos.x.floor() + 0.5, 1.0, 16.5);
+            let spawn = CarSpawn { pos: pos.into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: false, driver: false };
+            test.car = Some(spawn_car(&mut commands, spawn));
+            next(&mut test);
+        }
+        1 if since > 1.0 => {
+            let Some((c, driver, ai)) = test.car.and_then(|e| cars.get(e).ok()) else { return scenario.finish(&time, false, "no car".into()) };
+            if !driver || !ai {
+                return scenario.finish(&time, false, format!("the AI car has Driver {driver}, CarAi {ai}"));
+            }
+            scenario.log(&format!("AI car going {:.1}; E at its driver's door", c.speed()));
+            let side = right(c.heading) * (c.half.y + 0.1);
+            player.pos = c.pos - Vec3::new(side.x, 0.0, side.y);
+            keys.press(KeyCode::KeyE);
+            next(&mut test);
+        }
+        2 => {
+            keys.release(KeyCode::KeyE);
+            let Some(car) = test.car else { return };
+            if driving.0 != Some(car) {
+                return;
+            }
+            let (c, driver, ai) = cars.get(car).unwrap();
+            let thrown: Vec<_> = people.iter().collect();
+            let near = thrown.iter().filter(|(p, down, _)| *down && p.pos.xz().distance(c.pos.xz()) < 1.0).count();
+            scenario.log(&format!("driving after {since:.2} s; {} pedestrians, {near} knocked down beside the car", thrown.len()));
+            if driver || ai || thrown.len() != 1 || near != 1 || !(0.4..1.2).contains(&since) {
+                return scenario.finish(&time, false, format!("in after {since:.2} s: Driver {driver}, CarAi {ai}, {} pedestrians, {near} down beside the car", thrown.len()));
+            }
+            test.taken_at = c.pos;
+            keys.press(KeyCode::KeyW);
+            next(&mut test);
+        }
+        3 if since > 1.0 => {
+            keys.release(KeyCode::KeyW);
+            let (c, _, _) = cars.get(test.car.unwrap()).unwrap();
+            let moved = c.pos.distance(test.taken_at);
+            scenario.log(&format!("drove {moved:.1} cells"));
+            if moved < 0.5 {
+                return scenario.finish(&time, false, format!("the car only moved {moved:.2} cells"));
+            }
+            next(&mut test);
+        }
+        4 => {
+            let Some((_, down, panic)) = people.iter().next() else { return scenario.finish(&time, false, "the driver is gone".into()) };
+            if !down && panic {
+                scenario.log(&format!("the driver got up and runs, {since:.1} s after the drive; out, waiting for a patrol"));
+                keys.press(KeyCode::KeyE);
+                settings.police_patrols = true;
+                next(&mut test);
+            }
+        }
+        5 => {
+            keys.release(KeyCode::KeyE);
+            let Some(c) = police.iter().next().filter(|_| driving.0.is_none()) else { return };
+            let side = right(c.heading) * (c.half.y + 0.1);
+            player.pos = c.pos - Vec3::new(side.x, 0.0, side.y);
+            keys.press(KeyCode::KeyE);
+            next(&mut test);
+        }
+        6 => {
+            keys.release(KeyCode::KeyE);
+            if !officers.is_empty() {
+                let ok = driving.0.is_none() && wanted.level >= 1;
+                scenario.finish(&time, ok, format!("E at a patrol car: in a car {}, wanted {}, the crew got out after {since:.2} s", driving.0.is_some(), wanted.level));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What the crash-damage scenario tracks.
+#[derive(Default)]
+struct CrashTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// When the big flame showed.
+    big_at: Option<f32>,
+}
+
+fn crash_damage(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<(&mut Car, &crate::damage::VehicleDamage, Has<Wreck>)>,
+    mut test: Local<CrashTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 30.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    let def = defs.vehicle("car_red");
+    // facing east, its bumper just short of the building's west wall (x = 24)
+    let start = |back: f32| Vec3::new(24.0 - def.hitbox[1] / 2.0 - back, 1.0, 14.5);
+    let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
+    if test.step == 0 {
+        // the player well away from the blast, looking on
+        player.pos = Vec3::new(21.5, 1.0, 15.5);
+        let spawn = CarSpawn { pos: start(1.0).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+        test.car = Some(spawn_car(&mut commands, spawn));
+        (test.step, test.since) = (1, t);
+        return;
+    }
+    let Some(Ok((mut c, h, wreck))) = test.car.map(|e| cars.get_mut(e)) else { return };
+    let (hits, flame, dented) = (h.hits(), h.flame(), h.dented());
+    let push = |c: &mut Car, speed: f32, back: f32| (c.pos, c.heading, c.vel) = (start(back), std::f32::consts::FRAC_PI_2, Vec2::new(speed, 0.0));
+    match test.step {
+        1 if since > 0.5 => {
+            scenario.log(&format!("a light touch at {:.1} (crashes count from {})", def.damage.min_crash_speed * 0.4, def.damage.min_crash_speed));
+            push(&mut c, def.damage.min_crash_speed * 0.4, 0.1);
+            (test.step, test.since) = (2, t);
+        }
+        // then rams 1 to 6, 1 s apart
+        n @ 2..=7 if since > 1.0 => {
+            let rams = n - 2;
+            scenario.log(&format!("after {rams} rams: {hits} hits, dented {dented}, flame {flame:?}"));
+            let ok = match rams {
+                0 => hits == 0 && !dented,
+                1 | 2 => hits == rams && dented && flame.is_none() || rams == 2 && flame == Some(false),
+                3..=5 => hits == rams && (flame == Some(false) || rams == 3 && flame.is_none()),
+                _ => true,
+            };
+            if !ok || hard <= def.damage.min_crash_speed {
+                return scenario.finish(&time, false, format!("after {rams} rams at {hard:.1}: {hits} hits, dented {dented}, flame {flame:?}"));
+            }
+            if rams == 5 {
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-small.png"));
+            }
+            push(&mut c, hard, 0.3);
+            (test.step, test.since) = (n + 1, t);
+        }
+        8 if since > 0.5 => {
+            scenario.log(&format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            if hits != 6 || flame != Some(true) {
+                return scenario.finish(&time, false, format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            }
+            test.big_at = Some(t - since);
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-big.png"));
+            (test.step, test.since) = (9, t);
+        }
+        9 if wreck => {
+            let after = t - test.big_at.unwrap_or(t);
+            let boom = def.damage.boom_after;
+            scenario.finish(&time, (boom - 0.3..boom + 0.8).contains(&after), format!("exploded {after:.1} s after the 6th crash (expected about {boom} s)"));
+        }
+        _ => {}
+    }
+}
+
+/// What the knock-over scenario tracks.
+#[derive(Default)]
+struct KnockTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// Indexes into the map's objects: trash can, hydrant, bollard.
+    placed: Vec<usize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn knock_over(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut map: ResMut<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<&mut Car>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Transform)>,
+    knocked: Res<crate::damage::KnockedOver>,
+    mut test: Local<KnockTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 20.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    // along the road (z = 16), a car driving east from x = 4.5
+    let road = |x: f32| Vec3::new(x, 1.0, 16.5);
+    match test.step {
+        0 => {
+            player.pos = Vec3::new(10.5, 1.0, 18.0);
+            for (name, x) in [("trash_can_full", 7.5), ("hydrant", 9.5), ("bollard", 12.5)] {
+                let Some(d) = defs.object(name) else { return scenario.finish(&time, false, format!("no {name} preset")) };
+                test.placed.push(map.map.objects.len());
+                map.map.objects.push(crate::map::Object { pos: road(x).into(), angle: 0.0, sprite: d.sprite.clone(), size: [d.size, d.size], lift: d.lift, radius: d.radius, trunk: d.trunk });
+            }
+            map.generation += 1;
+            let spawn = CarSpawn { pos: road(4.5).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+            test.car = Some(spawn_car(&mut commands, spawn));
+            (test.step, test.since) = (1, t);
+        }
+        1 if since > 0.5 => {
+            scenario.log("full throttle east, through a trash can and a hydrant, at a bollard");
+            if let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) {
+                c.input.throttle = 1.0;
+            }
+            (test.step, test.since) = (2, t);
+        }
+        // stopped: by the bollard, we hope
+        2 if since > 1.0 => {
+            let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) else { return scenario.finish(&time, false, "the car is gone".into()) };
+            if c.speed().abs() > 0.05 && since < 8.0 {
+                return;
+            }
+            c.input.throttle = 0.0;
+            let x = c.pos.x;
+            let [can, hydrant, bollard] = test.placed[..] else { return };
+            let objects = &map.map.objects;
+            let down = |i: usize| knocked.0.iter().any(|&(j, _)| j == i) && objects[i].radius == 0.0;
+            let hidden = |i: usize| sprites.iter().filter(|(o, _)| o.0 == i).all(|(_, tr)| tr.scale == Vec3::ZERO);
+            let walk = |i: usize| map.map.ground_at(objects[i].pos[0], 1.0, objects[i].pos[2], crate::common::PERSON_HEIGHT, crate::common::PERSON_STEP).is_some();
+            let shown = format!(
+                "car stopped at x {x:.2} (bollard at {:.1}); can down {} hidden {} walkable {}; hydrant down {} hidden {} walkable {}; bollard down {} walkable {}",
+                objects[bollard].pos[0],
+                down(can), hidden(can), walk(can),
+                down(hydrant), hidden(hydrant), walk(hydrant),
+                down(bollard), walk(bollard),
+            );
+            let ok = x > objects[hydrant].pos[0] + 0.5
+                && x < objects[bollard].pos[0]
+                && down(can) && hidden(can) && walk(can)
+                && down(hydrant) && hidden(hydrant) && walk(hydrant)
+                && !down(bollard) && !walk(bollard);
+            if !ok {
+                return scenario.finish(&time, false, shown);
+            }
+            scenario.log(&shown);
+            (test.step, test.since) = (3, t);
+        }
+        // a moment for the litter, puddle and spray to load and show
+        3 if since > 1.0 => scenario.finish(&time, true, "the can and the hydrant went down, the bollard held".into()),
         _ => {}
     }
 }

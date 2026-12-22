@@ -2,7 +2,8 @@
 //! die and lie still on their `<look>_dead.png`. Shots, explosions and deaths nearby make them
 //! panic and run away for a few seconds, across roads if need be. Punched (melee.rs), they fall
 //! down for a few seconds (`<look>_down.png`), then get up and run; a few punches kill them and
-//! they lie on `<look>_beaten.png` instead.
+//! they lie on `<look>_beaten.png` instead. Pulled out of their car (player.rs carjacking:
+//! `throw_out`), drivers tumble onto the ground beside it, lie down a moment, then run.
 
 use crate::AppState;
 use crate::common::{
@@ -23,7 +24,7 @@ impl Plugin for PedestriansPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::Play), spawn_pedestrians)
             .add_systems(Update, (notice_danger, get_up).in_set(Stage::Ai))
-            .add_systems(Update, wander.in_set(Stage::Movement))
+            .add_systems(Update, (wander, tumble).in_set(Stage::Movement))
             .add_systems(Update, run_over.in_set(Stage::Combat))
             .add_systems(Update, (die, knock_down).in_set(Stage::Deaths));
     }
@@ -39,8 +40,9 @@ const DOWN_TIME: (f32, f32) = (3.0, 5.0);
 /// A car going faster than this kills whoever it hits.
 const RUN_OVER_SPEED: f32 = 1.0;
 const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
-/// Running away: much faster than strolling (the walk cycle speeds up with it).
-const PANIC_SPEED: f32 = PEDESTRIAN_SPEED * 2.5;
+/// Running away: a bit slower than the player runs, so you can catch them (the walk cycle
+/// speeds up with it).
+const PANIC_SPEED: f32 = crate::common::RUN_SPEED * 0.9;
 /// How long a panic lasts, seconds (random in between).
 const PANIC_TIME: (f32, f32) = (4.0, 8.0);
 /// A shot is heard this far from the shooter (cells).
@@ -278,6 +280,56 @@ fn wander(
     }
 }
 
+/// Seconds lying down after being pulled out of a car (random in between).
+const THROWN_DOWN_TIME: (f32, f32) = (1.5, 2.5);
+/// Seconds from the driver's seat to the ground beside the car.
+const TUMBLE_TIME: f32 = 0.35;
+/// How high they fly on the way out (cells).
+const TUMBLE_HOP: f32 = 0.25;
+
+/// On the way out of a car: from `from` (the seat) to `to` (the ground), `t` seconds so far.
+#[derive(Component)]
+struct Tumble {
+    from: Vec3,
+    to: Vec3,
+    t: f32,
+}
+
+/// A car's driver pulled out by `by` (carjacking): a pedestrian with a random look tumbles from
+/// `from` (in the car) to `to` (on the ground beside it), lies there knocked down for a moment,
+/// then gets up and runs away from `by`. Only in play mode, like `spawn_pedestrian`.
+pub fn throw_out(commands: &mut Commands, from: Vec3, to: Vec3, by: Entity) -> Entity {
+    let away = to.xz() - from.xz();
+    let e = spawn_pedestrian(commands, from, if away.length_squared() > 1e-6 { heading_of(away) } else { 0.0 });
+    commands.queue(move |world: &mut World| {
+        let left = world.resource_mut::<Rng>().range(THROWN_DOWN_TIME.0, THROWN_DOWN_TIME.1);
+        let look = world.get::<Pedestrian>(e).map_or(0, |p| p.look);
+        let looks = world.resource::<Looks>();
+        let (lying, down) = (looks.lying.clone(), looks.down[look].clone());
+        world.entity_mut(e).remove::<Walk>().insert((Down { left, by }, Tumble { from, to, t: 0.0 }, Mesh3d(lying), MeshMaterial3d(down)));
+    });
+    e
+}
+
+/// Where someone tumbling out of a car is `k` (0..1) of the way: along the line, with a hop
+/// and a full turn.
+fn tumble_at(from: Vec3, to: Vec3, heading: f32, k: f32) -> (Vec3, f32) {
+    (from.lerp(to, k) + Vec3::Y * TUMBLE_HOP * (k * std::f32::consts::PI).sin(), heading + k * TAU)
+}
+
+fn tumble(mut commands: Commands, time: Res<Time>, mut people: Query<(Entity, &mut Pedestrian, &mut Transform, &mut Tumble)>) {
+    for (e, mut p, mut t, mut tb) in &mut people {
+        tb.t += time.delta_secs();
+        let k = (tb.t / TUMBLE_TIME).min(1.0);
+        let (at, spin) = tumble_at(tb.from, tb.to, p.heading, k);
+        p.pos = tb.from.lerp(tb.to, k);
+        *t = sprite::transform(at, spin, 0.03);
+        if k >= 1.0 {
+            commands.entity(e).remove::<Tumble>();
+        }
+    }
+}
+
 /// A car going faster than walking pace that hits a pedestrian kills them; when the player
 /// drives it, that's a crime.
 fn run_over(
@@ -378,7 +430,7 @@ fn kill(
 ) {
     let name = PEDESTRIAN_SPRITES[p.look];
     let mut body = commands.entity(e);
-    body.insert(Dead).remove::<(Walk, Down, Panic)>();
+    body.insert(Dead).remove::<(Walk, Down, Panic, Tumble)>();
     if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {
         body.insert((
             Mesh3d(meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0))),
@@ -413,6 +465,16 @@ mod tests {
         let death = Danger::Death { at: Vec2::ZERO };
         assert!(threat(death, Vec2::new(0.0, 3.0)).is_some());
         assert!(threat(death, Vec2::new(0.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn thrown_out_drivers_land_where_aimed() {
+        let (from, to) = (Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.6, 1.0, 0.0));
+        assert_eq!(tumble_at(from, to, 0.5, 0.0), (from, 0.5), "starts in the seat");
+        let (mid, _) = tumble_at(from, to, 0.5, 0.5);
+        assert!(mid.y > from.y + 0.2, "in the air half way");
+        let (end, spin) = tumble_at(from, to, 0.5, 1.0);
+        assert!(end.distance(to) < 1e-5 && (spin - 0.5 - TAU).abs() < 1e-5, "on the ground, a full turn later");
     }
 
     #[test]

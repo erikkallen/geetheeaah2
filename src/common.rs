@@ -10,7 +10,13 @@ use crate::map::Map;
 use crate::sprite::{self, PX};
 use bevy::prelude::*;
 
-pub const WALK_SPEED: f32 = 1.2;
+/// Player walking speed, cells per second (a cell is ~8 m: a car, 0.5 cells, is ~4.5 m long).
+/// 0.8 is ~3 body widths a second: on the 6-cell-high walking camera (~5 cells on screen
+/// top to bottom) you cross the screen in ~6 s. Pedestrians and officers on foot go by it.
+pub const WALK_SPEED: f32 = 0.8;
+/// Player running (Shift): nearly twice walking, so running gets you away from officers on
+/// foot, who only walk-pace (police.rs).
+pub const RUN_SPEED: f32 = 1.5;
 pub const PERSON_RADIUS: f32 = 0.08;
 pub const PERSON_HEIGHT: f32 = 0.4;
 /// The highest step a person walks up without jumping.
@@ -134,6 +140,11 @@ pub struct Pedals {
 /// The car the player is driving.
 #[derive(Resource, Default)]
 pub struct Driving(pub Option<Entity>);
+
+/// Someone sits at the wheel (AI traffic, a police crew, a parked car the map says so of):
+/// taking the car means pulling them out first (player.rs).
+#[derive(Component)]
+pub struct Driver;
 
 /// Where the player comes back after dying.
 // ponytail: the start spot; a hospital object can take over later

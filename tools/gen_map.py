@@ -3,7 +3,7 @@
 Format: see src/map.rs. Keys are (x, level, z); +x is east, +z is south, image top of a top face is north.
 Usage: python3 tools/gen_map.py [preview.png]
 """
-import json, math, random, sys
+import json, math, random, re, sys
 from pathlib import Path
 from PIL import Image
 
@@ -273,7 +273,10 @@ for bx, bz in sorted(built):
 spots = [(x, z) for x in range(N) for z in range(N) if top(x, z) in (tile(IDX["grass"]), tile(IDX["sand"]))]
 for sprite in ("gun_pistol", "gun_pistol", "gun_shotgun", "gun_smg", "ammo", "ammo", "ammo"):
     x, z = random.choice(spots)
-    obj(x + 0.5, z + 0.5, sprite, 0.2)
+    # off a tree trunk in that cell (no random numbers: everything after stays as it was)
+    u, v = next(((u, v) for u, v in ((0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
+                 if all(math.hypot(tx - x - u, tz - z - v) >= 0.1 + tf + 0.03 for tx, _, tz, tf in taken)), (0.5, 0.5))
+    obj(x + u, z + v, sprite, 0.2)
 obj(BASIN_X + PIER_LEN - 0.5, PIERS[-1] + 0.5, "gun_smg", 0.2)
 
 # marina: boats moored along both sides of each pier, bow out to sea; lamps on the quay
@@ -472,6 +475,71 @@ for z in range(BASIN_Z[0] + 1, BASIN_Z[1], 3):
 for z in BASIN_Z:
     decorate(QUAY_X[0] + 0.5, z + 0.5, "planter", 0.0)
 print("decorations:", ", ".join(f"{n} {c}" for n, c in sorted(decor_count.items())))
+
+# pickups (assets/defs/pickups.json) lying around: health and vests in the parks, behind the
+# buildings and on the quay; pistols here and there, the bigger guns in out-of-the-way places
+# (behind a building, the beach; the pier end has one already); ammo and a little cash. Open sky above (no room or
+# doorway), never a road, crossing, garage, the cell in front of a door or a bay, clear of every
+# other object and 2 cells from each other. Own random sequence and placed last, after the
+# decorations: the rest of the map stays as it was. No roofs: no ramp or stairs leads up there.
+prng = random.Random(31)
+PICKUP = 0.2  # sprite size, objects.json "gun_pistol"
+OPEN = WALKABLE | {tile(IDX["sand"])}
+PICKUPS = {d["sprite"] for d in json.loads((ROOT / "assets/defs/pickups.json").read_text())["pickups"].values()}
+placed = [(float(m[1]), float(m[2])) for line in objects  # the guns placed above
+          if (m := re.search(r'pos: \(([-\d.]+), [-\d.]+, ([-\d.]+)\).*sprite: "(\w+)"', line)) and m[3] in PICKUPS]
+
+
+def pickup_ok(x, z):
+    for px, pz in ((x, z), (x - 0.1, z - 0.1), (x + 0.1, z - 0.1), (x - 0.1, z + 0.1), (x + 0.1, z + 0.1)):
+        cx, cz = math.floor(px), math.floor(pz)
+        if (top(cx, cz) not in OPEN or (cx, 0, cz) in surfaces or (cx, cz) in door_front
+                or any((cx, lvl, cz) in blocks for lvl in range(1, 8))):
+            return False
+    return (not in_bay(x, z, 0.12) and all(math.hypot(px - x, pz - z) >= 2.0 for px, pz in placed)
+            and all(abs(ty - 1.0) >= 0.5 or math.hypot(tx - x, tz - z) >= PICKUP / 2 + tf + 0.1 for tx, ty, tz, tf in taken))
+
+
+def behind(bx, bz):  # against a wall of the building, on a side without the door
+    side = prng.choice([s for s in SIDES if s != doors[(bx, bz)]])
+    (lx, lz), (dx, dz) = RING[side](prng.choice((2, 3, 4))), SIDES[side]
+    return bx * STEP + lx + 0.5 - dx * 0.3, bz * STEP + lz + 0.5 - dz * 0.3
+
+
+cells = lambda pred: [(x, z) for x in range(N) for z in range(N) if pred(x, z)]
+in_cell = lambda c: (c[0] + prng.uniform(0.2, 0.8), c[1] + prng.uniform(0.2, 0.8))
+park_cells = cells(lambda x, z: (x // STEP, z // STEP) in parks and top(x, z) == tile(IDX["grass"]))
+green_cells = cells(lambda x, z: top(x, z) == tile(IDX["grass"]) and (x // STEP, z // STEP) not in parks)
+quay_cells = cells(quay)
+beach_cells = cells(lambda x, z: top(x, z) == tile(IDX["sand"]))
+blocks_built = sorted(built)
+where = {
+    "park": lambda: in_cell(prng.choice(park_cells)),
+    "green": lambda: in_cell(prng.choice(green_cells)),
+    "quay": lambda: in_cell(prng.choice(quay_cells)),
+    "beach": lambda: in_cell(prng.choice(beach_cells)),
+    "behind": lambda: behind(*prng.choice(blocks_built)),
+}
+PLAN = [  # (sprite, how many, where)
+    ("health_pack", 4, "park"), ("health_pack", 3, "behind"), ("health_pack", 1, "quay"),
+    ("armor_vest", 2, "park"), ("armor_vest", 2, "behind"), ("armor_vest", 1, "quay"),
+    ("gun_pistol", 3, "behind"), ("gun_pistol", 2, "green"), ("gun_pistol", 1, "park"),
+    ("gun_shotgun", 1, "beach"), ("gun_shotgun", 1, "behind"),
+    ("gun_smg", 1, "beach"), ("gun_smg", 1, "behind"),
+    ("ammo", 3, "behind"), ("ammo", 2, "green"), ("ammo", 1, "beach"),
+    ("cash", 2, "behind"), ("cash", 1, "park"), ("cash", 1, "beach"),
+]
+pickup_count = {}
+for sprite, n, spot in PLAN:
+    for _ in range(n):
+        for _ in range(60):
+            x, z = where[spot]()
+            if pickup_ok(x, z):
+                obj(x, z, sprite, PICKUP, angle=prng.uniform(0, 2 * PI))
+                placed.append((x, z))
+                pickup_count[sprite] = pickup_count.get(sprite, 0) + 1
+                break
+print("pickups:", ", ".join(f"{n} {c}" for n, c in sorted(pickup_count.items())))
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):

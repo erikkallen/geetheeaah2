@@ -213,6 +213,9 @@ pub struct CarSpawn {
     /// Stays put until someone drives it; otherwise it drives around on the roads.
     #[serde(default)]
     pub parked: bool,
+    /// A parked car with someone at the wheel (AI-driven cars always have one).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub driver: bool,
 }
 
 /// A flat sprite placed freely in the map (trees, items, phones...), not tied to the grid,

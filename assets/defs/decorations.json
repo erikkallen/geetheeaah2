@@ -64,13 +64,15 @@
       "sprite": "trash_can",
       "size": 0.12,
       "lift": 0.12,
-      "radius": 0.05
+      "radius": 0.05,
+      "knock": "litter"
     },
     "trash_can_full": {
       "sprite": "trash_can_full",
       "size": 0.15,
       "lift": 0.12,
-      "radius": 0.05
+      "radius": 0.05,
+      "knock": "litter"
     },
     "dumpster": {
       "sprite": "dumpster",
@@ -94,7 +96,9 @@
       "sprite": "hydrant",
       "size": 0.09,
       "lift": 0.08,
-      "radius": 0.035
+      "radius": 0.035,
+      "knock": "puddle",
+      "spray": true
     },
     "bollard": {
       "sprite": "bollard",
