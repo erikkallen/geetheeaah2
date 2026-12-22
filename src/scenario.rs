@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 31] = [
+const SCENARIOS: [&str; 32] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -121,6 +121,10 @@ const SCENARIOS: [&str; 31] = [
     "perf-big",
     // the same on the "town" test map (96x96 cells, nothing random spawned)
     "perf-town",
+    // the generated map's areas around the city (farms, suburbs, industry) can each be reached by
+    // road from the start; the industry has ramps and a walkway on level 2 to stand on
+    // (screenshot: the player on the walkway)
+    "map-areas",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -216,6 +220,7 @@ impl Plugin for ScenarioPlugin {
             )
             // (the tuple below is full)
             .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
+            .add_systems(Update, map_areas.run_if(is("map-areas")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
                 Update,
                 (
@@ -1289,6 +1294,66 @@ fn pickups_map(
     let glowing = glows.iter().count();
     let n = test.first.len();
     scenario.finish(&time, moved * 10 >= n * 8 && glowing >= n, format!("{moved}/{n} pickup sprites moved up or down, {glowing} glows"));
+}
+
+/// Which area of the generated map a cell is in (tools/gen_map.py: the city's island is 0..55,
+/// the mainland's ring road runs at -10 and 64).
+fn map_area(x: i32, z: i32) -> &'static str {
+    if (0..55).contains(&x) && (0..55).contains(&z) {
+        "city"
+    } else if z < -10 {
+        "farms"
+    } else if x > 64 {
+        "industry"
+    } else {
+        "suburbs"
+    }
+}
+
+fn map_areas(time: Res<Time>, map: Res<MapRes>, mut scenario: ResMut<Scenario>, mut player: Single<&mut Player>, mut checked: Local<bool>) {
+    let map = &map.map;
+    if !*checked {
+        *checked = true;
+        // every road cell reachable from the one nearest the start
+        let at = player.pos;
+        let Some(start) = map.blocks.keys().filter(|k| k[1] == 0 && map.is_road(IVec3::from(**k))).min_by(|a, b| {
+            let d = |k: &[i32; 3]| Vec2::new(k[0] as f32 + 0.5 - at.x, k[2] as f32 + 0.5 - at.z).length();
+            d(a).total_cmp(&d(b))
+        }) else {
+            return scenario.finish(&time, false, "no road".into());
+        };
+        let (mut seen, mut todo) = (std::collections::HashSet::from([IVec3::from(*start)]), vec![IVec3::from(*start)]);
+        while let Some(c) = todo.pop() {
+            for d in crate::map::Dir::ALL {
+                let n = c + d.step();
+                if map.is_road(n) && seen.insert(n) {
+                    todo.push(n);
+                }
+            }
+        }
+        let mut reached = std::collections::BTreeMap::new();
+        for c in &seen {
+            *reached.entry(map_area(c.x, c.z)).or_insert(0) += 1;
+        }
+        let ramps = map.blocks.values().filter(|b| b.corners != [crate::map::FULL; 4]).count();
+        // a walkway: a block on level 2 with nothing under it on level 1
+        let walkway = map.blocks.keys().find(|k| k[1] == 2 && !map.blocks.contains_key(&[k[0], 1, k[2]]) && map_area(k[0], k[2]) == "industry");
+        scenario.log(&format!("road cells reached by area: {reached:?}; {ramps} ramps, walkway at {walkway:?}"));
+        let Some(&[x, _, z]) = walkway else {
+            return scenario.finish(&time, false, "no walkway".into());
+        };
+        let on = map.ground_at(x as f32 + 0.5, 3.0, z as f32 + 0.5, PERSON_HEIGHT, PERSON_STEP);
+        if ["farms", "suburbs", "industry"].iter().any(|a| reached.get(a).is_none_or(|&n| n < 50)) || ramps < 2 || on != Some(3.0) {
+            return scenario.finish(&time, false, format!("areas reached {reached:?}, {ramps} ramps, walkway floor {on:?}"));
+        }
+        player.pos = Vec3::new(x as f32 + 0.5, 3.0, z as f32 + 0.5);
+        return;
+    }
+    // a few seconds on the walkway (textures load, the camera follows): still up there
+    if scenario.clock(&time) > 4.0 {
+        let y = player.pos.y;
+        scenario.finish(&time, (y - 3.0).abs() < 0.05, format!("every area reached by road; the player stands on the walkway at height {y:.2}"));
+    }
 }
 
 /// The open ground cell (sky above) on the player's level nearest to them with no road within

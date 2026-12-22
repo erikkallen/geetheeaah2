@@ -659,7 +659,7 @@ def box(x, z, levels, top, wall, lvl0=1, faces=None):
 
 
 def ramp(x, z, lvl, rising):  # one level up over one cell, towards `rising`
-    box(x, z, 1, "metal_plate", "wall_concrete", lvl)
+    box(x, z, 1, "metal_plate", "concrete", lvl)
     corners[(x, lvl, z)] = {"n": (8, 8, 0, 0), "e": (0, 8, 8, 0), "s": (0, 0, 8, 8), "w": (8, 0, 0, 8)}[rising]
 
 
@@ -786,14 +786,14 @@ def industry(lot, kind):
         bx, bz = x0 + 1, z0 + 1
         a = [(bx + i, bz + j) for i in range(4) for j in range(4)] + [(bx + 1, bz + 4)]  # level 1, and a step towards B
         for c in a:
-            box(*c, 1, "metal_plate", "wall_concrete")
+            box(*c, 1, "metal_plate", "concrete")
         for j in (1, 2):  # up to A from the yard, from the east
             ramp(bx + 4, bz + j, 1, "w")
         ramp(bx + 1, bz + 4, 2, "s")  # from A up to tower B, on the step
         towers = ([(bx + i, bz + 5 + j) for i in range(3) for j in range(3)], [(bx + 6 + i, bz + 5 + j) for i in range(3) for j in range(3)])
         for t in towers:
             for c in t:
-                box(*c, 2, "metal_plate", "wall_concrete")
+                box(*c, 2, "metal_plate", "concrete")
         for i in (3, 4, 5):  # the walkway on level 2 between the towers, open underneath
             box(bx + i, bz + 6, 1, "metal_plate", "metal_plate", 2)
             for s in "ns":
