@@ -123,7 +123,7 @@ fn keep_traffic(
     let road_cells: usize = chunks.clone().map(|c| roads.cells.get(&c).map_or(0, Vec::len)).sum();
     let target = defs.target.min(road_cells / defs.cells_per_car.max(1));
     let traffic = |ai: Option<&CarAi>, police: bool, ambulance: bool| ai.is_some_and(|ai| ai.dest.is_none() && !ai.leave_area) && !police && !ambulance;
-    let here = cars.iter().filter(|(_, _, ai, _, frozen, police, amb)| !frozen && traffic(ai.as_deref(), *police, *amb)).count();
+    let here = cars.iter().filter(|(_, c, ai, _, frozen, police, amb)| !frozen && area.contains(c.pos.xz()) && traffic(ai.as_deref(), *police, *amb)).count();
     if here >= target {
         return;
     }
@@ -175,12 +175,15 @@ fn keep_traffic(
 /// Drive on the right: lane centre this far from the road's middle.
 const LANE: f32 = 0.19;
 const CRUISE_SPEED: f32 = 1.1;
-/// Turn arcs have this radius, unless the vehicle can't turn that tight (its tightest turn
-/// times `TURN_MARGIN`). Up to about 1.06 a right turn stays off the sidewalk corner.
+/// Turn arcs have this radius, unless the vehicle can't turn that tight (`turn_radius`). Up to
+/// about 1.06 a right turn stays off the sidewalk corner.
 const TURN_RADIUS: f32 = 0.75;
-const TURN_MARGIN: f32 = 1.25;
 /// Share of full lock an arc may need at its speed; the rest is left for corrections.
-const STEER_BUDGET: f32 = 0.9;
+const STEER_BUDGET: f32 = 0.95;
+/// AI drivers may steer this much further than the player's full lock (`Pedals::steer` past 1:
+/// vehicles.rs takes it as it is), so they get round corners and back into their lane quicker
+/// and don't jam.
+const AI_LOCK: f32 = 1.4;
 /// Sideways acceleration allowed in an arc.
 const CORNER_GRIP: f32 = 2.0;
 const MIN_CORNER_SPEED: f32 = 0.5;
@@ -202,8 +205,8 @@ const ROUTE_LEN: usize = 4;
 /// Comfortable braking: for arcs, junctions and the car in front.
 const DECEL: f32 = 2.5;
 /// Pure pursuit aims this far along the path, plus this many seconds of travel.
-const LOOK_MIN: f32 = 0.35;
-const LOOK_TIME: f32 = 0.3;
+const LOOK_MIN: f32 = 0.25;
+const LOOK_TIME: f32 = 0.18;
 /// Further than this from the path: knocked off it, take the nearest lane again.
 const OFF_PATH: f32 = 0.8;
 /// Look this far along the path for something in the lane.
@@ -343,16 +346,18 @@ fn is_junction(map: &Map, cell: IVec3) -> bool {
     map.is_road(cell) && (roads.len() != 2 || roads[0].rotated(2) != roads[1])
 }
 
-/// The arc radius a vehicle turns at junctions.
+/// The arc radius a vehicle turns at junctions: `TURN_RADIUS`, or as tight as it can still
+/// turn at `MIN_CORNER_SPEED` within `STEER_BUDGET` of its lock.
 fn turn_radius(h: &Handling) -> f32 {
-    TURN_RADIUS.max(h.wheelbase / h.max_steer.tan() * TURN_MARGIN)
+    let lock = STEER_BUDGET * AI_LOCK * h.max_steer / (1.0 + MIN_CORNER_SPEED * h.steer_falloff);
+    TURN_RADIUS.max(h.wheelbase / lock.tan())
 }
 
 /// How fast a vehicle can take an arc of `radius`: full lock shrinks with speed, so a tight
 /// arc needs a slow car; and it shouldn't slide.
 fn corner_speed(h: &Handling, radius: f32) -> f32 {
     let need = (h.wheelbase / radius).atan();
-    let by_steer = (STEER_BUDGET * h.max_steer / need - 1.0) / h.steer_falloff;
+    let by_steer = (STEER_BUDGET * AI_LOCK * h.max_steer / need - 1.0) / h.steer_falloff;
     by_steer.min((CORNER_GRIP * radius).sqrt()).clamp(MIN_CORNER_SPEED, CRUISE_SPEED)
 }
 
@@ -807,7 +812,7 @@ fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
     let to = path.at(near.s + LOOK_MIN + LOOK_TIME * speed.abs()) - rear;
     let alpha = wrap(to.x.atan2(-to.y) - c.heading);
     let wheel = (2.0 * h.wheelbase * alpha.sin() / to.length().max(0.05)).atan();
-    ((wheel * (1.0 + speed.abs() * h.steer_falloff) / h.max_steer).clamp(-1.0, 1.0), alpha)
+    ((wheel * (1.0 + speed.abs() * h.steer_falloff) / h.max_steer).clamp(-AI_LOCK, AI_LOCK), alpha)
 }
 
 /// The speed (at most `target`) that keeps the car's distance to whatever is in the lane
@@ -885,12 +890,16 @@ mod tests {
             for p in &path.pts {
                 assert!(road.iter().any(|&(x, z)| in_cell(*p, IVec3::new(x, 0, z))), "{out:?}: {p} off the road");
             }
-            // slow in the arc, cruising before it, and already slowing on the way
-            assert!(path.limit.iter().any(|&l| l < 1.0) && path.limit[0] == CRUISE_SPEED);
-            // (braking distance goes with speed squared: at half speed a quarter of what it was)
-            let arc = path.limit.iter().position(|&l| l < CRUISE_SPEED).unwrap();
-            assert!(path.speed_limit(path.s[arc] - 0.05, CRUISE_SPEED) < CRUISE_SPEED);
         }
+        // a truck: slow in the arc, cruising before it, and already slowing on the way (a car
+        // takes these arcs at cruising speed)
+        let mut truck = h;
+        (truck.wheelbase, truck.max_steer) = (0.55, 0.35);
+        let path = Path::new(Dir::North, &route(&[((0, 2), Dir::North), ((0, 1), Dir::East), ((1, 1), Dir::East)]), &truck, LANE);
+        assert!(path.limit.iter().any(|&l| l < 1.0) && path.limit[0] == CRUISE_SPEED);
+        // (braking distance goes with speed squared: at half speed a quarter of what it was)
+        let arc = path.limit.iter().position(|&l| l < CRUISE_SPEED).unwrap();
+        assert!(path.speed_limit(path.s[arc] - 0.05, CRUISE_SPEED) < CRUISE_SPEED);
     }
 
     #[test]
@@ -906,15 +915,13 @@ mod tests {
 
     #[test]
     fn arcs_suit_the_vehicle() {
-        let car = handling();
-        let mut truck = car;
-        (truck.wheelbase, truck.max_steer) = (0.55, 0.5);
-        assert_eq!(turn_radius(&car), TURN_RADIUS);
-        assert!(turn_radius(&truck) > TURN_RADIUS, "a truck swings wider");
-        for h in [car, truck] {
+        let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
+        assert_eq!(turn_radius(&defs.vehicles["car"].handling), TURN_RADIUS);
+        assert!(turn_radius(&defs.vehicles["truck"].handling) > TURN_RADIUS, "a truck swings wider");
+        for h in defs.vehicles.values().map(|v| v.handling) {
             // at the arc's speed the wheels can still turn tighter than the arc
             let (r, v) = (turn_radius(&h), corner_speed(&h, turn_radius(&h)));
-            let lock = h.max_steer / (1.0 + v * h.steer_falloff);
+            let lock = AI_LOCK * h.max_steer / (1.0 + v * h.steer_falloff);
             assert!(h.wheelbase / lock.tan() < r, "{r} {v}");
         }
     }

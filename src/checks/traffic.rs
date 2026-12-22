@@ -75,8 +75,10 @@ fn no_traffic_when_spawn_settings_say_none() {
 #[test]
 fn protected_cars_are_never_recycled() {
     // the player in the corner chunk of 6 x 6; everything else far off in the opposite corner
-    let mut game = traffic(grid(96), 3);
+    // nothing kept while the player is in the middle (else what fills the area there is spare too)
+    let mut game = traffic(grid(96), 0);
     game.place(Vec3::new(8.5, 1.0, 8.5));
+    game.res_mut::<TrafficDefs>().target = 1;
     let lane = |x: f32| Vec3::new(x, 1.0, 84.69);
     let east = std::f32::consts::FRAC_PI_2;
     let plain = game.car("car_red", lane(70.5), east, false);
@@ -96,7 +98,7 @@ fn protected_cars_are_never_recycled() {
     let kept = [parked, police, ambulance, mission, heading];
     let start: Vec<Vec3> = kept.iter().map(|&e| game.get::<Car>(e).pos).collect();
     game.frames(4);
-    assert!(game.get::<Car>(plain).pos.distance(lane(70.5)) > 20.0, "plain traffic is reused");
+    assert!(game.get::<Car>(plain).pos.distance(lane(70.5)) > 20.0, "plain traffic is reused: at {}", game.get::<Car>(plain).pos);
     for (i, &e) in kept.iter().enumerate() {
         // (police.rs takes a patrol left out of the area away, and the mission car is always
         // simulated: gone or driving on is fine, moved away is not)
