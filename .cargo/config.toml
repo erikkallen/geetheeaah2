@@ -5,3 +5,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 # one compiler cache for every worktree: dependencies built once are reused everywhere
 [build]
 rustc-wrapper = "sccache"
+
+# the cache filled its default 10 GiB and stalled every build while evicting
+[env]
+SCCACHE_CACHE_SIZE = "40G"
