@@ -10,6 +10,7 @@ mod dialog;
 mod editor;
 mod events;
 mod garage;
+mod grid;
 mod graphics;
 mod guidance;
 mod hud;
