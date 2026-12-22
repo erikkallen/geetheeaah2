@@ -1,5 +1,6 @@
 //! The heads-up display in play mode: health bar, armor bar (while wearing any), stamina bar, wanted stars
-//! (while wanted; blinking while the police are losing track) and money (top left), the weapon and its ammo (top right), speed while driving
+//! (while wanted; blinking while the police are losing track) and money (top left), the weapon bar (top right: fists and the guns
+//! carried, the one in hand highlighted with its ammo under it), speed while driving
 //! (bottom right) and a big "WASTED" when the player dies.
 //!
 //! Plain bevy_ui, not egui (that's the editor's), spawned with `InPlay` so world.rs removes it
@@ -10,11 +11,12 @@
 //! `icon_row(icon_node(..), <bar or text>)`.
 
 use crate::AppState;
-use crate::common::{Armor, Car, Driving, Health, InPlay, Money, Player, Wanted, Weapon};
+use crate::common::{Armor, Car, Driving, Health, InPlay, Money, Player, Wanted};
 use crate::defs::{Defs, PickupKind};
 use crate::events::{Busted, Died};
 use crate::player::{Stamina, StaminaDefs};
 use crate::schedule::Stage;
+use crate::weapons::WeaponBar;
 use bevy::prelude::*;
 
 pub const PANEL: Color = Color::srgba(0.0, 0.0, 0.0, 0.6);
@@ -48,6 +50,9 @@ const KMH_PER_UNIT: f32 = 30.0;
 /// How long "WASTED" stays on screen, seconds.
 const MESSAGE_SECS: f32 = 3.0;
 const MESSAGE_SIZE: f32 = 96.0;
+/// The weapon bar slot in hand.
+pub const SLOT_SELECTED: Color = Color::srgba(1.0, 1.0, 1.0, 0.3);
+const AMMO_SIZE: f32 = 16.0;
 
 /// The red part of the health bar; its width is the share of health left.
 #[derive(Component)]
@@ -77,17 +82,21 @@ pub struct HudStamina;
 #[derive(Component)]
 pub struct HudMoney;
 
-/// The weapon panel (top right): shown only while holding a weapon.
+/// The weapon bar (top right).
 #[derive(Component)]
 pub struct HudWeapon;
 
-/// The weapon panel's text: name and ammo.
+/// Weapon bar slot `n` (0: the fists), with a `HudSlotIcon` and a `HudSlotAmmo` child:
+/// `Display::None` while the player carries fewer weapons, `SLOT_SELECTED` while in hand.
 #[derive(Component)]
-pub struct HudWeaponText;
+pub struct HudSlot(pub usize);
 
-/// The weapon panel's icon; `Display::None` when the weapon has none.
 #[derive(Component)]
-pub struct HudWeaponIcon;
+pub struct HudSlotIcon;
+
+/// The ammo under a slot's icon: only on the gun in hand.
+#[derive(Component)]
+pub struct HudSlotAmmo;
 
 #[derive(Component)]
 pub struct HudSpeed;
@@ -185,26 +194,27 @@ fn spawn_hud(mut commands: Commands, assets: Res<AssetServer>, defs: Res<Defs>, 
             ),
         ],
     ));
-    // top right: weapon icon, name and ammo
-    commands.spawn((
-        InPlay,
-        HudWeapon,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(MARGIN),
-            right: px(MARGIN),
-            padding: UiRect::all(px(PAD)),
-            align_items: AlignItems::Center,
-            column_gap: px(6.0),
-            ..default()
-        },
-        BackgroundColor(PANEL),
-        Visibility::Hidden,
-        children![
-            (HudWeaponIcon, icon_node(Handle::default())),
-            (HudWeaponText, Text::new(""), TextFont::from_font_size(TEXT_SIZE), TextColor(Color::WHITE)),
-        ],
-    ));
+    // top right: the weapon bar, a slot for the fists and one for each kind of gun
+    let bar = commands
+        .spawn((
+            InPlay,
+            HudWeapon,
+            Node { position_type: PositionType::Absolute, top: px(MARGIN), right: px(MARGIN), padding: UiRect::all(px(PAD)), column_gap: px(4.0), ..default() },
+            BackgroundColor(PANEL),
+        ))
+        .id();
+    for n in 0..=defs.weapons.len() {
+        commands.spawn((
+            ChildOf(bar),
+            HudSlot(n),
+            Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(3.0)), min_width: px(ICON + 6.0), ..default() },
+            BackgroundColor(Color::NONE),
+            children![
+                (HudSlotIcon, icon_node(Handle::default())),
+                (HudSlotAmmo, Text::new(""), TextFont::from_font_size(AMMO_SIZE), TextColor(Color::WHITE)),
+            ],
+        ));
+    }
     commands.spawn((HudSpeed, panel_text(Node { bottom: px(MARGIN), right: px(MARGIN), ..default() })));
     // centre: a full-window box that centres its text
     commands.spawn((
@@ -252,10 +262,6 @@ pub fn money_text(amount: u32) -> String {
         out.push(c);
     }
     out
-}
-
-pub fn weapon_text(w: &Weapon) -> String {
-    format!("{} {}", w.kind.to_uppercase(), w.ammo)
 }
 
 fn health(player: Query<&Health, With<Player>>, mut bar: Query<&mut Node, With<HudHealth>>) {
@@ -306,26 +312,44 @@ fn stars(
     }
 }
 
+/// The weapon bar: a slot per weapon carried, the one in hand highlighted with its ammo.
+#[allow(clippy::type_complexity)]
 fn weapon(
     assets: Res<AssetServer>,
     defs: Res<Defs>,
-    player: Query<Option<&Weapon>, With<Player>>,
-    mut panel: Query<&mut Visibility, With<HudWeapon>>,
-    mut text: Query<&mut Text, With<HudWeaponText>>,
-    mut icon: Query<(&mut Node, &mut ImageNode), With<HudWeaponIcon>>,
+    player: Query<Option<&WeaponBar>, With<Player>>,
+    mut slots: Query<(&HudSlot, &mut Node, &mut BackgroundColor, &Children)>,
+    mut icons: Query<&mut ImageNode, With<HudSlotIcon>>,
+    mut ammo: Query<&mut Text, With<HudSlotAmmo>>,
 ) {
-    let (Ok(w), Ok(mut vis), Ok(mut text), Ok((mut node, mut image))) = (player.single(), panel.single_mut(), text.single_mut(), icon.single_mut()) else {
-        return;
-    };
-    *vis = if w.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-    text.0 = w.map(weapon_text).unwrap_or_default();
-    let name = w.and_then(|w| defs.weapons.get(&w.kind)).and_then(|d| d.icon.as_deref());
-    node.display = if name.is_some() { Display::Flex } else { Display::None };
-    if let Some(name) = name {
-        // ponytail: a path lookup every frame; cache per weapon kind if it ever shows in a profile
-        let handle = assets.load(icon_path(name));
-        if image.image != handle {
-            image.image = handle;
+    let Ok(bar) = player.single() else { return };
+    let fists = WeaponBar::default();
+    let bar = bar.unwrap_or(&fists);
+    for (slot, mut node, mut bg, children) in &mut slots {
+        // slot 0: the fists; past the guns carried: hidden
+        let gun = slot.0.checked_sub(1).map(|i| bar.guns.get(i));
+        node.display = if gun.is_some_and(|g| g.is_none()) { Display::None } else { Display::Flex };
+        let selected = slot.0 == bar.selected;
+        bg.set_if_neq(BackgroundColor(if selected { SLOT_SELECTED } else { Color::NONE }));
+        let gun = gun.flatten();
+        let icon = match gun {
+            Some(g) => defs.weapons.get(&g.kind).and_then(|d| d.icon.as_deref()).unwrap_or("icon_ammo"),
+            None => "icon_fist",
+        };
+        for &c in children {
+            if let Ok(mut image) = icons.get_mut(c) {
+                // ponytail: a path lookup every frame; cache per weapon kind if it ever shows in a profile
+                let handle = assets.load(icon_path(icon));
+                if image.image != handle {
+                    image.image = handle;
+                }
+            }
+            if let Ok(mut text) = ammo.get_mut(c) {
+                let shown = gun.filter(|_| selected).map(|g| g.ammo.to_string()).unwrap_or_default();
+                if text.0 != shown {
+                    text.0 = shown;
+                }
+            }
         }
     }
 }
@@ -374,7 +398,6 @@ mod tests {
     fn speedometer() {
         assert_eq!(kmh(3.5), 105);
         assert_eq!(kmh(-1.0), 30, "reversing reads positive");
-        assert_eq!(weapon_text(&Weapon { kind: "pistol".into(), ammo: 12 }), "PISTOL 12");
         assert_eq!(money_text(0), "$ 0");
         assert_eq!(money_text(950), "$ 950");
         assert_eq!(money_text(1250), "$ 1,250");

@@ -11,13 +11,14 @@
 //! (a `Glow` child: an unlit additive disc on the ground, no texture), in play and the editor.
 
 use crate::AppState;
-use crate::common::{Armor, Driving, Health, InPlay, Money, Pedestrian, Player, Rng, Sinking, Weapon};
+use crate::common::{Armor, Driving, Health, InPlay, Money, Pedestrian, Player, Rng, Sinking};
 use crate::defs::{Defs, PickupDef, PickupKind};
 use crate::editor::{MapRes, ObjectSprite};
 use crate::events::Died;
 use crate::player::{Stamina, StaminaDefs};
 use crate::schedule::Stage;
 use crate::sprite;
+use crate::weapons::WeaponBar;
 use crate::world::Faded;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
@@ -175,37 +176,31 @@ fn bob(time: Res<Time>, mut items: Query<(&Bob, &mut Transform, Has<Faded>)>, mu
 /// What the player carries, for `take`.
 #[derive(Clone, Debug)]
 pub struct Carried {
-    pub weapon: Option<Weapon>,
+    pub weapons: WeaponBar,
     pub health: Health,
     pub armor: Armor,
     pub money: u32,
 }
 
-/// The weapon held after picking up `def` (a gun or ammo), or `None` if it gives none (ammo
-/// without a gun to load it into). The same gun again or ammo adds that gun's ammo; another
-/// gun replaces the one held.
-fn weapon_after(held: Option<&Weapon>, def: &PickupDef, defs: &Defs) -> Option<Weapon> {
-    if def.kind == PickupKind::Ammo {
-        let held = held?;
-        let ammo = held.ammo + defs.weapons.get(&held.kind)?.ammo;
-        return Some(Weapon { kind: held.kind.clone(), ammo });
-    }
-    let (kind, w) = defs.weapons.iter().find(|(_, w)| w.sprite == def.sprite)?;
-    let ammo = match held {
-        Some(h) if h.kind == *kind => h.ammo + w.ammo,
-        _ => w.ammo,
+/// Puts gun or ammo `def` in `bar`; false if it gives nothing (ammo without a gun to load it
+/// into). A new gun joins the bar, the same gun again or ammo adds that gun's ammo (ammo goes to
+/// the gun in hand, else to the last one picked up).
+fn arm(bar: &mut WeaponBar, def: &PickupDef, defs: &Defs) -> bool {
+    let gun = if def.kind == PickupKind::Ammo {
+        bar.held().or(bar.guns.last()).and_then(|g| defs.weapons.get_key_value(&g.kind))
+    } else {
+        defs.weapons.iter().find(|(_, w)| w.sprite == def.sprite)
     };
-    Some(Weapon { kind: kind.clone(), ammo })
+    let Some((kind, w)) = gun else { return false };
+    bar.add(kind, w.ammo);
+    true
 }
 
 /// Takes item `def` into `c` and returns true; or returns false and changes nothing when it
 /// would give nothing (full health, full armor, ammo without a gun): then it stays lying there.
 pub fn take(c: &mut Carried, def: &PickupDef, defs: &Defs) -> bool {
     match def.kind {
-        PickupKind::Weapon | PickupKind::Ammo => {
-            let Some(w) = weapon_after(c.weapon.as_ref(), def, defs) else { return false };
-            c.weapon = Some(w);
-        }
+        PickupKind::Weapon | PickupKind::Ammo => return arm(&mut c.weapons, def, defs),
         PickupKind::Health if c.health.hp < c.health.max => c.health.hp = (c.health.hp + def.amount).min(c.health.max),
         PickupKind::Armor if c.armor.points < c.armor.max => c.armor.points = (c.armor.points + def.amount).min(c.armor.max),
         PickupKind::Money => c.money = c.money.saturating_add(def.amount as u32),
@@ -230,11 +225,11 @@ fn pick_up(
     driving: Res<Driving>,
     mut money: ResMut<Money>,
     mut picked: ResMut<PickedUp>,
-    player: Single<(Entity, &Player, Option<&Weapon>, &mut Health, Option<&mut Armor>, Option<&mut Stamina>), Without<Sinking>>,
+    player: Single<(Entity, &Player, Option<&mut WeaponBar>, &mut Health, Option<&mut Armor>, Option<&mut Stamina>), Without<Sinking>>,
 ) {
     let now = time.elapsed_secs();
     picked.0.retain(|&(_, back)| back > now);
-    let (e, p, held, mut health, armor, mut stamina) = player.into_inner();
+    let (e, p, mut bar, mut health, armor, mut stamina) = player.into_inner();
     let pill = &pill.pill;
     // ponytail: on foot only; driving over items could pick them up too (GTA does)
     if driving.0.is_some() {
@@ -255,7 +250,7 @@ fn pick_up(
         }
         let Some(def) = def else { continue };
         let mut c = Carried {
-            weapon: held.cloned(),
+            weapons: bar.as_deref().cloned().unwrap_or_default(),
             health: *health,
             armor: armor.as_deref().copied().unwrap_or(Armor { points: 0.0, max: ARMOR_MAX }),
             money: money.0,
@@ -263,8 +258,11 @@ fn pick_up(
         if !take(&mut c, def, &defs) {
             continue;
         }
-        if let Some(w) = c.weapon {
-            commands.entity(e).insert(w);
+        match bar.as_mut() {
+            Some(b) => **b = c.weapons,
+            None => {
+                commands.entity(e).insert(c.weapons);
+            }
         }
         *health = c.health;
         match armor {
@@ -351,15 +349,15 @@ mod tests {
     use crate::defs::DEFS_DIR;
 
     fn carried() -> Carried {
-        Carried { weapon: None, health: Health::new(100.0), armor: Armor { points: 0.0, max: ARMOR_MAX }, money: 0 }
+        Carried { weapons: WeaponBar::default(), health: Health::new(100.0), armor: Armor { points: 0.0, max: ARMOR_MAX }, money: 0 }
     }
 
     fn held(c: &Carried) -> Option<(String, u32)> {
-        c.weapon.as_ref().map(|w| (w.kind.clone(), w.ammo))
+        c.weapons.held().map(|w| (w.kind.clone(), w.ammo))
     }
 
     #[test]
-    fn guns_give_replace_and_refill() {
+    fn guns_join_the_bar_and_refill() {
         let defs = Defs::load(DEFS_DIR).unwrap();
         let item = |s: &str| defs.pickup(s).unwrap();
         let ammo_of = |k: &str| defs.weapons[k].ammo;
@@ -370,9 +368,13 @@ mod tests {
         assert_eq!(held(&c), Some(("pistol".into(), ammo_of("pistol"))));
         assert!(take(&mut c, item("ammo"), &defs));
         assert!(take(&mut c, item("gun_pistol"), &defs));
-        assert_eq!(c.weapon.as_ref().unwrap().ammo, 3 * ammo_of("pistol"));
+        assert_eq!(held(&c), Some(("pistol".into(), 3 * ammo_of("pistol"))));
         assert!(take(&mut c, item("gun_smg"), &defs));
-        assert_eq!(held(&c), Some(("smg".into(), ammo_of("smg"))), "another gun replaces it");
+        assert_eq!(held(&c), Some(("pistol".into(), 3 * ammo_of("pistol"))), "another gun doesn't replace it");
+        assert_eq!(c.weapons.guns.len(), 2, "it joins the bar");
+        c.weapons.select(0);
+        assert!(take(&mut c, item("ammo"), &defs));
+        assert_eq!(c.weapons.guns[1].ammo, 2 * ammo_of("smg"), "fists in hand: ammo for the last gun");
     }
 
     #[test]
