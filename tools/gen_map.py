@@ -16,7 +16,10 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "road_ns", "road_ne", "road_nes", "road_nesw", "road_n", "crosswalk_ns",
          "wall_concrete", "wall_concrete_door", "wall_brick", "wall_brick_door",
          "tree_top", "tree_side", "pine_top", "pine_side", "sand", "planks",
-         "garage_floor", "wall_garage_door"]
+         "garage_floor", "wall_garage_door",
+         "dirt", "field_crops", "field_wheat", "concrete", "metal_plate", "roof_tiles", "roof_metal",
+         "wall_metal", "wall_container_red", "wall_container_blue", "wall_container_green", "wall_barn",
+         "wall_barn_door", "wall_house", "wall_house_door", "wall_house_blue", "wall_house_blue_door"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
