@@ -30,12 +30,17 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/missions`: `missions.rs`, `dialog.rs` (new), `assets/missions/`; HUD objective line and arrow in `hud.rs`.
-- `fix/stuck-traffic`: `traffic.rs`, `vehicles.rs`, `grid.rs`.
+- `refactor/simple-traffic`: `traffic.rs`, `parking.rs`, the patrol part of `police.rs`, the traffic scenarios.
 - `feat/building-looks`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`, new texture groups.
 - (nobody): `scenario.rs`, `traffic.rs`, `parking.rs`, `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `vehicles.rs`, `garage.rs`, `damage.rs`, `police.rs`, `pickups.rs`, `pedestrians.rs`, `player.rs` (small edits by weapon-bar and character only).
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks
+
+**Tests must take seconds, not minutes.** Don't run a simulation to check something you can compute:
+1. Pure logic (timers, stamina, lanes, ammo, damage counts, mission steps): a unit test next to the code (`#[cfg(test)]`).
+2. Systems working together (chases, busted, traffic moving, crashes): a headless test in `cargo test`, using a Bevy `App` with `MinimalPlugins`, only the plugins needed, a tiny map built in code, a fixed timestep and `app.update()` in a loop. No window, GPU or asset loading. Each test well under a second.
+3. A real scenario (`tools/scenario.sh`) only for what needs the screen: textures, the 8-bit look, HUD/UI with a screenshot, things being drawn, plus `smoke`. A few seconds of game time at most; start from the state you want to check (e.g. stamina nearly empty), never wait for it to build up.
 
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
