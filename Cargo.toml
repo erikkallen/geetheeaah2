@@ -3,6 +3,11 @@ name = "geetheeaah2"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# dynamic Bevy for fast rebuilds while developing; release builds: `cargo build --release --no-default-features`
+default = ["dev"]
+dev = ["bevy/dynamic_linking"]
+
 [dependencies]
 bevy = "0.20"
 bevy_egui = "0.43"
@@ -13,5 +18,7 @@ serde_json = "1"
 # fast-ish dev builds: optimise deps, keep our code quick to compile
 [profile.dev]
 opt-level = 1
+# line numbers in panics and backtraces, without full debug info: much faster linking
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
