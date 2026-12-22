@@ -117,6 +117,10 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("carjacking", "plain"),
     ("police", "plain"),
     ("police-foot", "plain"),
+    ("police-shoot", "plain"),
+    ("wasted", "plain"),
+    // patrols turned on by the scenario; the long road has ground far from all of them
+    ("witness", "strip"),
     ("escape-hide", "escape"),
     ("escape-five", "escape"),
     ("escape-drive", "strip"),
@@ -1278,11 +1282,13 @@ fn witness(
     player: Single<(Entity, &Player)>,
     police: Query<(&Car, &Police), With<CarAi>>,
     mut crimes: MessageWriter<crate::events::Crime>,
+    mut settings: ResMut<SpawnSettings>,
     mut step: Local<(u32, f32)>,
 ) {
     use crate::events::{Crime, CrimeKind};
     let (pe, _) = *player;
     let t = scenario.clock(&time);
+    settings.police_patrols = true;
     match step.0 {
         // patrols out: a shooting at open ground far from all of them
         0 if police.iter().count() >= 2 => {
