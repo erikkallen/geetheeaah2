@@ -30,7 +30,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 24] = [
+const SCENARIOS: [&str; 31] = [
     // 10 s of play: the player exists and nearly all AI traffic moves
     "smoke",
     // 60 s of traffic in 10 s windows: share of AI cars moving, share of time on the road
@@ -69,6 +69,9 @@ const SCENARIOS: [&str; 24] = [
     // doorway or parking bay, overlaps another object or cuts off a bit of sidewalk; the camera
     // looks at a busy roof while the AI traffic still moves (like smoke)
     "decorations-map",
+    // one AI car made to want a bay: in 90 s it pulls into a free one, stands lined up in it for 10-40 s,
+    // pulls out and drives on along the road
+    "parking-ai",
     // wanted 2, standing in a park away from the roads: officers get out and bust the player on
     // foot within 30 s
     "police-foot",
@@ -100,6 +103,24 @@ const SCENARIOS: [&str; 24] = [
     // wanted 1 in a sports car with a police car right behind on a long straight road: full
     // throttle gets away, out of sight; the stars blink and the last one goes
     "escape-drive",
+    // the generated map has pickups of every kind; none stands on a road, crossing, garage,
+    // doorway or parking bay or overlaps another object; they bob up and down over a glow
+    // (screenshot: the player beside one)
+    "pickups-map",
+    // a car rammed into a wall again and again: a light touch counts for nothing; dents after
+    // the 1st crash, a small flame by the 4th, a big one at the 6th and the boom about 3 s later
+    "crash-damage",
+    // a car drives along the road through a trash can and a hydrant: both knocked over (litter,
+    // a puddle; walkable where they stood) without stopping it; a bollard further on stops it
+    "knock-over",
+    // frame times on the island: 2 s idle in the editor, 2 s of editor edits (a block added and
+    // removed every 10 frames), then 10 s of play. Prints mean and worst; fails only on a gross
+    // regression. PERF_AI=0: nothing random spawned, to see what the AI costs
+    "perf",
+    // the same on a 4x map: the island tiled 2x2 (target/perf-big.ron, made at startup)
+    "perf-big",
+    // the same on the "town" test map (96x96 cells, nothing random spawned)
+    "perf-town",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -124,6 +145,9 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("escape-hide", "escape"),
     ("escape-five", "escape"),
     ("escape-drive", "strip"),
+    ("crash-damage", "plain"),
+    ("knock-over", "plain"),
+    ("perf-town", "town"),
 ];
 
 #[derive(Resource)]
@@ -169,16 +193,29 @@ impl Plugin for ScenarioPlugin {
             }
             app.insert_resource(MapFile(file)).insert_resource(SpawnSettings::none());
         }
+        if name.starts_with("perf") {
+            if std::env::var("PERF_AI").is_ok_and(|v| v == "0") {
+                app.insert_resource(SpawnSettings::none());
+            }
+            if name == "perf-big" {
+                let file = "target/perf-big.ron";
+                big_map().save(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+                app.insert_resource(MapFile(file.into()));
+            }
+            app.add_systems(Update, perf.after(Stage::Presentation).before(wrap_up));
+        }
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, carjacking.run_if(is("carjacking")).run_if(in_state(AppState::Play)).before(Stage::Input))
             .add_systems(
                 Update,
-                (escape_hidden.run_if(|s: Res<Scenario>| s.name.starts_with("escape-") && s.name != "escape-drive"), escape_drive.run_if(is("escape-drive")))
+                (escape_hidden.run_if(|s: Res<Scenario>| s.name.starts_with("escape-") && s.name != "escape-drive"), escape_drive.run_if(is("escape-drive")), crash_damage.run_if(is("crash-damage")), knock_over.run_if(is("knock-over")))
                     .after(Stage::Presentation)
                     .before(wrap_up)
                     .run_if(in_state(AppState::Play)),
             )
+            // (the tuple below is full)
+            .add_systems(Update, pickups_map.run_if(is("pickups-map")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(
                 Update,
                 (
@@ -200,7 +237,8 @@ impl Plugin for ScenarioPlugin {
                     witness.run_if(is("witness")),
                     wasted.run_if(is("wasted")),
                     garage.run_if(is("garage")),
-                    eight_bit.run_if(is("8bit")),
+                    // nested: a tuple of systems holds at most 20
+                    (eight_bit.run_if(is("8bit")), parking_ai.run_if(is("parking-ai"))),
                     wrap_up,
                 )
                     .chain()
@@ -212,7 +250,9 @@ impl Plugin for ScenarioPlugin {
 
 /// Into play mode once the editor has loaded the map.
 fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<NextState<AppState>>) {
-    if time.elapsed_secs() > 1.0 && scenario.started.is_none() {
+    // perf scenarios measure the editor first
+    let wait = if scenario.name.starts_with("perf") { PERF_EDITOR_END } else { 1.0 };
+    if time.elapsed_secs() > wait && scenario.started.is_none() {
         scenario.started = Some(time.elapsed_secs());
         next.set(AppState::Play);
     }
@@ -232,11 +272,12 @@ fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut
     }
 }
 
-/// AI cars that moved more than a cell since the last call; resets the starting points.
-fn moved(cars: &Query<(Entity, &Car, Has<CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
-    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, _)| c.pos.xz().distance(*from) > 1.0)).count();
+/// AI cars that moved more than a cell since the last call (or are parking in a bay on
+/// purpose); resets the starting points.
+fn moved(cars: &Query<(Entity, &Car, Option<&CarAi>)>, last: &mut Vec<(Entity, Vec2)>) -> (usize, usize) {
+    let moved = last.iter().filter(|(e, from)| cars.get(*e).is_ok_and(|(_, c, ai)| c.pos.xz().distance(*from) > 1.0 || ai.is_some_and(|a| a.parking()))).count();
     let total = last.len();
-    *last = cars.iter().filter(|(_, _, ai)| *ai).map(|(e, c, _)| (e, c.pos.xz())).collect();
+    *last = cars.iter().filter(|(_, _, ai)| ai.is_some()).map(|(e, c, _)| (e, c.pos.xz())).collect();
     (moved, total)
 }
 
@@ -245,7 +286,7 @@ fn smoke(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Query<&Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     if last.is_empty() {
@@ -273,7 +314,7 @@ fn traffic(
     time: Res<Time>,
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
     mut window: Local<u32>,
     mut on_road: Local<(u32, u32)>,
@@ -286,7 +327,7 @@ fn traffic(
         return;
     }
     for (_, c, ai) in &cars {
-        if ai {
+        if ai.is_some_and(|a| !a.parking()) {
             on_road.1 += 1;
             on_road.0 += map.map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable()) as u32;
         }
@@ -795,14 +836,14 @@ fn parking(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     player: Single<&Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     use crate::parking::{bay_at, nearest_free_bay};
     let map = &map.map;
     if last.is_empty() {
         let bays = &map.parking;
-        let parked: Vec<&Car> = cars.iter().filter(|(_, _, ai)| !ai).map(|(_, c, _)| c).collect();
+        let parked: Vec<&Car> = cars.iter().filter(|(_, _, ai)| ai.is_none()).map(|(_, c, _)| c).collect();
         // in a bay, and lined up with it (either way round)
         let in_bay = parked.iter().filter(|c| bay_at(map, c.pos.xz()).is_some_and(|b| (c.heading - b.angle).sin().abs() < 0.05)).count();
         let on_road = bays.iter().filter(|b| {
@@ -1107,8 +1148,10 @@ fn decoration_problems(map: &crate::map::Map, sprites: &std::collections::BTreeS
                 count
             };
             local.objects = map.objects.iter().filter(|p| Vec2::new(p.pos[0] - o.pos[0], p.pos[2] - o.pos[2]).length() < 3.0).cloned().collect();
+            local.objects_changed();
             let with = pieces(&local);
             local.objects.retain(|p| !deco(p));
+            local.objects_changed();
             let without = pieces(&local);
             if with > without {
                 problems.push(format!("{} at {at} cuts the sidewalk into {with} pieces (was {without})", o.sprite));
@@ -1123,7 +1166,7 @@ fn decorations_map(
     map: Res<MapRes>,
     mut scenario: ResMut<Scenario>,
     mut player: Single<&mut Player>,
-    cars: Query<(Entity, &Car, Has<CarAi>)>,
+    cars: Query<(Entity, &Car, Option<&CarAi>)>,
     mut last: Local<Vec<(Entity, Vec2)>>,
 ) {
     let map = &map.map;
@@ -1187,9 +1230,65 @@ mod tests {
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.is_empty(), "a small bin leaves room: {problems:?}");
         map.objects[0] = bin(0.95);
+        map.objects_changed();
         let problems = decoration_problems(&map, &sprites).3;
         assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
     }
+}
+
+/// What `pickups_map` saw: the pickup sprites' heights at the first look, and when.
+#[derive(Default)]
+struct BobTest {
+    first: Vec<(Entity, f32)>,
+    at: f32,
+}
+
+#[allow(clippy::type_complexity)]
+fn pickups_map(
+    time: Res<Time>,
+    map: Res<MapRes>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    items: Query<(Entity, &crate::editor::ObjectSprite, &Transform), With<crate::pickups::Bob>>,
+    glows: Query<(), With<crate::pickups::Glow>>,
+    mut test: Local<BobTest>,
+) {
+    let t = scenario.clock(&time);
+    let map = &map.map;
+    if scenario.result.is_some() {
+        return;
+    }
+    if test.first.is_empty() {
+        if t < 1.0 || items.is_empty() {
+            return; // the sprites are drawn a frame or two into play
+        }
+        let sprites: std::collections::BTreeSet<String> = defs.pickups.values().map(|p| p.sprite.clone()).collect();
+        let (counts, _, _, problems) = decoration_problems(map, &sprites);
+        let kinds: std::collections::BTreeSet<_> = map.objects.iter().filter_map(|o| defs.pickup(&o.sprite)).map(|p| format!("{:?}", p.kind)).collect();
+        scenario.log(&format!("pickups {counts:?}, kinds {kinds:?}"));
+        for p in problems.iter().take(10) {
+            scenario.log(p);
+        }
+        let n: usize = counts.values().sum();
+        if counts.len() < sprites.len() || kinds.len() < 5 || n < 30 || !problems.is_empty() {
+            return scenario.finish(&time, false, format!("{n} pickups, {}/{} sprites, {} kinds, {} problems", counts.len(), sprites.len(), kinds.len(), problems.len()));
+        }
+        // stand beside a health pack (full health: it stays there) for the screenshot
+        if let Some(o) = map.objects.iter().find(|o| o.sprite == "health_pack") {
+            player.pos = Vec3::from(o.pos) + Vec3::new(0.45, 0.0, 0.2);
+        }
+        test.first = items.iter().map(|(e, _, tr)| (e, tr.translation.y)).collect();
+        test.at = t;
+        return;
+    }
+    if t - test.at < 3.0 {
+        return;
+    }
+    let moved = test.first.iter().filter(|(e, y)| items.get(*e).is_ok_and(|(_, _, tr)| (tr.translation.y - y).abs() > 0.005)).count();
+    let glowing = glows.iter().count();
+    let n = test.first.len();
+    scenario.finish(&time, moved * 10 >= n * 8 && glowing >= n, format!("{moved}/{n} pickup sprites moved up or down, {glowing} glows"));
 }
 
 /// The open ground cell (sky above) on the player's level nearest to them with no road within
@@ -1813,5 +1912,345 @@ fn escape_drive(
     if wanted.level == 0 {
         let ok = test.blink_at.is_some();
         scenario.finish(&time, ok, format!("got away: blinking from {:?} s, no stars after {t:.1} s, gap up to {:.1} cells", test.blink_at, test.gap));
+    }
+}
+
+/// perf: game seconds of editor idle (from 2 s), editor edits (to `PERF_EDITOR_END`), then play.
+const PERF_EDITOR_EDITS: f32 = 4.0;
+const PERF_EDITOR_END: f32 = 6.0;
+
+/// The island tiled 2x2: four times the area, blocks, objects, cars and bays.
+fn big_map() -> crate::map::Map {
+    crate::map::Map::load(crate::editor::MAP_FILE).expect("assets/map.ron").tiled(2)
+}
+
+/// Wall-clock frame times per phase (fast mode runs uncapped, so these are real costs).
+#[derive(Default)]
+struct PerfTimes {
+    last: Option<std::time::Instant>,
+    idle: Vec<f32>,
+    edits: Vec<f32>,
+    play: Vec<f32>,
+    frame: u32,
+}
+
+fn perf(
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut scenario: ResMut<Scenario>,
+    mut map: ResMut<MapRes>,
+    ed: Option<Res<crate::editor::Editor>>,
+    entities: Query<()>,
+    mut t: Local<PerfTimes>,
+) {
+    let now = std::time::Instant::now();
+    let dt = t.last.map_or(0.0, |l| (now - l).as_secs_f32() * 1000.0);
+    t.last = Some(now);
+    t.frame += 1;
+    let clock = time.elapsed_secs();
+    if *state.get() == AppState::Editor {
+        if clock > PERF_EDITOR_EDITS && clock <= PERF_EDITOR_END {
+            t.edits.push(dt);
+            // a block on and off the top of the middle of the map, every 10 frames
+            if t.frame % 10 == 0 && let Some(ed) = &ed {
+                let k = [ed.focus.x.floor() as i32, 8, ed.focus.z.floor() as i32];
+                if map.map.blocks.remove(&k).is_none() {
+                    let b = map.map.blocks.values().next().copied().expect("a block");
+                    map.map.blocks.insert(k, b);
+                }
+                map.generation += 1;
+            }
+        } else if clock > 2.0 {
+            t.idle.push(dt);
+        }
+        return;
+    }
+    let play = scenario.clock(&time);
+    if play > 1.0 && play <= 11.0 {
+        t.play.push(dt);
+    }
+    if play > 11.0 && scenario.result.is_none() {
+        let stats = |v: &[f32]| (v.iter().sum::<f32>() / v.len().max(1) as f32, v.iter().copied().fold(0.0, f32::max));
+        let ((im, iw), (em, ew), (pm, pw)) = (stats(&t.idle), stats(&t.edits), stats(&t.play));
+        let m = &map.map;
+        scenario.log(&format!("{} blocks, {} objects, {} cars, {} entities", m.blocks.len(), m.objects.len(), m.cars.len(), entities.iter().count()));
+        scenario.log(&format!("editor idle: mean {im:.2} ms, worst {iw:.1} ms ({} frames)", t.idle.len()));
+        scenario.log(&format!("editor edits: mean {em:.2} ms, worst {ew:.1} ms ({} frames)", t.edits.len()));
+        scenario.log(&format!("play: mean {pm:.2} ms ({:.0} fps), worst {pw:.1} ms ({} frames)", 1000.0 / pm, t.play.len()));
+        // ponytail: only a gross regression fails; the numbers are for reading
+        let ok = pm < 100.0 && ew < 2000.0;
+        scenario.finish(&time, ok, format!("play mean {pm:.2} ms, worst {pw:.1} ms; editor edit worst {ew:.1} ms"));
+    }
+}
+
+/// What the crash-damage scenario tracks.
+#[derive(Default)]
+struct CrashTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// When the big flame showed.
+    big_at: Option<f32>,
+}
+
+fn crash_damage(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<(&mut Car, &crate::damage::VehicleDamage, Has<Wreck>)>,
+    mut test: Local<CrashTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 30.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    let def = defs.vehicle("car_red");
+    // facing east, its bumper just short of the building's west wall (x = 24)
+    let start = |back: f32| Vec3::new(24.0 - def.hitbox[1] / 2.0 - back, 1.0, 14.5);
+    let hard = (def.damage.min_crash_speed * 2.0).min(def.handling.max_speed);
+    if test.step == 0 {
+        // the player well away from the blast, looking on
+        player.pos = Vec3::new(21.5, 1.0, 15.5);
+        let spawn = CarSpawn { pos: start(1.0).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+        test.car = Some(spawn_car(&mut commands, spawn));
+        (test.step, test.since) = (1, t);
+        return;
+    }
+    let Some(Ok((mut c, h, wreck))) = test.car.map(|e| cars.get_mut(e)) else { return };
+    let (hits, flame, dented) = (h.hits(), h.flame(), h.dented());
+    let push = |c: &mut Car, speed: f32, back: f32| (c.pos, c.heading, c.vel) = (start(back), std::f32::consts::FRAC_PI_2, Vec2::new(speed, 0.0));
+    match test.step {
+        1 if since > 0.5 => {
+            scenario.log(&format!("a light touch at {:.1} (crashes count from {})", def.damage.min_crash_speed * 0.4, def.damage.min_crash_speed));
+            push(&mut c, def.damage.min_crash_speed * 0.4, 0.1);
+            (test.step, test.since) = (2, t);
+        }
+        // then rams 1 to 6, 1 s apart
+        n @ 2..=7 if since > 1.0 => {
+            let rams = n - 2;
+            scenario.log(&format!("after {rams} rams: {hits} hits, dented {dented}, flame {flame:?}"));
+            let ok = match rams {
+                0 => hits == 0 && !dented,
+                1 | 2 => hits == rams && dented && flame.is_none() || rams == 2 && flame == Some(false),
+                3..=5 => hits == rams && (flame == Some(false) || rams == 3 && flame.is_none()),
+                _ => true,
+            };
+            if !ok || hard <= def.damage.min_crash_speed {
+                return scenario.finish(&time, false, format!("after {rams} rams at {hard:.1}: {hits} hits, dented {dented}, flame {flame:?}"));
+            }
+            if rams == 5 {
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-small.png"));
+            }
+            push(&mut c, hard, 0.3);
+            (test.step, test.since) = (n + 1, t);
+        }
+        8 if since > 0.5 => {
+            scenario.log(&format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            if hits != 6 || flame != Some(true) {
+                return scenario.finish(&time, false, format!("after 6 rams: {hits} hits, flame {flame:?}"));
+            }
+            test.big_at = Some(t - since);
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-crash-damage-big.png"));
+            (test.step, test.since) = (9, t);
+        }
+        9 if wreck => {
+            let after = t - test.big_at.unwrap_or(t);
+            let boom = def.damage.boom_after;
+            scenario.finish(&time, (boom - 0.3..boom + 0.8).contains(&after), format!("exploded {after:.1} s after the 6th crash (expected about {boom} s)"));
+        }
+        _ => {}
+    }
+}
+
+/// What the knock-over scenario tracks.
+#[derive(Default)]
+struct KnockTest {
+    step: u32,
+    since: f32,
+    car: Option<Entity>,
+    /// Indexes into the map's objects: trash can, hydrant, bollard.
+    placed: Vec<usize>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn knock_over(
+    mut commands: Commands,
+    time: Res<Time>,
+    defs: Res<crate::defs::Defs>,
+    mut map: ResMut<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<&mut Car>,
+    sprites: Query<(&crate::editor::ObjectSprite, &Transform)>,
+    knocked: Res<crate::damage::KnockedOver>,
+    mut test: Local<KnockTest>,
+) {
+    let t = scenario.clock(&time);
+    if t > 20.0 {
+        return scenario.finish(&time, false, format!("stuck at step {}", test.step));
+    }
+    let since = t - test.since;
+    // along the road (z = 16), a car driving east from x = 4.5
+    let road = |x: f32| Vec3::new(x, 1.0, 16.5);
+    match test.step {
+        0 => {
+            player.pos = Vec3::new(10.5, 1.0, 18.0);
+            for (name, x) in [("trash_can_full", 7.5), ("hydrant", 9.5), ("bollard", 12.5)] {
+                let Some(d) = defs.object(name) else { return scenario.finish(&time, false, format!("no {name} preset")) };
+                test.placed.push(map.map.objects.len());
+                map.map.objects.push(crate::map::Object { pos: road(x).into(), angle: 0.0, sprite: d.sprite.clone(), size: [d.size, d.size], lift: d.lift, radius: d.radius, trunk: d.trunk });
+            }
+            map.generation += 1;
+            let spawn = CarSpawn { pos: road(4.5).into(), angle: std::f32::consts::FRAC_PI_2, sprite: "car_red".into(), parked: true, driver: false };
+            test.car = Some(spawn_car(&mut commands, spawn));
+            (test.step, test.since) = (1, t);
+        }
+        1 if since > 0.5 => {
+            scenario.log("full throttle east, through a trash can and a hydrant, at a bollard");
+            if let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) {
+                c.input.throttle = 1.0;
+            }
+            (test.step, test.since) = (2, t);
+        }
+        // stopped: by the bollard, we hope
+        2 if since > 1.0 => {
+            let Some(mut c) = test.car.and_then(|e| cars.get_mut(e).ok()) else { return scenario.finish(&time, false, "the car is gone".into()) };
+            if c.speed().abs() > 0.05 && since < 8.0 {
+                return;
+            }
+            c.input.throttle = 0.0;
+            let x = c.pos.x;
+            let [can, hydrant, bollard] = test.placed[..] else { return };
+            let objects = &map.map.objects;
+            let down = |i: usize| knocked.0.iter().any(|&(j, _)| j == i) && objects[i].radius == 0.0;
+            let hidden = |i: usize| sprites.iter().filter(|(o, _)| o.0 == i).all(|(_, tr)| tr.scale == Vec3::ZERO);
+            let walk = |i: usize| map.map.ground_at(objects[i].pos[0], 1.0, objects[i].pos[2], crate::common::PERSON_HEIGHT, crate::common::PERSON_STEP).is_some();
+            let shown = format!(
+                "car stopped at x {x:.2} (bollard at {:.1}); can down {} hidden {} walkable {}; hydrant down {} hidden {} walkable {}; bollard down {} walkable {}",
+                objects[bollard].pos[0],
+                down(can), hidden(can), walk(can),
+                down(hydrant), hidden(hydrant), walk(hydrant),
+                down(bollard), walk(bollard),
+            );
+            let ok = x > objects[hydrant].pos[0] + 0.5
+                && x < objects[bollard].pos[0]
+                && down(can) && hidden(can) && walk(can)
+                && down(hydrant) && hidden(hydrant) && walk(hydrant)
+                && !down(bollard) && !walk(bollard);
+            if !ok {
+                return scenario.finish(&time, false, shown);
+            }
+            scenario.log(&shown);
+            (test.step, test.since) = (3, t);
+        }
+        // a moment for the litter, puddle and spray to load and show
+        3 if since > 1.0 => scenario.finish(&time, true, "the can and the hydrant went down, the bollard held".into()),
+        _ => {}
+    }
+}
+
+/// The parking-ai scenario's car, and where and when it parked and left.
+#[derive(Default)]
+struct ParkingAiTest {
+    car: Option<Entity>,
+    parked: Option<(Vec2, f32)>,
+    /// Checked it stands in a bay; took the screenshot.
+    checked: bool,
+    shot: bool,
+    left: Option<(Vec2, f32)>,
+}
+
+fn parking_ai(
+    mut commands: Commands,
+    time: Res<Time>,
+    map: Res<MapRes>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<(Entity, &Car, Option<&mut CarAi>)>,
+    mut test: Local<ParkingAiTest>,
+) {
+    use crate::parking::bay_at;
+    let map = &map.map;
+    let now = scenario.clock(&time);
+    // a car that fits a bay (not a truck), best one with a bay beside its lane a little ahead
+    let bay_ahead = |c: &Car| {
+        map.parking.iter().any(|b| {
+            let rel = Vec2::new(b.pos[0], b.pos[2]) - c.pos.xz();
+            (2.5..6.0).contains(&rel.dot(forward(c.heading))) && (0.3..0.8).contains(&rel.dot(right(c.heading)))
+        })
+    };
+    let fits: Vec<(Entity, bool)> = cars.iter().filter(|(_, c, ai)| ai.is_some() && c.half.x < 0.3).map(|(e, c, _)| (e, bay_ahead(c))).collect();
+    let Some(e) = test.car.or_else(|| fits.iter().find(|f| f.1).or(fits.first()).map(|f| f.0)) else {
+        return scenario.finish(&time, false, "no AI car".into());
+    };
+    if test.car.is_none() {
+        scenario.log(&format!("following car {e}"));
+    }
+    test.car = Some(e);
+    let Ok((_, c, Some(mut ai))) = cars.get_mut(e) else {
+        return scenario.finish(&time, false, "the car lost its driver".into());
+    };
+    let pos = c.pos.xz();
+    match (test.parked, test.left) {
+        (None, _) => {
+            ai.want_bay();
+            if ai.parked() {
+                test.parked = Some((pos, now));
+            } else if now > 90.0 {
+                scenario.finish(&time, false, "not parked after 90 s".into());
+            }
+        }
+        (Some((at, since)), None) => {
+            // a second to come to a standstill; then lined up in a bay, and standing still
+            if !test.checked && now - since > 1.0 {
+                test.checked = true;
+                let Some(b) = bay_at(map, pos) else {
+                    return scenario.finish(&time, false, format!("parked at {pos}, not in a bay"));
+                };
+                let (centre, off) = (Vec2::new(b.pos[0], b.pos[2]), (c.heading - b.angle).sin().abs());
+                scenario.log(&format!("parked after {since:.1} s, {:.3} from the bay's centre, {:.1} degrees off its line", pos.distance(centre), off.asin().to_degrees()));
+                if off > 0.05 {
+                    return scenario.finish(&time, false, "not lined up with the bay".into());
+                }
+                test.parked = Some((pos, since));
+                // stand on the sidewalk beside the bay (away from the road) for the screenshots
+                let side = right(b.angle) * 0.5;
+                let spot = [centre + side, centre - side].into_iter().find(|p| !map.surface_at(p.x, b.pos[1], p.y, 0.3, 0.2).is_some_and(|s| s.drivable()));
+                if let Some(p) = spot {
+                    player.pos = Vec3::new(p.x, b.pos[1], p.y);
+                }
+                return;
+            }
+            if test.checked && !test.shot && now - since > 2.0 {
+                test.shot = true;
+                commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-parking-ai-parked.png"));
+            }
+            if ai.parked() {
+                if test.checked && pos.distance(at) > 0.05 {
+                    return scenario.finish(&time, false, format!("moved {:.2} while parked", pos.distance(at)));
+                }
+                if now - since > 45.0 {
+                    return scenario.finish(&time, false, "still parked after 45 s".into());
+                }
+            } else {
+                scenario.log(&format!("pulling out after {:.1} s", now - since));
+                if now - since < 9.5 || !test.checked {
+                    return scenario.finish(&time, false, "left the bay too soon".into());
+                }
+                test.left = Some((pos, now));
+            }
+        }
+        (Some((at, _)), Some((_, out_at))) => {
+            let on_road = map.surface_at(c.pos.x, c.pos.y, c.pos.z, 0.3, 0.2).is_some_and(|s| s.drivable());
+            if !ai.parking() && on_road && pos.distance(at) > 3.0 {
+                return scenario.finish(&time, true, format!("parked, left and {:.1} cells on along the road {:.1} s after pulling out", pos.distance(at), now - out_at));
+            }
+            if now - out_at > 20.0 {
+                scenario.finish(&time, false, format!("20 s after pulling out: {:.1} cells from the bay, on the road: {on_road}", pos.distance(at)));
+            }
+        }
     }
 }

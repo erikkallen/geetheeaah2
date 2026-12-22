@@ -14,6 +14,9 @@ hide from the police on the roads.
 
 "strip": a 240 cells long straight east-west road (z = 2) with sidewalk either side: to outrun the
 police in a fast car.
+
+"town": 96x96 cells (about 4x the island's area, for the `perf-town` scenario): a road every
+12 cells, a 4x4 building 1-4 storeys high in every block, four trees around each building.
 """
 from pathlib import Path
 
@@ -84,7 +87,28 @@ def plain():
     return "\n".join(lines)
 
 
+def town():
+    n, every = 96, 12
+    lines = ["(", "    blocks: {"]
+    for x in range(n):
+        for z in range(n):
+            road = x % every == 0 or z % every == 0
+            top, surface = (tile(ROAD_NS, 1), ", surface: Road") if road else (tile(SIDEWALK), "")
+            lines.append(f"        ({x}, 0, {z}): (faces: ({top}, None, None, None, None), collides: true{surface}),")
+            if 4 <= x % every < 8 and 4 <= z % every < 8:
+                for level in range(1, 2 + (x // every + z // every) % 4):
+                    faces = ", ".join([tile(ROOF)] + [tile(WALL)] * 4)
+                    lines.append(f"        ({x}, {level}, {z}): (faces: ({faces}), collides: true),")
+    lines += ["    },", "    objects: ["]
+    for bx in range(0, n, every):
+        for bz in range(0, n, every):
+            for dx, dz in [(2.5, 2.5), (9.5, 2.5), (2.5, 9.5), (9.5, 9.5)]:
+                lines.append(f'        (pos: ({bx + dx}, 1.0, {bz + dz}), sprite: "tree_top", size: (0.55, 0.55), lift: 0.5, radius: 0.07, trunk: 0.03),')
+    lines += ["    ],", ")", ""]
+    return "\n".join(lines)
+
+
 OUT.mkdir(parents=True, exist_ok=True)
-for name, make in [("plain", plain), ("escape", escape), ("strip", strip)]:
+for name, make in [("plain", plain), ("escape", escape), ("strip", strip), ("town", town)]:
     (OUT / f"{name}.ron").write_text(make())
     print(f"wrote {OUT / f'{name}.ron'}")

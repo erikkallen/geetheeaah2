@@ -2,10 +2,10 @@
 //! under the mouse, with rotate/flip. Save/load to RON.
 
 use crate::AppState;
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, raycast};
+use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, changed_cells, chunk_cells, chunk_of, chunks_touched, raycast};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -25,6 +25,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MeshView>()
             .add_systems(Startup, setup)
+            .add_systems(First, reindex_objects)
             .add_systems(EguiPrimaryContextPass, ui.run_if(in_state(AppState::Editor)))
             .add_systems(
                 Update,
@@ -197,8 +198,13 @@ impl Editor {
     }
 }
 
+/// One chunk of the map's mesh (`map::CHUNK`).
 #[derive(Component)]
 struct MapMesh;
+
+/// The material of the map's chunks.
+#[derive(Resource)]
+struct MapMaterial(Handle<StandardMaterial>);
 
 #[derive(Component)]
 struct MapGlass;
@@ -272,7 +278,7 @@ fn setup(
     commands.spawn((
         MapGlass,
         NotShadowCaster,
-        Mesh3d(meshes.add(build_mesh(&Map::default(), |_| false))),
+        Mesh3d(meshes.add(build_mesh(&Map::default(), [], |_| false))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgba(1.0, 1.0, 1.0, 0.2),
             base_color_texture: Some(atlas.clone()),
@@ -283,10 +289,7 @@ fn setup(
             ..default()
         })),
     ));
-    commands.spawn((
-        MapMesh,
-        Mesh3d(meshes.add(build_mesh(&Map::default(), |_| false))),
-        MeshMaterial3d(materials.add(StandardMaterial {
+    commands.insert_resource(MapMaterial(materials.add(StandardMaterial {
             base_color_texture: Some(atlas),
             // pixels are either drawn or not: cheap, and no sorting problems for lamps/fences
             alpha_mode: AlphaMode::Mask(0.5),
@@ -295,8 +298,7 @@ fn setup(
             double_sided: true,
             perceptual_roughness: 1.0,
             ..default()
-        })),
-    ));
+    })));
     commands.spawn(Camera3d::default());
     commands.spawn((
         DirectionalLight { shadow_maps_enabled: true, illuminance: 6000.0, ..default() },
@@ -719,7 +721,8 @@ pub struct ObjectSprite(pub usize);
 
 /// Draw the map's objects as sprites, in the editor and the game alike. Rebuilt when the map
 /// or the visible levels change.
-// ponytail: respawns every object on any map edit; update in place if maps get busy
+// ponytail: respawns every object when any object changes; update in place if that gets slow
+#[allow(clippy::too_many_arguments)]
 fn sync_objects(
     mut commands: Commands,
     map: Res<MapRes>,
@@ -727,7 +730,10 @@ fn sync_objects(
     assets: Res<AssetServer>,
     existing: Query<Entity, With<ObjectSprite>>,
     mut built: Local<Option<(u64, Option<i32>)>>,
+    mut drawn: Local<Vec<Object>>,
     mut mats: Local<HashMap<String, Handle<StandardMaterial>>>,
+    // one mesh per size, shared, so the renderer draws objects alike in one batch
+    mut shapes: Local<HashMap<[u32; 3], Handle<Mesh>>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -735,7 +741,14 @@ fn sync_objects(
     if *built == Some(key) {
         return;
     }
+    // block edits leave the objects alone
+    let same = built.is_some_and(|(_, h)| h == view.hide_above) && *drawn == map.map.objects;
     *built = Some(key);
+    if same {
+        return;
+    }
+    drawn.clone_from(&map.map.objects);
+    let mut shape = |kind: u32, a: f32, b: f32, make: &dyn Fn() -> Mesh| shapes.entry([kind, a.to_bits(), b.to_bits()]).or_insert_with(|| meshes.add(make())).clone();
     for e in &existing {
         commands.entity(e).despawn();
     }
@@ -749,7 +762,7 @@ fn sync_objects(
             .clone();
         commands.spawn((
             ObjectSprite(i),
-            Mesh3d(meshes.add(sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
+            Mesh3d(shape(0, o.size[0], o.size[1], &|| sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
             MeshMaterial3d(mat),
             sprite::transform(Vec3::from(o.pos), o.angle, o.lift + 0.02),
         ));
@@ -760,7 +773,7 @@ fn sync_objects(
                 .clone();
             commands.spawn((
                 ObjectSprite(i),
-                Mesh3d(meshes.add(Cylinder::new(o.trunk, o.lift))),
+                Mesh3d(shape(1, o.trunk, o.lift, &|| Cylinder::new(o.trunk, o.lift).into())),
                 MeshMaterial3d(bark),
                 Transform::from_translation(Vec3::from(o.pos) + Vec3::Y * o.lift / 2.0),
             ));
@@ -769,12 +782,7 @@ fn sync_objects(
 }
 
 /// Textures on/off: off shows plain shaded blocks, handy to read the shapes.
-fn show_textures(
-    ed: Res<Editor>,
-    mut shown: Local<Option<bool>>,
-    mat: Single<&MeshMaterial3d<StandardMaterial>, With<MapMesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn show_textures(ed: Res<Editor>, mut shown: Local<Option<bool>>, mat: Res<MapMaterial>, mut materials: ResMut<Assets<StandardMaterial>>) {
     if *shown == Some(ed.textures) {
         return;
     }
@@ -788,24 +796,75 @@ fn editor_view(ed: Res<Editor>, mut view: ResMut<MeshView>) {
     view.set_if_neq(MeshView { hide_above: ed.hide_above.then_some(ed.level), see_through: BTreeSet::new() });
 }
 
+/// What the map's chunk meshes were built from.
+#[derive(Default)]
+struct BuiltMesh {
+    generation: u64,
+    view: MeshView,
+    blocks: BTreeMap<[i32; 3], Block>,
+    /// The chunks with something to draw.
+    chunks: HashMap<(i32, i32), Entity>,
+}
+
+/// Rebuild the chunks an edit or a see-through change touched (all of them when the visible
+/// levels change), and the see-through mesh.
+#[allow(clippy::too_many_arguments)]
 fn rebuild_mesh(
+    mut commands: Commands,
     map: Res<MapRes>,
     view: Res<MeshView>,
-    mut built: Local<Option<(u64, MeshView)>>,
-    solid: Single<&Mesh3d, (With<MapMesh>, Without<MapGlass>)>,
+    material: Res<MapMaterial>,
+    mut built: Local<Option<BuiltMesh>>,
+    chunk_meshes: Query<&Mesh3d, With<MapMesh>>,
     glass: Single<&Mesh3d, With<MapGlass>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    if built.as_ref().is_some_and(|(g, v)| *g == map.generation && *v == *view) {
+    if built.as_ref().is_some_and(|b| b.generation == map.generation && b.view == *view) {
         return;
     }
-    *built = Some((map.generation, view.clone()));
+    let b = built.get_or_insert_with(|| BuiltMesh { generation: map.generation.wrapping_sub(1), view: MeshView { hide_above: Some(i32::MIN), ..default() }, ..default() });
+    let dirty = if b.view.hide_above == view.hide_above {
+        let edited = if b.generation == map.generation { Vec::new() } else { changed_cells(&b.blocks, &map.map.blocks) };
+        chunks_touched(edited.into_iter().chain(b.view.see_through.symmetric_difference(&view.see_through).copied()))
+    } else {
+        b.chunks.keys().copied().chain(map.map.blocks.keys().map(|k| chunk_of(k[0], k[2]))).collect()
+    };
+    if b.generation != map.generation {
+        b.blocks.clone_from(&map.map.blocks);
+    }
+    (b.generation, b.view) = (map.generation, view.clone());
     let shown = |k: &[i32; 3]| view.hide_above.is_none_or(|max| k[1] <= max);
-    if let Some(mut m) = meshes.get_mut(&solid.0) {
-        *m = build_mesh(&map.map, |k| shown(k) && !view.see_through.contains(k));
+    for c in dirty {
+        let mesh = build_mesh(&map.map, chunk_cells(&map.map, c), |k| shown(k) && !view.see_through.contains(k));
+        let empty = mesh.indices().is_none_or(|i| i.is_empty());
+        match (b.chunks.get(&c).copied(), empty) {
+            (Some(e), true) => {
+                commands.entity(e).despawn();
+                b.chunks.remove(&c);
+            }
+            (Some(e), false) => {
+                if let Ok(handle) = chunk_meshes.get(e)
+                    && let Some(mut m) = meshes.get_mut(&handle.0)
+                {
+                    *m = mesh;
+                }
+            }
+            (None, false) => {
+                b.chunks.insert(c, commands.spawn((MapMesh, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.0.clone()))).id());
+            }
+            (None, true) => {}
+        }
     }
     if let Some(mut m) = meshes.get_mut(&glass.0) {
-        *m = build_mesh(&map.map, |k| shown(k) && view.see_through.contains(k));
+        *m = build_mesh(&map.map, &view.see_through, |k| shown(k) && view.see_through.contains(k));
+    }
+}
+
+/// Objects changed in place (anything that changes the map marks it changed): renew the
+/// object index `ground_at` uses.
+fn reindex_objects(mut map: ResMut<MapRes>) {
+    if map.is_changed() {
+        map.bypass_change_detection().map.objects_changed();
     }
 }
 

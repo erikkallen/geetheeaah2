@@ -13,7 +13,10 @@
         "burn_below": 25,
         "burn_rate": 8,
         "explode_radius": 1.2,
-        "explode_damage": 70
+        "explode_damage": 70,
+        "small_flame_hits": [3, 4],
+        "big_flame_hits": 6,
+        "boom_after": 3.0
       },
       "handling": {
         "max_speed": 3.5,
