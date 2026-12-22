@@ -19,7 +19,7 @@ from PIL import Image
 
 ROOT = Path(__file__).parent.parent
 SRC, DST = ROOT / "assets/textures", ROOT / "assets/textures_8bit"
-ATLAS_TILES, TILE, GUTTER = 8, 128, 2  # as in tools/gen_map.py
+ATLAS_TILES, TILE, GUTTER = 16, 128, 2  # as in tools/gen_map.py
 SLOT = TILE + 2 * GUTTER
 
 # block size in source pixels: 4 for everything in the world (tiles and sprites share 128 px per
@@ -155,7 +155,7 @@ def only(names):
         pixelate(Image.open(f), ICON_BLOCK if f.name.startswith("icon_") else BLOCK).save(DST / f.name)
 
 
-if __name__ == "__main__" and len(sys.argv) > 1:
+if __name__ == "__main__" and len(sys.argv) > 1 and not NEW:
     only(sys.argv[1:])
 elif __name__ == "__main__":
     selfcheck()
