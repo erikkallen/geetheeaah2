@@ -3,6 +3,10 @@
 //! E at a car with a `Driver`: a carjacking (`Jacking`): step to the driver's door, pull them
 //! out (pedestrians::throw_out), get in. A police car's crew isn't pulled out: they get out
 //! themselves and arrest you (police.rs), the attempt is a crime.
+//!
+//! Running uses `Stamina`: it drains while running and refills while walking, standing or
+//! driving; run dry and you walk until it is back to `run_again`. Numbers (and the pill that
+//! gives some back, pickups.rs) in assets/defs/stamina.json.
 
 use crate::AppState;
 use crate::common::{
@@ -15,6 +19,7 @@ use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
 use crate::sprite;
 use bevy::prelude::*;
+use serde::Deserialize;
 
 /// Walking backwards is slower.
 const BACK_FACTOR: f32 = 0.6;
@@ -47,11 +52,90 @@ pub struct Jacking {
     pulled: bool,
 }
 
+/// The "stamina" section of assets/defs/stamina.json (its own section: defs.rs skips it).
+#[derive(Resource, Deserialize, Clone, Debug)]
+pub struct StaminaDefs {
+    pub player: StaminaNumbers,
+    pub pill: PillDef,
+}
+
+/// Seconds of running = max / drain; from empty to full standing or walking = max / regen.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct StaminaNumbers {
+    pub max: f32,
+    /// Used per second of running.
+    pub drain: f32,
+    /// Back per second when not running.
+    pub regen: f32,
+    /// Run dry, you can't run again until it is back to this.
+    pub run_again: f32,
+}
+
+/// The pill pickup: its map sprite, the stamina it gives, seconds until it is back.
+#[derive(Deserialize, Clone, Debug)]
+pub struct PillDef {
+    pub sprite: String,
+    pub amount: f32,
+    pub respawn: f32,
+}
+
+impl StaminaDefs {
+    pub fn load(dir: &str) -> Result<StaminaDefs, String> {
+        let file = format!("{dir}/stamina.json");
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+        serde_json::from_value(doc["stamina"].clone()).map_err(|e| format!("{file}: stamina: {e}"))
+    }
+}
+
+/// The player's breath for running.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Stamina {
+    pub left: f32,
+    pub max: f32,
+    /// Ran dry: no running until `left` is back to `run_again`.
+    pub spent: bool,
+}
+
+impl Stamina {
+    pub fn full(n: &StaminaNumbers) -> Stamina {
+        Stamina { left: n.max, max: n.max, spent: false }
+    }
+
+    /// One frame of `dt` s in which the player wants to run (or not); returns whether they do.
+    pub fn step(&mut self, n: &StaminaNumbers, want_run: bool, dt: f32) -> bool {
+        if self.spent && self.left >= n.run_again {
+            self.spent = false;
+        }
+        let run = want_run && !self.spent && self.left > 0.0;
+        if run {
+            self.left -= n.drain * dt;
+            if self.left <= 0.0 {
+                (self.left, self.spent) = (0.0, true);
+            }
+        } else {
+            self.left = (self.left + n.regen * dt).min(self.max);
+        }
+        run
+    }
+
+    /// A pill: `amount` more, up to the max. False (and it stays lying there) when already full.
+    pub fn take(&mut self, amount: f32) -> bool {
+        if self.left >= self.max {
+            return false;
+        }
+        self.left = (self.left + amount).min(self.max);
+        true
+    }
+}
+
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Play), spawn_player)
+        let stamina = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap_or_else(|e| panic!("{e}"));
+        app.insert_resource(stamina)
+            .add_systems(OnEnter(AppState::Play), spawn_player)
             .add_systems(Update, (enter_exit, walk, jack).chain().in_set(Stage::Input))
             .add_systems(Update, player_death.in_set(Stage::Deaths))
             .add_systems(Update, (ride, animate_walks).in_set(Stage::Effects));
@@ -124,6 +208,7 @@ fn spawn_player(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut driving: ResMut<Driving>,
+    stamina: Res<StaminaDefs>,
 ) {
     driving.0 = None;
     let (pos, heading) = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or((ed.focus, 0.0));
@@ -138,6 +223,7 @@ fn spawn_player(
         Player { pos, heading, vy: 0.0 },
         Walk { frames, walked: 0.0, moving: false },
         Health::new(PLAYER_HEALTH),
+        Stamina::full(&stamina.player),
     ));
 }
 
@@ -147,15 +233,17 @@ fn walk(
     time: Res<Time>,
     map: Res<MapRes>,
     driving: Res<Driving>,
+    defs: Res<StaminaDefs>,
     cars: Query<&Car>,
-    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, Has<Sinking>, Has<Jacking>)>,
+    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, &mut Stamina, Has<Sinking>, Has<Jacking>)>,
 ) {
-    let (e, p, w, t, sinking, jacking) = &mut *player;
+    let (e, p, w, t, stamina, sinking, jacking) = &mut *player;
     w.moving = false;
+    let dt = time.delta_secs();
     if driving.0.is_some() || *sinking || *jacking {
+        stamina.step(&defs.player, false, dt);
         return;
     }
-    let dt = time.delta_secs();
     // left/right turn on the spot, up/down walk forward/back along the facing direction
     let (ahead, turn) = movement(&keys);
     p.heading += turn * PERSON_TURN * dt;
@@ -168,8 +256,8 @@ fn walk(
     if on_floor && keys.just_pressed(KeyCode::Space) {
         p.vy = JUMP_SPEED;
     }
+    let run = stamina.step(&defs.player, throttle != 0.0 && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]), dt);
     if throttle != 0.0 {
-        let run = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         let step = forward(p.heading) * throttle * if run { RUN_SPEED } else { WALK_SPEED } * dt;
         // one axis at a time, so you slide along walls instead of sticking to them
         for delta in [Vec3::new(step.x, 0.0, 0.0), Vec3::new(0.0, 0.0, step.y)] {
@@ -316,9 +404,9 @@ fn player_death(
     respawn: Res<RespawnPoint>,
     mut driving: ResMut<Driving>,
     mut died: MessageWriter<Died>,
-    player: Single<(Entity, &mut Player, &mut Health, &mut Visibility)>,
+    player: Single<(Entity, &mut Player, &mut Health, &mut Stamina, &mut Visibility)>,
 ) {
-    let (e, mut p, mut h, mut vis) = player.into_inner();
+    let (e, mut p, mut h, mut stamina, mut vis) = player.into_inner();
     if h.hp > 0.0 {
         return;
     }
@@ -326,6 +414,7 @@ fn player_death(
     p.pos = respawn.0;
     p.vy = 0.0;
     h.hp = h.max;
+    (stamina.left, stamina.spent) = (stamina.max, false);
     *vis = Visibility::Inherited;
     commands.entity(e).remove::<(Sinking, Jacking)>();
     died.write(Died { entity: e, source: None });
@@ -414,6 +503,57 @@ mod tests {
         assert_eq!((p, heading), (Vec3::new(1.5, 1.0, 0.5), 0.0));
         map.blocks.remove(&[1, 0, 0]);
         assert_eq!(start_spot(&map, 0.5, 0.5, 0), None, "never on water");
+    }
+
+    #[test]
+    fn running_drains_stamina_and_walking_brings_it_back() {
+        let n = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap().player;
+        let mut s = Stamina::full(&n);
+        let dt = 1.0 / 60.0;
+        let mut ran = 0.0;
+        while s.step(&n, true, dt) {
+            ran += dt;
+        }
+        assert!((ran - n.max / n.drain).abs() < 2.0 * dt, "runs max / drain seconds, ran {ran}");
+        assert!(s.spent && s.left <= n.regen * dt, "run dry (and refilling from the next frame)");
+        // holding Shift on: walking, and it refills, but no running before `run_again`
+        let mut waited = 0.0;
+        while !s.step(&n, true, dt) {
+            waited += dt;
+            assert!(waited < 60.0, "never ran again");
+        }
+        assert!((waited - n.run_again / n.regen).abs() < 2.0 * dt, "ran again after {waited} s");
+        // not running: back to full and no further
+        for _ in 0..(60.0 * n.max / n.regen) as usize + 10 {
+            assert!(!s.step(&n, false, dt));
+        }
+        assert_eq!(s.left, s.max);
+    }
+
+    #[test]
+    fn a_pill_gives_stamina_up_to_the_max() {
+        let d = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap();
+        let mut s = Stamina { left: 0.0, max: d.player.max, spent: true };
+        assert!(s.take(d.pill.amount));
+        assert_eq!(s.left, d.pill.amount.min(s.max));
+        assert!(s.step(&d.player, true, 0.01) == (d.pill.amount >= d.player.run_again), "enough to run again at once");
+        s.left = s.max;
+        assert!(!s.take(d.pill.amount), "full: it stays");
+        assert!(crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap().object(&d.pill.sprite).is_some(), "an editor preset");
+    }
+
+    #[test]
+    fn speeds_on_foot_in_order() {
+        // strolling pedestrians < officers on foot = you walking < pedestrians fleeing < you running
+        use crate::pedestrians::{PANIC_SPEED, PEDESTRIAN_SPEED};
+        use crate::police::OFFICER_SPEED;
+        assert!(PEDESTRIAN_SPEED < WALK_SPEED);
+        assert_eq!(OFFICER_SPEED, WALK_SPEED, "walking you don't get away, nor do they catch up");
+        assert!(WALK_SPEED < PANIC_SPEED && PANIC_SPEED < RUN_SPEED, "running you catch a fleeing pedestrian");
+        assert!(RUN_SPEED - PANIC_SPEED < 0.2 * RUN_SPEED, "but only just");
+        let n = StaminaDefs::load(crate::defs::DEFS_DIR).unwrap().player;
+        // a full run gets you out of the sight of an officer right behind you
+        assert!((RUN_SPEED - OFFICER_SPEED) * n.max / n.drain > crate::police::SIGHT);
     }
 
     #[test]

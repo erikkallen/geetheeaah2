@@ -4,7 +4,7 @@
     "engine": { "prices": [500, 1200, 2500], "max_speed": 0.5, "accel": 0.6 },
     "brakes": { "prices": [300, 700, 1500], "brake": 2.0 },
     "grip": { "prices": [400, 900, 1800], "grip": 1.5 },
-    "armour": { "prices": [600, 1400, 3000], "health": 30, "crash_damage": -2.5 },
+    "armour": { "prices": [600, 1400, 3000], "health": 30 },
     "respray": {
       "prices": [300],
       "wanted": 2,
