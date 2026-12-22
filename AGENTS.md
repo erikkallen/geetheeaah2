@@ -32,7 +32,6 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
-- `feat/skids-and-tracks`: `vehicles.rs`, `tracks.rs` (new), `camera.rs` (speed zoom).
 - `feat/day-night`: `daynight.rs` (new), the sun and lights in `editor.rs`/`world.rs` where they are set up, street lights and windows.
 - `fix/foot-speeds`: on-foot speed constants (`common.rs`, `pedestrians.rs`, `police.rs`), `player.rs` speed tests, `stamina.json`.
 - `fix/island-roads`: `tools/gen_map.py`, `assets/map.ron`, `src/checks/map_data.rs`.
@@ -42,7 +41,7 @@ Update this list when you start or finish something; one owner per file.
 
 ## Branches and checks
 
-**Tests must take seconds, not minutes.** **Test budget, in CPU instructions** (they don't depend on how busy the machine is; `tools/test-times.sh` measures them with `perf`): at most 1,000 M instructions per test, and at most 30,000 M for all of `cargo test`. `tools/scenario.sh all` stays under 20 s. Load `assets/map.ron` once and share it between tests (a `std::sync::OnceLock` in `src/checks/`; loading costs about 900 M), use tiny maps built in code wherever you can, and step as few frames as the check needs. Report the total from `tools/test-times.sh` before and after your change; a merge that adds more than 1,000 M gets sent back. Don't run a simulation to check something you can compute:
+**Tests must take seconds, not minutes.** **Test budget, in CPU instructions** (they don't depend on how busy the machine is; `tools/test-times.sh` measures them with `perf`): at most 950 M instructions per test and at most 22,000 M for all of `cargo test`, not counting the binary's start-up (about 55 M, which `tools/test-times.sh` subtracts per test). `tools/scenario.sh all` stays under 20 s. Load `assets/map.ron` once and share it between tests (a `std::sync::OnceLock` in `src/checks/`; loading costs about 900 M), use tiny maps built in code wherever you can, and step as few frames as the check needs. Report the total from `tools/test-times.sh` before and after your change; a merge that adds more than 1,000 M gets sent back. Don't run a simulation to check something you can compute:
 1. Pure logic (timers, stamina, lanes, ammo, damage counts, mission steps): a unit test next to the code (`#[cfg(test)]`).
 2. Systems working together (chases, busted, traffic moving, crashes): a headless test in `cargo test`, using a Bevy `App` with `MinimalPlugins`, only the plugins needed, a tiny map built in code, a fixed timestep and `app.update()` in a loop. No window, GPU or asset loading. Each test well under a second.
 3. A real scenario (`tools/scenario.sh`) only for what needs the screen: textures, the 8-bit look, HUD/UI with a screenshot, things being drawn, plus `smoke`. A few seconds of game time at most; start from the state you want to check (e.g. stamina nearly empty), never wait for it to build up.
