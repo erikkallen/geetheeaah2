@@ -5,8 +5,13 @@
 //! whatever is ahead in its lane, waits while another car is in the junction ahead, and passes
 //! something in its lane that doesn't move off (a wreck, a parked car, the player) by the
 //! other lane.
+//!
+//! `keep_traffic` keeps a lively number of these drivers around the player wherever they are,
+//! as pedestrians.rs `keep_crowd` does for people: far frozen ones move to the area's edge, out
+//! of view, and new ones come in there only when none are spare. Numbers:
+//! assets/defs/traffic.json.
 
-use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, forward, right};
+use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, SpawnSettings, forward, right};
 use crate::defs::Handling;
 use crate::editor::MapRes;
 use crate::grid::Grid;
@@ -14,14 +19,156 @@ use crate::map::{Dir, Map};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
 use bevy::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub struct TrafficPlugin;
 
 impl Plugin for TrafficPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, traffic.in_set(Stage::Ai));
+        let defs = TrafficDefs::load(crate::defs::DEFS_DIR).unwrap_or_else(|e| panic!("{e}"));
+        app.insert_resource(defs).add_systems(Update, (keep_traffic, traffic).chain().in_set(Stage::Ai));
+    }
+}
+
+/// The "traffic" section of assets/defs/traffic.json (its own section: defs.rs skips it).
+#[derive(Resource, Deserialize, Clone, Debug)]
+pub struct TrafficDefs {
+    /// Moving AI cars kept in the simulated area...
+    pub target: usize,
+    /// ...but no more than one per this many road cells in it, so a small island doesn't jam.
+    pub cells_per_car: usize,
+    /// Moved and new ones appear at least this far (cells) from the player: out of view.
+    pub unseen: f32,
+    /// New ones: sprite and how often, relative to the others. No police or ambulances: they
+    /// have their own dispatch.
+    pub mix: BTreeMap<String, u32>,
+}
+
+impl TrafficDefs {
+    fn load(dir: &str) -> Result<TrafficDefs, String> {
+        let file = format!("{dir}/traffic.json");
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+        serde_json::from_value(doc["traffic"].clone()).map_err(|e| format!("{file}: traffic: {e}"))
+    }
+
+    /// A sprite from `mix`, by weight.
+    fn pick(&self, rng: &mut Rng) -> &str {
+        let mut n = rng.pick(self.mix.values().sum::<u32>() as usize) as u32;
+        for (sprite, &w) in &self.mix {
+            if n < w {
+                return sprite;
+            }
+            n -= w;
+        }
+        unreachable!("mix is empty")
+    }
+}
+
+/// Road cells a car can start on, per chunk: straight on (no junction), open sky above.
+/// Rebuilt when the map changes.
+#[derive(Default)]
+struct RoadCells {
+    generation: Option<u64>,
+    cells: HashMap<(i32, i32), Vec<IVec3>>,
+}
+
+impl RoadCells {
+    fn update(&mut self, map: &MapRes) {
+        if self.generation == Some(map.generation) {
+            return;
+        }
+        let m = &map.map;
+        self.generation = Some(map.generation);
+        self.cells.clear();
+        for &[x, y, z] in m.blocks.keys() {
+            let cell = IVec3::new(x, y, z);
+            if !m.exits(cell).is_empty() && !is_junction(m, cell) && !m.blocks.contains_key(&[x, y + 1, z]) {
+                self.cells.entry(crate::map::chunk_of(x, z)).or_default().push(cell);
+            }
+        }
+        for v in self.cells.values_mut() {
+            v.sort_by_key(|c| (c.x, c.z, c.y)); // the same every run, whatever the hash order
+        }
+    }
+}
+
+/// Keeps `TrafficDefs::target` AI cars (not police or ambulances) moving in the simulated area,
+/// fewer on few roads, when `SpawnSettings::traffic` is on: when there are too few, far frozen
+/// ones move to road cells in the outer chunks of the area, out of view, facing in along their
+/// lane; only when none are spare are new ones made. The first time anywhere in the area (still
+/// out of view). Never moved: parked cars and wrecks (no driver), police, ambulances, anyone
+/// heading somewhere, the player's car and the mission's (a taxi on a fare, a stolen car).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn keep_traffic(
+    mut commands: Commands,
+    settings: Option<Res<SpawnSettings>>,
+    defs: Res<TrafficDefs>,
+    area: Option<Res<SimArea>>,
+    map: Res<MapRes>,
+    mut roads: Local<RoadCells>,
+    mut filled: Local<bool>,
+    mut rng: ResMut<Rng>,
+    player: Single<&Player>,
+    driving: Res<Driving>,
+    missions: Option<Res<crate::missions::Missions>>,
+    mut cars: Query<(Entity, &mut Car, Option<&mut CarAi>, &mut Transform, Has<Frozen>, Has<crate::police::Police>, Has<crate::ambulance::Ambulance>)>,
+) {
+    let (Some(area), true) = (area, settings.is_some_and(|s| s.traffic)) else { return };
+    roads.update(&map);
+    let side = 2 * area.chunks + 1;
+    let chunks = (0..side * side).map(|i| (area.centre.x + i % side - area.chunks, area.centre.y + i / side - area.chunks));
+    let road_cells: usize = chunks.clone().map(|c| roads.cells.get(&c).map_or(0, Vec::len)).sum();
+    let target = defs.target.min(road_cells / defs.cells_per_car.max(1));
+    let traffic = |ai: Option<&CarAi>, police: bool, ambulance: bool| ai.is_some_and(|ai| ai.dest.is_none() && !ai.leave_area) && !police && !ambulance;
+    let here = cars.iter().filter(|(_, _, ai, _, frozen, police, amb)| !frozen && traffic(ai.as_deref(), *police, *amb)).count();
+    if here >= target {
+        return;
+    }
+    let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.1.pos).xz();
+    let first = !*filled;
+    *filled = true;
+    let mission_car = missions.and_then(|m| Some(m.run.as_ref()?.car?.0));
+    let mut spares: Vec<Entity> = cars
+        .iter()
+        .filter(|(e, c, ai, _, frozen, police, amb)| *frozen && traffic(ai.as_deref(), *police, *amb) && Some(*e) != mission_car && Some(*e) != driving.0 && c.pos.xz().distance(at) > defs.unseen)
+        .map(|c| c.0)
+        .collect();
+    let mut taken: Vec<Vec2> = cars.iter().map(|c| c.1.pos.xz()).collect();
+    let (n, chunks): (usize, Vec<(i32, i32)>) = (target - here, chunks.filter(|&c| first || c != (area.centre.x, area.centre.y)).collect());
+    let mut placed = 0;
+    // ponytail: random tries, a few per car; an edge with little road fills over a few frames
+    for _ in 0..n * 8 {
+        if placed == n {
+            break;
+        }
+        let Some(cells) = roads.cells.get(&chunks[rng.pick(chunks.len())]) else { continue };
+        let cell = cells[rng.pick(cells.len())];
+        let mid = centre(cell);
+        // along the lane that heads most towards the player: into the area
+        let Some(d) = map.map.exits(cell).into_iter().max_by(|a, b| (forward(heading_of(*a)).dot(at - mid)).total_cmp(&forward(heading_of(*b)).dot(at - mid))) else { continue };
+        let heading = heading_of(d);
+        let p = mid + right(heading) * LANE;
+        if p.distance(at) < defs.unseen || taken.iter().any(|q| q.distance(p) < 1.0) {
+            continue; // in view, or something is there
+        }
+        taken.push(p);
+        let pos = Vec3::new(p.x, cell.y as f32 + 1.0, p.y);
+        match spares.pop() {
+            Some(e) => {
+                let (_, mut c, ai, mut t, ..) = cars.get_mut(e).unwrap();
+                (c.pos, c.heading, c.vel, c.steer, c.input) = (pos, heading, Vec2::ZERO, 0.0, Pedals::default());
+                *ai.unwrap() = CarAi::new(pos, heading);
+                *t = crate::sprite::transform(pos, heading, 0.04); // sim_area.rs wakes it next frame
+            }
+            None => {
+                let sprite = defs.pick(&mut rng).to_string();
+                crate::vehicles::spawn_car(&mut commands, crate::map::CarSpawn { pos: pos.into(), angle: heading, sprite, parked: false, driver: false });
+            }
+        }
+        placed += 1;
     }
 }
 

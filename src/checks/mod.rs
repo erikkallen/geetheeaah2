@@ -24,6 +24,7 @@ mod pickups;
 mod sound;
 mod taxis;
 mod tracks;
+mod traffic;
 mod police;
 mod vehicles;
 mod violence;
