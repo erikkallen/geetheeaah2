@@ -77,10 +77,10 @@ def armor(d):
 
 def money(d):
     # banknote with a coin in the middle
-    r(d, (4, 16, 60, 48), 3, fill=(140, 215, 130))
-    r(d, (8, 20, 56, 44), 2, outline=(80, 150, 75), width=S)
-    d.ellipse([24 * S, 22 * S, 40 * S, 42 * S], fill=(80, 150, 75))
-    d.line([(32 * S, 25 * S), (32 * S, 39 * S)], fill=(140, 215, 130), width=2 * S)  # a "1"
+    r(d, (4, 16, 60, 48), 3, fill=LEAF)
+    r(d, (8, 20, 56, 44), 2, outline=PALM, width=S)
+    d.ellipse([24 * S, 22 * S, 40 * S, 42 * S], fill=PALM)
+    d.line([(32 * S, 25 * S), (32 * S, 39 * S)], fill=LEMON, width=3 * S)  # a "1"
 
 
 def fist(d):

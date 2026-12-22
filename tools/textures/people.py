@@ -71,8 +71,8 @@ def dead(name, shirt, hair, skin, cap):
 
 
 person("player", (30, 160, 90), (40, 30, 20), cap=(220, 60, 40))
-person("person_1", (60, 90, 200), (50, 35, 20))
-person("person_2", (200, 70, 140), (230, 200, 90), skin=(245, 210, 180))
-person("person_3", (240, 160, 40), (20, 20, 20), skin=(150, 100, 70))
-person("person_4", (120, 120, 120), (110, 60, 30), skin=(200, 150, 110))
-person("person_5", (150, 50, 50), (200, 200, 200), skin=(235, 195, 160))
+person("person_1", TURQUOISE, (50, 35, 20))
+person("person_2", NEON_PINK, (230, 200, 90), skin=(245, 210, 180))
+person("person_3", YELLOW, (20, 20, 20), skin=(150, 100, 70))
+person("person_4", WHITE, (110, 60, 30), skin=(200, 150, 110))
+person("person_5", PURPLE, (200, 200, 200), skin=(235, 195, 160))

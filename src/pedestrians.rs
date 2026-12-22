@@ -91,7 +91,8 @@ const DEATH_SEEN: f32 = 4.0;
 /// Turns tried, in order, when running away is blocked: straight away first, then wider and
 /// wider to either side, so runners slide along walls and around cars instead of freezing.
 const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
-const PEDESTRIAN_SPRITES: [&str; 5] = ["person_1", "person_2", "person_3", "person_4", "person_5"];
+const PEDESTRIAN_SPRITES: [&str; 9] =
+    ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
 /// The sprites, and where on the start level people may walk; `keep_crowd` puts them there.
 fn spawn_pedestrians(

@@ -3,29 +3,35 @@ from _base import *  # noqa: F401,F403
 
 # --- tiles (T x T, no supersampling so they stay seamless) ---
 
-grass = noise_tile((76, 140, 60, 255), 22, 8000)
+grass = noise_tile((72, 172, 104, 255), 8, 8000)
 px = grass.load()
 for _ in range(400):  # blades
     x, y = random.randrange(T), random.randrange(T)
-    px[x, y] = px[x, (y + 1) % T] = (52, 110, 42, 255)
+    px[x, y] = px[x, (y + 1) % T] = (40, 136, 90, 255)
+tuft = random.Random(80)
+for _ in range(26):  # tufts of 4 px, for the 8-bit look
+    x, y = tuft.randrange(1, 31) * 4, tuft.randrange(1, 31) * 4
+    for dx, dy in ((0, 0), (4, -4), (-4, -4))[: tuft.randint(1, 3)]:
+        ImageDraw.Draw(grass).rectangle([x + dx, y + dy, x + dx + 3, y + dy + 3], fill=GRASS if dx else LEAF)
 grass.save(OUT / "grass.png")
 
-water = noise_tile((48, 110, 180, 255), 10, 4000)
+water = noise_tile(TURQUOISE + (255,), 6, 4000)
 d = ImageDraw.Draw(water)
 for _ in range(14):  # wave highlights, wrap horizontally
     x, y = random.randrange(T), random.randrange(T)
     for o in (0, -T):
-        d.line([(x + o, y), (x + o + 10, y)], fill=(130, 180, 230, 255), width=2)
+        x, y = x // 4 * 4, y // 4 * 4
+        d.rectangle([x + o, y, x + o + 15, y + 3], fill=AQUA if _ % 3 == 0 else (60, 204, 212))
 water.save(OUT / "water.png")
 
-sidewalk = noise_tile((170, 168, 160, 255), 12, 4000)
+sidewalk = noise_tile(PAVING + (255,), 6, 4000)
 d = ImageDraw.Draw(sidewalk)
 for i in range(0, T, 32):  # 32px slabs; seam on top/left edge only so tiling stays even
-    d.line([(0, i), (T - 1, i)], fill=(130, 128, 122, 255))
-    d.line([(i, 0), (i, T - 1)], fill=(130, 128, 122, 255))
+    d.line([(0, i), (T - 1, i)], fill=(150, 130, 144, 255), width=2)
+    d.line([(i, 0), (i, T - 1)], fill=(150, 130, 144, 255), width=2)
 sidewalk.save(OUT / "sidewalk.png")
 
-road = noise_tile((62, 62, 66, 255), 10, 5000)
+road = noise_tile(ASPHALT + (255,), 6, 5000)
 road.save(OUT / "road.png")
 
 # road autotiles: road_<dirs>.png, dirs = which edges connect (n,e,s,w).
@@ -47,7 +53,7 @@ def road_tile(conn):
             if inside(x, y):
                 curb = any(0 <= x + dx * k < T and 0 <= y + dy * k < T and not inside(x + dx * k, y + dy * k)
                            for dx, dy in DIRS.values() for k in (1, 2))
-                tp[x, y] = (200, 198, 190, 255) if curb else rp[x, y]
+                tp[x, y] = CREAM + (255,) if curb else rp[x, y]
     if len(conn) <= 2:
         for k in conn:  # dashes 8 on / 8 off from centre to edge; T % 16 == 0 keeps them aligned across tiles
             dx, dy = DIRS[k]
@@ -55,8 +61,8 @@ def road_tile(conn):
                 if i % 16 < 8:
                     x = C + dx * i - (dx < 0)
                     y = C + dy * i - (dy < 0)
-                    for w in (-1, 0):
-                        tp[x + (w if dy else 0), y + (w if dx else 0)] = LINE
+                    for w in (-1, 0):  # yellow, as on American roads
+                        tp[x + (w if dy else 0), y + (w if dx else 0)] = YELLOW + (255,)
     return tile
 
 
@@ -66,7 +72,8 @@ for mask in range(1, 16):
 
 cross = road_tile("ns")  # zebra crossing on a north-south road (pedestrians walk east-west)
 d = ImageDraw.Draw(cross)
-for x in range(LO + 6, HI - 6, 14):
+cross.paste(road.crop((40, C - 24, 88, C + 24)), (40, C - 24))  # no centre line under it
+for x in range(LO + 4, HI - 4, 16):
     d.rectangle([x, C - 20, x + 7, C + 19], fill=LINE)
 cross.save(OUT / "crosswalk_ns.png")
 cross.rotate(90).save(OUT / "crosswalk_ew.png")

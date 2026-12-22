@@ -9,11 +9,11 @@ rng = random.Random(1313)  # own stream: doesn't shift any other group's images
 
 # the looks from people.py: name, shirt, hair, skin
 LOOKS = [
-    ("person_1", (60, 90, 200), (50, 35, 20), (230, 190, 150)),
-    ("person_2", (200, 70, 140), (230, 200, 90), (245, 210, 180)),
-    ("person_3", (240, 160, 40), (20, 20, 20), (150, 100, 70)),
-    ("person_4", (120, 120, 120), (110, 60, 30), (200, 150, 110)),
-    ("person_5", (150, 50, 50), (200, 200, 200), (235, 195, 160)),
+    ("person_1", TURQUOISE, (50, 35, 20), (230, 190, 150)),
+    ("person_2", NEON_PINK, (230, 200, 90), (245, 210, 180)),
+    ("person_3", YELLOW, (20, 20, 20), (150, 100, 70)),
+    ("person_4", WHITE, (110, 60, 30), (200, 150, 110)),
+    ("person_5", PURPLE, (200, 200, 200), (235, 195, 160)),
 ]
 TROUSERS, SHOES = (50, 50, 70), (35, 30, 30)
 BRUISE = (110, 60, 120, 200)
