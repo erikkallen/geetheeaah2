@@ -32,7 +32,6 @@ The code is split so features can be built in parallel without editing each othe
 Update this list when you start or finish something; one owner per file.
 
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
-- `feat/traffic-density`: `traffic.rs`, `sim_area.rs`.
 - `fix/slide-around`: `common.rs` collision helpers, `player.rs`, the walking in `pedestrians.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
@@ -44,6 +43,7 @@ Update this list when you start or finish something; one owner per file.
 2. Systems working together (chases, busted, traffic moving, crashes): a headless test in `cargo test`, using a Bevy `App` with `MinimalPlugins`, only the plugins needed, a tiny map built in code, a fixed timestep and `app.update()` in a loop. No window, GPU or asset loading. Each test well under a second.
 3. A real scenario (`tools/scenario.sh`) only for what needs the screen: textures, the 8-bit look, HUD/UI with a screenshot, things being drawn, plus `smoke`. A few seconds of game time at most; start from the state you want to check (e.g. stamina nearly empty), never wait for it to build up.
 
+- Don't use `git stash`: stashes are shared by every worktree, so another agent's pop can take yours. Commit work in progress on your branch instead.
 - Work in your own git worktree on a branch `<type>/<short-name>` (for example `feat/shooting`, `fix/traffic-lanes`); worktree directory = branch name.
 - Merge into `main` in small pieces and rebase often; shared-file changes first and on their own.
 - Before you merge: `cargo build` without warnings, `cargo test`, and `tools/scenario.sh smoke` must PASS (`tools/scenario.sh all` runs the screen scenarios, under a minute together).
