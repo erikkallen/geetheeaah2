@@ -59,23 +59,19 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
 - No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
 - Sim area: cars on a long road with no junction before the edge, and panicking pedestrians, can still leave the area and freeze there; perf scenarios should log `SimArea.active`.
-- Not yet seen on screen: the new traffic AI, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
+- Not yet seen on screen: the new traffic AI, walking by direction, drive-align feel (`align` 1.0 per cell, 25 degrees) and lamp posts. Police switching `CarAi` on and off with the wanted level has no test.
 - Shops: BUSTED still sends you to the start spot; clothes step to the next colour instead of a picker; menus and sign size not yet checked on screen.
-- Builds are slow (about a minute after one change, minutes under load): debug info on, default linker, Bevy linked statically. Try `debug = "line-tables-only"`, lld, and `bevy/dynamic_linking` for dev.
 - The editor tile palette shows 256 slots, mostly empty magenta.
 - 8-bit beige gravel looks grey-green (no beige in the palette).
-- Missions: a cop killed by anyone counts; a delivered car stays in the garage; mission unlocks are stored but nothing reads them yet.
+- Missions: a cop killed by anyone counts; a delivered car stays in the garage.
 - Pedestrians (fixed 40) are spread thin over the whole map now.
 - Fences and bridge railings don't block: you can drive off a bridge into the water.
 - The mainland has no garages or shops yet.
 - `find_bay` scans every bay on the map; `run_over` and the officer loop are still full scans (not hot spots yet).
 - The player's name (`PlayerLook.name`) is not shown anywhere yet. Keys typed into the name on the character screen also reach the game (a Space jumps once after it closes).
-- `busted` failed once under load (not busted in 40 s); passed on rerun.
-- Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so `pickups-map` does not check it.
-- `traffic-long` can exceed `tools/scenario.sh`'s 300 s limit when the machine is busy.
+- Pills are not on the island map yet (`sprite: "pill"`, size 0.2), and the pill is not a `PickupKind`, so the map pickup check does not cover it.
 - Player deaths don't scare pedestrians: `Died` carries no position.
 - gen_map.py: phone booths go on the door side of a block, not the opposite side its comment says (`OPPOSITE[d]`).
-- The 8-bit set must be regenerated (`python3 tools/gen_textures.py --8bit`) after any texture or atlas change; brick walls lose their brick pattern in 8-bit.
-- Adding textures: `gen_textures.py --8bit` re-derives the palette from all textures, so every 8-bit file changes; pixelate only new images with the existing palette, or regenerate everything on purpose.
