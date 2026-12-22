@@ -970,14 +970,14 @@ mod app_tests {
         game.frames(1);
         assert!(game.guidance().target.is_some_and(|t| t.distance(cop_at) < 0.01), "the arrow at the officer");
         let player = game.player;
-        game.world().write_message(Died { entity: ped, source: Some(player) });
+        game.world().write_message(Died { entity: ped, source: Some(player), at: Vec3::ZERO });
         game.frames(2);
         assert_eq!(game.step(), Some(1), "a pedestrian isn't a cop");
-        game.world().write_message(Died { entity: cop, source: Some(car) });
+        game.world().write_message(Died { entity: cop, source: Some(car), at: Vec3::ZERO });
         game.frames(2);
         assert_eq!(game.step(), Some(1), "someone else killed the cop");
         let cop = game.world().spawn((Pedestrian { pos: cop_at, heading: 0.0, turn_in: 1.0, look: 0 }, crate::police::test_officer(car))).id();
-        game.world().write_message(Died { entity: cop, source: Some(player) });
+        game.world().write_message(Died { entity: cop, source: Some(player), at: Vec3::ZERO });
         game.world().resource_mut::<Wanted>().level = 2;
         game.frames(2);
         assert_eq!((game.step(), game.guidance().objective.as_str()), (Some(2), "Lose the police"));
@@ -1012,7 +1012,7 @@ mod app_tests {
         game.answer(KeyCode::Enter);
         assert_eq!(game.step(), Some(1));
         let player = game.player;
-        game.world().write_message(Died { entity: player, source: None });
+        game.world().write_message(Died { entity: player, source: None, at: Vec3::ZERO });
         game.frames(2);
         assert_eq!(game.banner(), Some((false, "WASTED".into())));
         // again; BUSTED

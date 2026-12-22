@@ -753,7 +753,8 @@ fn sync_objects(
         commands.entity(e).despawn();
     }
     for (i, o) in map.map.objects.iter().enumerate() {
-        if view.hide_above.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) {
+        // size 0: a barrier post (gen_map.py), only its circle counts, nothing to draw
+        if view.hide_above.is_some_and(|max| (o.pos[1] - 0.01).floor() as i32 > max) || o.size == [0.0, 0.0] {
             continue;
         }
         let mat = mats
