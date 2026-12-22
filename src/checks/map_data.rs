@@ -347,6 +347,29 @@ fn parked_cars_stand_in_bays_off_the_road() {
         .filter(|&i| (0..bays.len()).any(|j| i != j && bays[i].overlaps(&bays[j])))
         .count();
     assert_eq!(overlapping, 0, "overlapping bays");
+    // the police station: police cars in the two bays in front of it, and on foot from its desk
+    // out of the door to the middle of the city (ground that isn't water, no wall on it)
+    let (desk, out) = crate::police::station(map).expect("a police station");
+    let road = (desk + out * 3.0).xz();
+    let cops = parked
+        .iter()
+        .filter(|c| c.sprite == "police_car" && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
+        .count();
+    assert_eq!(cops, 2, "police cars in the bays in front of the station at {desk}");
+    let open = |c: IVec2| {
+        map.blocks.get(&[c.x, 0, c.y]).is_some_and(|b| b.surface != Surface::Water)
+            && !map.blocks.contains_key(&[c.x, 1, c.y])
+    };
+    let start = desk.xz().floor().as_ivec2();
+    let (mut seen, mut todo) = (HashSet::from([start]), vec![start]);
+    while let Some(c) = todo.pop() {
+        for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+            if open(c + d) && seen.insert(c + d) {
+                todo.push(c + d);
+            }
+        }
+    }
+    assert!(seen.contains(&IVec2::new(24, 24)), "can't walk from the police station's desk to the middle of the city");
 }
 
 /// Tile indices from `ATLAS` in tools/gen_map.py (its order is the atlas's: append only).

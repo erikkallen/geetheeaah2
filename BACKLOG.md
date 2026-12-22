@@ -8,12 +8,22 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/skids-and-tracks` (after `feat/car-anatomy`, which owns `vehicles.rs` and adds the wheel positions; a new `tracks.rs`): proper handbrake skids, and tyre marks.
+  - Handbrake (Space, `HANDBRAKE_KEY`; it exists: it lowers grip to `handbrake_grip`): make it a real skid that you can steer: the back wheels lock and slide out, the car slows, and you can swing it round a corner. Drive-align must not work against it: no aligning while the handbrake is held or while the car slides sideways. Tune after the speed halving, so a skid is fun at the new speeds; numbers per vehicle in the defs.
+  - Tyre marks: when a wheel slides sideways past a threshold (sharp corner, handbrake skid, hard braking), dark marks are left on the road under the wheels (positions from the car-anatomy wheel parts), as short segments that fade away after a while (e.g. 20 s; in the defs). Only on road, sidewalk and other hard ground; none on grass or water. Cap the number of marks (oldest go first) so long drifts cost nothing.
+  - Works for every car, AI traffic too (they rarely slide); marks in the 8-bit look as well.
+  - Tests: headless, within the test budget: a handbrake turn rotates the car further than a normal turn at the same speed; skidding leaves marks under the rear wheels, driving straight leaves none; marks fade and disappear; the cap holds.
 - `feat/day-night` (after `feat/car-anatomy`): a day and night cycle: the sun moves and its light dims and colours, street lights and building windows light up at night, car headlights and tail lights come on, the HUD shows the time. Cycle length in the defs; a key or editor option to set the time.
 
 
 
 ## In progress
 
+- `feat/police-station` (`tools/gen_map.py`, `assets/map.ron`, `tiles.png`, `shops.rs` for BUSTED, `police.rs` for dispatch): a police station in the city: its own building look (a blue-and-white front with a sign, 8-bit too), parking bays with police cars in front, a door.
+  - BUSTED wakes you outside the police station instead of at the hospital (shops.rs `wake_at_hospital` handles `Busted` today; move that to the station).
+  - Patrol cars and officers set out from the station when they are dispatched near it, and patrols that lose you drive back towards it (keep this simple; sim_area still decides what is simulated).
+  - Walking in while wanted is a bad idea: officers there see you. Optionally a desk menu to pay off one star for money (like a bribe); keep it to a small menu if done.
+  - A map-data test that the station exists, is reachable and has its bays; headless tests for BUSTED waking you there.
 - `feat/car-anatomy` (`vehicles.rs`, `alarms.rs`, `defs.rs`, `assets/defs/vehicles.json` and the other vehicle defs, `tools/textures/cars.py`): every vehicle def describes where its parts are on its sprite, and the game uses it.
   - Lights: headlights, tail lights and indicators (and roof lights for police cars and ambulances), as positions relative to the car (length and width), read from where `tools/textures/*.py` draws them (ideally the texture generator writes or checks them, so sprite and defs can't drift apart).
   - Wheels: front and rear axle positions and track width, replacing or deriving `wheelbase`, so the car turns around the right point (rear-axle steering pivots on the real rear axle).
