@@ -9,7 +9,7 @@
 use crate::common::{Car, Dead, Driving, Health, InPlay, PERSON_RADIUS, Pedestrian, Player, Rng, Sinking, Weapon, forward, right};
 use crate::defs::Defs;
 use crate::editor::MapRes;
-use crate::events::{Crime, CrimeKind, Damage, ShotFired};
+use crate::events::{Crime, CrimeKind, Damage, Died, ShotFired};
 use crate::map::{Map, raycast};
 use crate::schedule::Stage;
 use crate::sprite;
@@ -21,7 +21,7 @@ impl Plugin for WeaponsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_effects)
             .add_systems(Update, fire.in_set(Stage::Combat))
-            .add_systems(Update, fade.in_set(Stage::Effects));
+            .add_systems(Update, (fade, drop_on_death).in_set(Stage::Effects));
     }
 }
 
@@ -174,6 +174,15 @@ fn fire(
         }
         let mid = hand2 + dir * end / 2.0;
         spawn_fade(&mut commands, &fx.tracer, sprite::transform(Vec3::new(mid.x, hand.y, mid.y), heading, 0.0), TRACER_WIDTH, end, TRACER_TIME);
+    }
+}
+
+/// WASTED: the player respawns without a gun (player.rs sends `Died`).
+fn drop_on_death(mut commands: Commands, mut deaths: MessageReader<Died>, players: Query<(), (With<Player>, With<Weapon>)>) {
+    for d in deaths.read() {
+        if players.contains(d.entity) {
+            commands.entity(d.entity).remove::<Weapon>();
+        }
     }
 }
 
