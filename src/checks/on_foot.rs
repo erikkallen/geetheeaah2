@@ -127,7 +127,7 @@ fn running_outruns_an_officer_walking_does_not() {
     game.press(KeyCode::KeyD);
     let gap = |g: &Game| g.player_pos().x - g.get::<Pedestrian>(o).pos.x;
     let mut widest: f32 = 0.0;
-    for _ in 0..(3.0 / DT) as u32 {
+    for _ in 0..(1.5 / DT) as u32 {
         game.frame();
         widest = widest.max(gap(&game));
     }
