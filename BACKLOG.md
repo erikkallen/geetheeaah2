@@ -8,13 +8,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/tutorial-hints` (new `hints.rs`, its own defs/text file): short hints that explain the keys and rules the first time something happens, then never again.
-  - A small hint box (bottom of the screen, a few seconds, or until a key is pressed) with the text and the keys, e.g. "Taxi: press C to start taxi duty. Stop next to a waving person to pick them up."
-  - First times to cover (at least): play starts (walk WASD/arrows, run Shift, jump Space, E to get into a car); first car (drive, brake, E to get out); first taxi (C, fares); first ambulance (later: its duty key); first gun picked up (fire, weapon bar 1-9, Z/X, mouse wheel); first wanted star (cops must see you, unseen crimes draw patrols, how stars drop); first BUSTED (you lose your weapon and stars, wake up at the hospital); first WASTED (hospital, the fee); first phone ringing (walk up to answer); first shop or garage sign (Up/Down, Enter, Esc); first time stamina runs out; first car alarm.
-  - Each hint shows once; which ones were seen is kept in a small file in the user's data folder (so not again next time you play), with a way to reset (e.g. an option or deleting the file). Scenarios and tests never show hints unless they ask to.
-  - Hint texts live in a data file, so they are easy to change; key names come from the same constants the code uses, so a hint can't name the wrong key.
-  - Hints never pause play or block input (except they may be closed with a key).
-  - Tests: headless, within the test budget: a first-time event shows its hint once; a second time shows nothing; a seen-list on disk suppresses it; hints are off in tests by default.
 - `feat/ambulance-mission` (after `feat/lua-missions` and `feat/ambulances`): an ambulance side mission, written as a Lua mission script.
   - In an ambulance (stolen or your own), a key starts and stops duty, like taxi duty (C); the objective line and arrow guide you.
   - An injured person lies somewhere nearby (alive, not a body): drive there, stop beside them, they are loaded; take them to the hospital (shops.rs knows it) before the timer runs out. Rough driving (crashes) costs time or hurts the patient.
@@ -26,6 +19,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- `feat/tutorial-hints` (new `hints.rs`, its own defs/text file): short hints that explain the keys and rules the first time something happens, then never again.
+  - A small hint box (bottom of the screen, a few seconds, or until a key is pressed) with the text and the keys, e.g. "Taxi: press C to start taxi duty. Stop next to a waving person to pick them up."
+  - First times to cover (at least): play starts (walk WASD/arrows, run Shift, jump Space, E to get into a car); first car (drive, brake, E to get out); first taxi (C, fares); first ambulance (later: its duty key); first gun picked up (fire, weapon bar 1-9, Z/X, mouse wheel); first wanted star (cops must see you, unseen crimes draw patrols, how stars drop); first BUSTED (you lose your weapon and stars, wake up at the hospital); first WASTED (hospital, the fee); first phone ringing (walk up to answer); first shop or garage sign (Up/Down, Enter, Esc); first time stamina runs out; first car alarm.
+  - Each hint shows once; which ones were seen is kept in a small file in the user's data folder (so not again next time you play), with a way to reset (e.g. an option or deleting the file). Scenarios and tests never show hints unless they ask to.
+  - Hint texts live in a data file, so they are easy to change; key names come from the same constants the code uses, so a hint can't name the wrong key.
+  - Hints never pause play or block input (except they may be closed with a key).
+  - Tests: headless, within the test budget: a first-time event shows its hint once; a second time shows nothing; a seen-list on disk suppresses it; hints are off in tests by default.
 - `feat/lua-missions` (after `fix/mission-gaps`, which also changes `missions.rs`): missions as Luau scripts through the `mlua` crate (feature `luau`, built from source), instead of fixed step kinds in JSON.
   - A mission is a script in `assets/missions/*.luau` that reads top to bottom; waiting is a coroutine (`wait_until(...)`, `wait_steal(...)`, `wait_deliver(...)`), resumed by the game each frame.
   - Game functions for scripts: dialog, objective line and arrow target, goto, steal, deliver, kill, lose wanted, timers, reward, unlock, player name, nearest garage/phone, spawn a car or person. Sandboxed: scripts reach only these.
@@ -38,15 +38,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - One ambulance can collect several bodies close together. A body nobody collects (none can reach it, or it is far from the player) fades away after a while anyway (say 60 s; in the defs).
   - The player can steal an ambulance (like any car). Police and mission targets are left alone.
   - Tests: headless, within the test budget: an ambulance arrives and the body is gone; an unreachable body fades out.
-- `feat/car-alarms` (`player.rs`, a new `alarms.rs`, its own defs file): stealing a car doesn't always make you wanted. Today every time you get into a car sends `CrimeKind::CarTheft` (player.rs, near line 346), even for a car you stole before.
-  - Parked cars: when you break in, there's a chance (in the defs, e.g. 30%) the car alarm goes off: the car flashes its lights (and a sound once there is audio) for a while. Only an alarm is a crime, and like other crimes it only raises the wanted level when a cop sees it (police.rs `witnessed`). No alarm, or no cop seeing it: no wanted level.
-  - Only the first steal counts: a car you have stolen before (a `Stolen` marker) never sends a crime when you get back in, alarm or not.
-  - Every crime (car alarm, carjacking, assault, murder, shooting) only counts when a cop sees it, also when you are already wanted. Today, once wanted, every crime counts even unseen and is reported where it happened (police.rs); drop that.
-  - Unseen crimes do draw the police: the nearest patrol car (and officers on foot nearby) heads for the crime scene and looks around there for a while, so lingering near it is risky. This doesn't raise the wanted level or tell them where you are; only seeing you does.
-  - Tests: headless, within the test budget: no alarm = no crime; alarm with no cop near = not wanted; alarm seen by a cop = wanted 1; getting back into your stolen car = nothing; carjacking seen by a cop = crime, unseen = nothing (also while wanted).
 
 ## Done
 
+- `feat/car-alarms`: breaking into a parked car sets off its alarm 30% of the time (orange flashing, 12 s; `assets/defs/alarms.json`); every crime only counts when a cop sees it, also while wanted; an unseen crime sends the nearest patrol within 25 cells to search the scene for 20 s; a car you stole before is free to get back into; carjacking stays a crime when seen.
 - `fix/mission-gaps`: `HurtBy` in damage.rs names who hurt a victim (the player for their car and cars they blew up); kill steps count only the player's kills; the delivered car is taken away.
 - `fix/sim-area-cars`: cars turn round (K-turn) when every way on leaves the simulated area within a cell.
 - `test/speed`: traffic path lookup by binary search (cheaper in the game too), lane test 40 -> 16 s, map tests share one load; the test run 27,925 -> 25,488 M instructions.
@@ -97,6 +92,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Car alarms: the flashing has not been seen on screen; a cop arriving while the alarm still flashes doesn't make it count; no sound yet.
 - A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs; traffic, police and pedestrians not yet watched on the islands.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
