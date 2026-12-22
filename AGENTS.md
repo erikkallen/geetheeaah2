@@ -33,9 +33,7 @@ Update this list when you start or finish something; one owner per file.
 
 - `feat/car-alarms`: `player.rs`, `alarms.rs` (new).
 - `feat/traffic-density`: `traffic.rs`, `sim_area.rs`.
-- `feat/miami-look` (another session, started by the user): the Miami / 80s restyle: `assets/textures/`, `assets/textures_8bit/`, `assets/tiles*.png`, `tools/textures/`, `tools/gen_textures.py`; small parts of `tools/gen_map.py` (ATLAS names, CITY_WALLS/SHOPS, beach umbrellas, preview sea colour), `src/daynight.rs` (GLASS, NEON, WINDOW_TILES, the day sea colour), the `sprites` lists in `assets/defs/vehicles.json`, `PEDESTRIAN_SPRITES` in `src/pedestrians.rs`, new `assets/defs/beach.json` and `tools/textures/_palette.py`. `assets/map.ron`: whoever lands second reruns `tools/gen_map.py` (fix/island-roads is merged; feat/miami-look reruns it).
 - `fix/slide-around`: `common.rs` collision helpers, `player.rs`, the walking in `pedestrians.rs`.
-- `feat/editor-time`: `editor.rs`, the clock part of `daynight.rs`.
 - (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `character.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
