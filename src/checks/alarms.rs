@@ -83,6 +83,11 @@ fn an_alarm_no_cop_sees_is_nothing() {
         game.frames(6);
         assert!(braking(&mut game), "{key:?}: a dab is too short to see");
     }
+    // the gas while rolling backwards brakes too
+    game.seconds(0.3);
+    game.get_mut::<Car>(car).vel = Vec2::new(-1.0, 0.0);
+    game.tap(KeyCode::KeyW);
+    assert!(braking(&mut game), "no brake lights with the gas while rolling backwards");
 }
 
 /// The alarm a cop sees is one star; out and back in, the car is yours: nothing more.

@@ -212,7 +212,7 @@ fn drive(
     mut map: ResMut<MapRes>,
     driving: Res<Driving>,
     mut cars: Query<
-        (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>),
+        (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>, Option<&crate::traffic::CarAi>, Has<crate::common::Driver>),
         Without<Sinking>,
     >,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
@@ -229,7 +229,7 @@ fn drive(
     let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
-    for (e, mut c, mut t, d, police, lamps, tyres) in &mut cars {
+    for (e, mut c, mut t, d, police, lamps, tyres, ai, manned) in &mut cars {
         // far off: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
@@ -255,7 +255,11 @@ fn drive(
         }
         if let Some(mut l) = lamps {
             use crate::car_lights::Indicate;
-            let brake = handbrake || (throttle < 0.0 && speed > 0.1);
+            // an AI driver or a police crew holding the car still (waiting in a queue) keeps a foot
+            // on the brake; someone sitting in a parked car doesn't
+            let waiting = !driven && (ai.is_some() || (police && manned)) && throttle == 0.0 && speed.abs() < 0.1;
+            // the pedal against the way it rolls brakes: also the gas while rolling backwards
+            let brake = handbrake || waiting || (throttle < 0.0 && speed > 0.1) || (throttle > 0.0 && speed < -0.1);
             // indicators: steering hard into a turn
             let indicate = if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
             if l.brake != brake || l.indicate != indicate {
