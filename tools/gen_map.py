@@ -1,11 +1,12 @@
 """Pack assets/textures into the editor atlas (assets/tiles.png) and generate a sample city (assets/map.ron).
 
 Format: see src/map.rs. Keys are (x, level, z); +x is east, +z is south, image top of a top face is north.
-Usage: python3 tools/gen_map.py [preview.png]
+Usage: python3 tools/gen_map.py [preview.png [new_york_preview.png]]
 """
 import json
 import re, math, random, re, sys
 from pathlib import Path
+from types import SimpleNamespace
 from PIL import Image
 
 ROOT = Path(__file__).parent.parent
@@ -28,7 +29,11 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner",
          "wall_hospital", "wall_gunshop", "wall_clothes", "wall_police",
          "wall_deco_aqua", "wall_deco_lemon", "wall_hotel", "wall_memphis", "wall_arcade", "wall_video", "wall_diner", "wall_mural",
-         "wall_church", "wall_church_tower", "roof_church_cross", "wall_church_plain", "roof_church", "roof_church_ridge"]
+         "wall_church", "wall_church_tower", "roof_church_cross", "wall_church_plain", "roof_church", "roof_church_ridge",
+         # New York (tools/newyork.py)
+         "wall_tenement", "wall_tenement_dark", "wall_brownstone", "wall_soot", "wall_burnt", "wall_boarded", "wall_graffiti", "wall_shutters",
+         "wall_deli", "wall_liquor", "wall_pawn", "wall_peep", "wall_chapel", "wall_chapel_tower", "sidewalk_worn", "lot_rubble", "quay_stone",
+         "grass_dead", "water_harbour", "roof_ny", "roof_ny_edge", "roof_ny_corner", "roof_ny_grey", "roof_ny_grey_edge", "roof_ny_grey_corner"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -143,7 +148,7 @@ def tile(index, rot=0, flip=False):
 def ground(x, z, index, rot=0, surface=None):
     blocks[(x, 0, z)] = ([tile(index, rot)] + ["None"] * 4, "true")
     surfaces.pop((x, 0, z), None)
-    if index == IDX["water"]:
+    if index in (IDX["water"], IDX["water_harbour"]):
         surface = "Water"  # you can go in, but you drown
     if surface:
         surfaces[(x, 0, z)] = surface
@@ -1492,15 +1497,21 @@ def border_tile(roof, open_sides):
 
 assert shown({"n"}, 1, False) == {"e"} and shown({"e"}, 0, True) == {"w"} and shown({"n", "e"}, 2, True) == {"s", "e"}
 roof_tops = {tile(IDX[r]): r for r in ROOFS}
-bordered = 0
-for (x, lvl, z), (faces, collides) in list(blocks.items()):
-    if lvl == 0 or faces[0] not in roof_tops or (x, lvl + 1, z) in blocks:
-        continue
-    open_sides = {d for d, (dx, dz) in SIDES.items() if (x + dx, lvl, z + dz) not in blocks}
-    if open_sides:
-        blocks[(x, lvl, z)] = ([border_tile(roof_tops[faces[0]], open_sides)] + list(faces[1:]), collides)
-        bordered += 1
-print(f"{bordered} roof cells with a border")
+
+
+def border_roofs():
+    n = 0
+    for (x, lvl, z), (faces, collides) in list(blocks.items()):
+        if lvl == 0 or faces[0] not in roof_tops or (x, lvl + 1, z) in blocks:
+            continue
+        open_sides = {d for d, (dx, dz) in SIDES.items() if (x + dx, lvl, z + dz) not in blocks}
+        if open_sides:
+            blocks[(x, lvl, z)] = ([border_tile(roof_tops[faces[0]], open_sides)] + list(faces[1:]), collides)
+            n += 1
+    print(f"{n} roof cells with a border")
+
+
+border_roofs()
 # every wall and roof look is in use, and no roof cell open to the sky on a side is left plain
 used = {f for faces, _ in blocks.values() for f in faces}
 looks = CITY_WALLS + SHOPS + ("wall_house", "wall_house_blue", "wall_house_yellow", "wall_house_yellow_door") + tuple(ROOFS)
@@ -1614,8 +1625,8 @@ for x0, z0, side in CHURCHES:
     keep = []
     for i, (tx, ty, tz, tf) in enumerate(taken):
         gone = x0 - 0.3 < tx < x0 + 3.3 and min(rows) - 0.3 < tz < max(rows) + 1.3 or (math.floor(tx), math.floor(tz)) in {(x, front) for x in range(x0, x0 + 3)}
-        lamp = "street_light" in objects[i]
-        if gone and not lamp:
+        is_lamp = "street_light" in objects[i]
+        if gone and not is_lamp:
             assert re.search(r'sprite: "(\w+)"', objects[i])[1] not in PICKUPS | {"phone_pole", "phone_booth"}, f"in the way of the church: {objects[i]}"
         else:
             keep.append(i)
@@ -1658,21 +1669,41 @@ for sprite, x, y, z in (
     assert not near and (math.floor(x), y - 1, math.floor(z)) in blocks, f"{sprite} at {(x, y, z)}: {near or 'nothing to stand on'}"
     obj(x, z, sprite, PICKUP, angle=0.6, y=y)
 
-lines = ["(", "    blocks: {"]
-for (x, y, z), (faces, collides) in sorted(blocks.items()):
-    walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
-    shape = f"corners: {corners[(x, y, z)]}, " if (x, y, z) in corners else ""
-    lines.append(f"        ({x}, {y}, {z}): ({shape}faces: ({', '.join(faces)}), collides: {collides}{walk}),")
-lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
-# most of a map test is reading this file: leave out spaces and the objects' zeros (map.rs's defaults)
-text = "\n".join(re.sub(r", (lift|radius|trunk|angle): 0\.0+(?=[,)])", "", l) if "lift: " in l else l for l in lines)
-(ROOT / "assets/map.ron").write_text(re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":"))
+# the ferry's pier: from the road in the city's north-east corner out over the beach (src/ferry.rs,
+# tools/newyork.py). What stood there goes, but the street lights.
+FERRY_X, FERRY_Z = (37, 45), (14, 15)
+keep = [i for i, (tx, ty, tz, tf) in enumerate(taken) if "street_light" in objects[i] or not (FERRY_X[0] - 0.2 < tx < FERRY_X[1] + 1.2 and FERRY_Z[0] - 0.2 < tz < FERRY_Z[1] + 1.2)]
+objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
+for x in range(FERRY_X[0], FERRY_X[1] + 1):
+    for z in FERRY_Z:
+        ground(x, z, IDX["planks"], 1)
+for x in (FERRY_X[0] + 5, FERRY_X[1] - 1):
+    for z, turn in ((FERRY_Z[0] + 0.07, PI), (FERRY_Z[1] + 0.93, 0.0)):
+        obj(x + 0.5, z, "street_light", 0.5, angle=turn, lift=0.6, radius=0.04, trunk=0.015)
+for sprite, x, z in (("gun_pistol", 40.0, 16.5), ("ammo", 38.6, 16.6)):  # the pickups that lay there, beside it now
+    obj(x, z, sprite, PICKUP, angle=0.6)
+obj(FERRY_X[1] + 0.3, FERRY_Z[1], "ferry_dock", 0.6, angle=PI / 2, lift=0.02)
+
+
+def write_map(name):
+    lines = ["(", "    blocks: {"]
+    for (x, y, z), (faces, collides) in sorted(blocks.items()):
+        walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
+        shape = f"corners: {corners[(x, y, z)]}, " if (x, y, z) in corners else ""
+        lines.append(f"        ({x}, {y}, {z}): ({shape}faces: ({', '.join(faces)}), collides: {collides}{walk}),")
+    lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
+    # most of a map test is reading this file: leave out spaces and the objects' zeros (map.rs's defaults)
+    text = "\n".join(re.sub(r", (lift|radius|trunk|angle): 0\.0+(?=[,)])", "", l) if "lift: " in l else l for l in lines)
+    (ROOT / "assets" / name).write_text(re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":"))
+
+
+write_map("map.ron")
 print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, "
       f"{HI - LO}x{HI - LO} cells ({LO}..{HI - 1}), the city's island {N}x{N}")
 
-if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars) at 32px per cell
-    cell, off, W = 16, 2 - LO, HI - LO + 4
-    p = Image.new("RGBA", (W * cell,) * 2, (20, 170, 184, 255))  # the open sea, like the game's clear colour
+def preview(file, x0, z0, w, h):  # top-down (ground, roofs, objects, cars), 16 px per cell
+    cell = 16
+    p = Image.new("RGBA", (w * cell, h * cell), (20, 170, 184, 255))  # the open sea, like the game's clear colour
     tops = {}
     for (x, y, z), (faces, _) in blocks.items():
         if faces[0] != "None" and y >= tops.get((x, z), (-1,))[0]:
@@ -1686,8 +1717,7 @@ if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars
             im = im.transpose(Image.FLIP_LEFT_RIGHT)
         if y:  # lighten roofs a bit by height so buildings read in the preview
             im = Image.blend(im, Image.new("RGBA", im.size, (255, 255, 255, 255)), 0.06 * y)
-        p.paste(im, ((x + off) * cell, (z + off) * cell))
-    import re
+        p.paste(im, ((x - x0) * cell, (z - z0) * cell))
     for line in objects + cars:
         x, z = (float(v) for v in re.search(r"pos: \(([-\d.]+), [-\d.]+, ([-\d.]+)\)", line).groups())
         angle = float(re.search(r"angle: ([-\d.]+)", line).group(1))
@@ -1696,9 +1726,20 @@ if len(sys.argv) > 1:  # optional top-down preview (ground, roofs, objects, cars
             continue  # a barrier post: nothing to draw
         im = Image.open(TEX / f"{name}.png")
         if m := re.search(r"size: \(([\d.]+), ([\d.]+)\)", line):
-            w, l = float(m.group(1)), float(m.group(2))
+            sw, sl = float(m.group(1)), float(m.group(2))
         else:  # cars: 128 sprite px per cell
-            w, l = im.width / 128, im.height / 128
-        im = im.resize((max(1, round(w * cell)), max(1, round(l * cell)))).rotate(-math.degrees(angle), expand=True)
-        p.alpha_composite(im, (round((x + off) * cell - im.width / 2), round((z + off) * cell - im.height / 2)))
-    p.save(sys.argv[1])
+            sw, sl = im.width / 128, im.height / 128
+        im = im.resize((max(1, round(sw * cell)), max(1, round(sl * cell)))).rotate(-math.degrees(angle), expand=True)
+        p.alpha_composite(im, (round((x - x0) * cell - im.width / 2), round((z - z0) * cell - im.height / 2)))
+    p.save(file)
+
+
+if len(sys.argv) > 1:
+    preview(sys.argv[1], LO - 2, LO - 2, HI - LO + 4, HI - LO + 4)
+
+# New York last: it starts from an empty map again, with these helpers
+import newyork  # noqa: E402
+
+newyork.build(SimpleNamespace(**globals()))
+if len(sys.argv) > 2:
+    preview(sys.argv[2], 76, -83, 62, 56)

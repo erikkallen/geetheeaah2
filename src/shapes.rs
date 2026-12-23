@@ -126,6 +126,43 @@ impl Shape {
     }
 }
 
+/// The ferry (ferry.rs; newyork.py's 96x224 px, both ends the same), `size` cells, its origin at the
+/// height of the piers: a hull down into the water, an open car deck through it, a cabin down each side
+/// and a wheelhouse on one of them.
+pub fn ferry(size: [f32; 2]) -> Mesh {
+    let v = Vec3::new;
+    let mut f = Faces::new(size, 0.0);
+    (f.sheet, f.cell) = (Vec2::new(96.0, 224.0), f.size / Vec2::new(96.0, 224.0));
+    const EDGE: [(f32, f32); 8] = [(28.0, 0.0), (67.0, 0.0), (95.0, 36.0), (95.0, 187.0), (67.0, 223.0), (28.0, 223.0), (0.0, 187.0), (0.0, 36.0)];
+    const RAIL: f32 = 14.0;
+    const DECK: f32 = 3.0;
+    let middle = v(47.5, 0.0, 111.5);
+    let below = v(47.5, -500.0, 111.5);
+    // a little way in: the inner edge of the bulwark
+    let inner = |(x, y): (f32, f32)| (x + (47.5 - x) * 0.09, y + (111.5 - y) * 0.03);
+    for i in 0..8 {
+        let (a, b) = (EDGE[i], EDGE[(i + 1) % 8]);
+        let (c, d) = (inner(a), inner(b));
+        // the ends are ramps, open for cars
+        let top = if i % 4 == 0 { DECK } else { RAIL };
+        f.face(middle, [v(a.0, -20.0, a.1), v(b.0, -20.0, b.1), v(b.0, top, b.1), v(a.0, top, a.1)], None);
+        f.face(below, [v(a.0, top, a.1), v(b.0, top, b.1), v(d.0, top, d.1), v(c.0, top, c.1)], None);
+        if top > DECK {
+            let out = v(c.0 + d.0 - 47.5, DECK, c.1 + d.1 - 111.5) * 5.0;
+            f.face(out, [v(c.0, top, c.1), v(d.0, top, d.1), v(d.0, DECK, d.1), v(c.0, DECK, c.1)], Some(Vec2::new(14.0, 47.0)));
+        }
+        f.face(below, [v(47.5, DECK, 111.5), v(a.0, DECK, a.1), v(b.0, DECK, b.1), v(b.0, DECK, b.1)], None);
+    }
+    for x in [[4.0, 24.0], [72.0, 92.0]] {
+        f.block(x, [44.0, 180.0], [DECK, 44.0], None);
+    }
+    let (white, glass) = (Some(Vec2::new(6.0, 58.0)), Some(Vec2::new(40.0, 60.0)));
+    f.block([5.0, 23.0], [98.0, 126.0], [44.0, 54.0], glass); // the wheelhouse: windows all round
+    f.block([4.0, 24.0], [96.0, 128.0], [54.0, 58.0], white);
+    f.disc(Vec2::new(82.0, 112.0), Vec2::new(7.0, 9.0), [44.0, 66.0], 0.9, 10); // the funnel
+    f.mesh()
+}
+
 /// How far above the ground a person's origin is (their `sprite::transform` lift).
 pub const PERSON_LIFT: f32 = 0.03;
 /// Height of a person's hips above their own feet, standing.
@@ -323,6 +360,38 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             image(128.0, 128.0);
             f.disc(mid, v(59.0, 59.0), [0.0, 13.0], 0.9, 8);
         }
+        "trash_bags" => {
+            image(128.0, 128.0);
+            for (x, y, r) in [(38.0, 70.0, 30.0), (84.0, 44.0, 28.0), (84.0, 96.0, 32.0)] {
+                f.disc(v(x, y), v(r, r), [0.0, 13.0], 0.5, 8);
+            }
+        }
+        "burn_barrel" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(51.0, 51.0), [0.0, 16.0], 1.0, 12);
+        }
+        "crates" => {
+            image(128.0, 96.0);
+            f.block([4.0, 40.0], [8.0, 72.0], [0.0, 13.0], None);
+            f.block([52.0, 88.0], [20.0, 84.0], [0.0, 9.0], None);
+            f.block([92.0, 124.0], [4.0, 68.0], [0.0, 17.0], None);
+        }
+        "subway_entrance" => {
+            image(96.0, 192.0);
+            f.layers(0.5, 0.5, 1); // the steps, dark towards the bottom
+            for x in [[0.0, 8.0], [88.0, 96.0]] {
+                f.block(x, [0.0, 192.0], [0.0, 14.0], None);
+            }
+            f.block([8.0, 88.0], [0.0, 8.0], [0.0, 14.0], None);
+            for x in [4.0, 92.0] {
+                f.disc(v(x, 180.0), v(4.0, 4.0), [14.0, 28.0], 1.0, 8); // the green lamps
+            }
+        }
+        "wreck_car" => {
+            image(32.0, 64.0);
+            f.hull(1.0, &[(1.0, 11.0, 7.0), (16.0, 12.0, 11.0), (51.0, 12.0, 11.0), (63.0, 11.0, 7.0)]);
+            f.block([7.0, 25.0], [22.0, 46.0], [11.0, 18.0], None);
+        }
         "trash_can" => {
             image(128.0, 128.0);
             f.disc(mid, v(59.0, 59.0), [0.0, 14.0], 0.95, 10);
@@ -377,6 +446,10 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             f.disc(mid, v(58.0, 58.0), [top - 6.0, top + 12.0], 0.6, 8);
             f.disc(mid, v(38.0, 38.0), [top + 10.0, top + 30.0], 0.1, 8);
         }
+        "tree_bare" => {
+            image(128.0, 128.0);
+            f.layers(top - 9.0, top + 7.0, 5);
+        }
         "umbrella_pink" | "umbrella_cyan" => {
             image(64.0, 64.0);
             f.disc(v(32.0, 32.0), v(30.0, 30.0), [top - 7.0, top + 4.0], 0.08, 8);
@@ -423,6 +496,10 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             image(128.0, 128.0);
             f.block([60.0, 68.0], [60.0, 68.0], [0.0, top - 2.0], None); // the post
             f.layers(top - 2.0, top + 2.0, 4);
+        }
+        "fence_chain" => {
+            image(128.0, 16.0);
+            f.layers(0.5, 24.0, 9);
         }
         "fence" => {
             image(128.0, 16.0);

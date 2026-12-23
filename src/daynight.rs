@@ -203,13 +203,34 @@ fn lights(tod: Res<TimeOfDay>, mut lights: ResMut<LightsOn>) {
 }
 
 /// Sun, ambient light and sea for the time of day (also in the editor).
+impl Light {
+    /// Under New York's grey sky, `g` (0..1) of it: a weaker, colder sun, and a dirty sea.
+    fn gloomy(self, g: f32) -> Light {
+        let mix = |a: f32, b: f32| a + (b - a) * g;
+        let grey = |c: [f32; 3], tint: [f32; 3]| {
+            let y = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+            [0, 1, 2].map(|i| mix(c[i], (0.35 * c[i] + 0.65 * y) * tint[i]))
+        };
+        Light {
+            sun: self.sun * mix(1.0, 0.5),
+            sun_colour: grey(self.sun_colour, [0.92, 0.97, 1.05]),
+            ambient: self.ambient * mix(1.0, 0.85),
+            ambient_colour: grey(self.ambient_colour, [0.92, 0.97, 1.06]),
+            // the harbour's own colour (water_harbour.png), as light as the sea was
+            sea: grey(self.sea, [0.42, 0.40, 0.50]),
+            ..self
+        }
+    }
+}
+
 fn apply(
     tod: Res<TimeOfDay>,
+    gloom: Option<Res<crate::newyork::Gloom>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     ambient: Option<ResMut<GlobalAmbientLight>>,
     clear: Option<ResMut<ClearColor>>,
 ) {
-    let l = light_at(tod.hours);
+    let l = light_at(tod.hours).gloomy(gloom.map_or(0.0, |g| g.0));
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     for (mut light, mut t) in &mut sun {
         light.illuminance = l.sun;

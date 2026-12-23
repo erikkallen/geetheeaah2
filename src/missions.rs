@@ -27,7 +27,7 @@ use crate::editor::MapRes;
 use crate::events::{Busted, Died};
 use crate::garage::CarUpgrades;
 use crate::guards::{self, Aboard, Guard, Role};
-use crate::map::{CarSpawn, Surface};
+use crate::map::{CarSpawn, Map, Surface};
 use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::script::{Resumed, Scripts};
@@ -1233,8 +1233,9 @@ impl Ctx<'_, '_> {
                 none()
             }
             "hospital" => {
+                let here = self.at();
                 let map = &self.map.map;
-                let at = self.shops.as_ref().and_then(|s| s.hospital(map)).map(|(at, _)| road_near(map, at, 4).unwrap_or(at));
+                let at = self.shops.as_ref().and_then(|s| s.hospital(map, here)).map(|(at, _)| road_near(map, at, 4).unwrap_or(at));
                 ret(at.map(vector).into_lua(lua)?)
             }
             "spawn_patient" => {
@@ -1367,7 +1368,7 @@ impl Ctx<'_, '_> {
 
     /// The map's garage cells, at the height a car stands on them.
     fn garages(&self) -> Vec<Vec3> {
-        self.map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect()
+        garages_on_this_side(&self.map.map, self.at())
     }
 
     /// The mission's car's crashes so far.
@@ -1442,6 +1443,13 @@ impl Ctx<'_, '_> {
     }
 }
 
+
+/// The garages of the city or of New York, whichever `at` is in: none across the sea.
+pub fn garages_on_this_side(map: &Map, at: Vec3) -> Vec<Vec3> {
+    let side = crate::newyork::there(at.x, at.z);
+    let garages = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5));
+    garages.filter(|g| crate::newyork::there(g.x, g.z) == side).collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -1781,7 +1789,7 @@ mod app_tests {
     #[test]
     fn the_intro_call() {
         let mut game = Game::new(0, &[]);
-        assert_eq!(game.missions().chains[0], Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into()] });
+        assert_eq!(game.missions().chains[0], Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into(), "jake_4_ferry".into()] });
         assert_eq!(game.missions().chains[1].name, "lola");
         // the one phone on this map is everyone's; a phone rings for one mission at a time
         assert_eq!(game.guidance().calls, [Call { chain: 0, phone: 0, at: Vec3::new(5.5, 1.0, 5.5) }]);
@@ -1886,7 +1894,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 4000));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting(), [(1, 0), (2, 0), (3, 0)], "Jake's chain is done, the others ring");
+        assert_eq!(game.missions().waiting(), [(0, 3), (1, 0), (2, 0), (3, 0)], "Jake's next one waits, and the others'");
     }
 
     #[test]

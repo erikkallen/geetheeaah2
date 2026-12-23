@@ -350,7 +350,7 @@ fn parked_cars_stand_in_bays_off_the_road() {
     assert_eq!(overlapping, 0, "overlapping bays");
     // the police station: police cars in the two bays in front of it, and on foot from its desk
     // out of the door to the middle of the city (ground that isn't water, no wall on it)
-    let (desk, out) = crate::police::station(map).expect("a police station");
+    let (desk, out) = crate::police::station(map, Vec3::ZERO).expect("a police station");
     let road = (desk + out * 3.0).xz();
     let cops = parked
         .iter()
@@ -370,7 +370,7 @@ fn parked_cars_stand_in_bays_off_the_road() {
 }
 
 /// The cells you can walk to from `at`, on ground level: ground that isn't water, no wall on it.
-fn on_foot_from(map: &Map, at: Vec3) -> HashSet<IVec2> {
+pub fn on_foot_from(map: &Map, at: Vec3) -> HashSet<IVec2> {
     let open = |c: IVec2| {
         map.blocks
             .get(&[c.x, 0, c.y])
@@ -558,6 +558,7 @@ fn crossings_sit_on_straight_roads_turned_to_match() {
 fn every_road_can_be_reached_from_the_city() {
     vinces_places_are_on_the_map(); // here because this test has room in the budget
     let map = &*MAP;
+    the_ferry_can_leave(map);
     let start = IVec3::new(24, 0, 24);
     assert!(map.is_road(start), "no road in the middle of the city");
     let (mut seen, mut todo) = (HashSet::from([start]), vec![start]);
@@ -1040,4 +1041,25 @@ fn ramonas_places_are_on_the_map() {
         let p = park + Vec3::new(x, 0.0, z);
         assert!(crate::guards::free_spot(map, p).distance(p) < 0.6, "nobody can stand near {p}");
     }
+}
+
+/// The city's end of the ferry's way (New York's is in checks/ferry.rs), and its pier on foot.
+fn the_ferry_can_leave(map: &Map) {
+    let [pier] = crate::ferry::docks(map)[..] else {
+        panic!("one pier")
+    };
+    assert!(
+        on_foot_from(map, pier.sign - Vec3::new(pier.out.x, 0.0, pier.out.y))
+            .contains(&IVec2::new(24, 24)),
+        "no way to the pier from the city"
+    );
+    let ny = crate::ferry::Dock {
+        sign: Vec3::new(85.7, 1.0, -45.0),
+        out: Vec2::NEG_X,
+    };
+    super::ferry::clear(&crate::ferry::course(pier, ny), |p| {
+        map.blocks
+            .get(&[p.x.floor() as i32, 0, p.y.floor() as i32])
+            .is_none_or(|b| b.surface == Surface::Water)
+    });
 }

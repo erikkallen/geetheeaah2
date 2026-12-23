@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 17] = [
+const SCENARIOS: [&str; 18] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -75,6 +75,9 @@ const SCENARIOS: [&str; 17] = [
     // every kind of vehicle and regular car in 3D, one dented, one on fire and three
     // burnt out, from the height of a car standing still (screenshot)
     "cars-3d",
+    // New York: the ferry at its pier, half way and a street at noon (target/scenario-newyork-pier.png,
+    // -crossing.png, -street.png), then a street at 22:00 (screenshot)
+    "newyork",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -173,6 +176,7 @@ impl Plugin for ScenarioPlugin {
                     arrows.run_if(is("arrows")),
                     brake_lights.run_if(is("brake-lights")),
                     cars_3d.run_if(is("cars-3d")),
+                    newyork.run_if(is("newyork")),
                     wrap_up,
                 )
                     .chain()
@@ -195,6 +199,64 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
 /// The verdict's screenshot: 0 none yet, 1 saved (`save_to_disk` writes it first), 2 black
 /// or one colour (nothing drawn yet: shaders still compiling), take another.
 static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Where `newyork` looks: the hour, the spot, and the screenshot's name.
+const NEWYORK: [(&str, f32, Vec3); 4] = [
+    ("pier", 12.0, Vec3::new(44.6, 1.0, 14.9)),
+    ("crossing", 12.0, Vec3::new(44.6, 1.0, 14.9)),
+    ("street", 12.0, Vec3::new(104.5, 1.0, -45.4)),
+    ("night", 22.0, Vec3::new(114.5, 1.0, -46.3)),
+];
+
+#[allow(clippy::too_many_arguments)]
+fn newyork(
+    mut commands: Commands,
+    time: Res<Time>,
+    real: Res<Time<Real>>,
+    assets: Res<AssetServer>,
+    mut scenario: ResMut<Scenario>,
+    mut tod: ResMut<crate::daynight::TimeOfDay>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+    mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    mut missions: ResMut<crate::missions::Missions>,
+    mut money: ResMut<crate::common::Money>,
+    mut player: Single<(&mut Player, Has<crate::common::Ferried>)>,
+    mut step: Local<(usize, bool, f32, f32)>,
+) {
+    let (i, placed, since, sailed) = &mut *step;
+    let (name, hour, at) = NEWYORK[*i];
+    let clock = real.elapsed_secs();
+    if !*placed {
+        if name == "street" && player.1 {
+            return; // still at sea
+        }
+        (*placed, *since, *sailed) = (true, clock, time.elapsed_secs());
+        tod.hours = hour;
+        missions.unlocked.insert(crate::ferry::FERRY.into());
+        money.0 = 1000;
+        if name == "crossing" {
+            type_key(&mut keys, *window, KeyCode::Enter, bevy::input::keyboard::Key::Enter);
+        } else {
+            player.0.pos = at;
+        }
+        return;
+    }
+    // the camera settles, the steam rises
+    let ready = clock > *since + 1.5 && time.elapsed_secs() > *sailed + if name == "crossing" { 9.0 } else { 3.0 };
+    if ready && ["textures/ferry.png", "textures/tree_bare.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p))) {
+        if name == "crossing" && !player.1 {
+            return scenario.finish(&time, false, "not on the ferry after Enter at the pier".into());
+        }
+        if *i + 1 == NEWYORK.len() {
+            return scenario.finish(&time, true, "across on the ferry; streets by day and night".into());
+        }
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-newyork-{name}.png")));
+        (*i, *placed) = (*i + 1, false);
+    }
+    if clock > 90.0 {
+        scenario.finish(&time, false, format!("stuck at {name}"));
+    }
+}
 
 /// Screenshot, verdict, exit as soon as a screenshot with something on it is saved.
 fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut shot: Local<bool>, mut exit: MessageWriter<AppExit>) {

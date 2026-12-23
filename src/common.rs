@@ -157,6 +157,11 @@ pub struct RespawnPoint(pub Vec3);
 #[derive(Component)]
 pub struct Sinking(pub f32);
 
+/// On the ferry (ferry.rs), the player and the car they drive: it carries them, they don't move by
+/// themselves.
+#[derive(Component)]
+pub struct Ferried;
+
 /// How much the police want the player (police.rs, HUD). 0 = not at all.
 // ponytail: interface for the police and HUD features; nothing raises it yet
 #[allow(dead_code)]

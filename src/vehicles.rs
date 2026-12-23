@@ -214,7 +214,7 @@ fn drive(
         (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>, Option<&crate::traffic::CarAi>, Has<crate::common::Driver>),
         Without<Sinking>,
     >,
-    frozen: Query<(), With<crate::sim_area::Frozen>>,
+    frozen: Query<(), Or<(With<crate::sim_area::Frozen>, With<crate::common::Ferried>)>>,
     mut knocked: MessageWriter<Knocked>,
     player: Query<Entity, With<Player>>,
 ) {
@@ -230,7 +230,7 @@ fn drive(
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
     for (e, mut c, mut t, d, police, lamps, tyres, ai, manned) in &mut cars {
-        // far off: stands where it is (still in the way of others)
+        // far off, or on the ferry: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
         }
