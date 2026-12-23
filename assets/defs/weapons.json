@@ -29,6 +29,46 @@
       "pellets": 7,
       "range": 4.5,
       "ammo": 10
+    },
+    "launcher": {
+      "sprite": "gun_launcher",
+      "icon": "icon_launcher",
+      "damage": 400,
+      "shots_per_second": 0.7,
+      "spread": 0,
+      "range": 10,
+      "ammo": 3,
+      "projectile": { "sprite": "rocket", "size": 0.2, "held": ["held_launcher", 0.34], "speed": 9, "radius": 1.4 }
+    },
+    "grenade": {
+      "sprite": "gun_grenade",
+      "icon": "icon_grenade",
+      "damage": 150,
+      "shots_per_second": 1,
+      "spread": 0,
+      "range": 2.5,
+      "ammo": 4,
+      "projectile": { "sprite": "grenade", "size": 0.12, "speed": 4, "thrown": true, "fuse": 2, "radius": 1.2 }
+    },
+    "molotov": {
+      "sprite": "gun_molotov",
+      "icon": "icon_molotov",
+      "damage": 25,
+      "shots_per_second": 1,
+      "spread": 0,
+      "range": 2.5,
+      "ammo": 4,
+      "projectile": { "sprite": "molotov", "size": 0.16, "speed": 4, "thrown": true, "radius": 0.7, "burn": 7 }
     }
+  },
+  "pickups": {
+    "launcher": { "sprite": "gun_launcher", "kind": "weapon", "respawn": 300 },
+    "grenade": { "sprite": "gun_grenade", "kind": "weapon", "respawn": 120 },
+    "molotov": { "sprite": "gun_molotov", "kind": "weapon", "respawn": 120 }
+  },
+  "objects": {
+    "gun_launcher": { "extends": "gun_pistol", "sprite": "gun_launcher" },
+    "gun_grenade": { "extends": "gun_pistol", "sprite": "gun_grenade" },
+    "gun_molotov": { "extends": "gun_pistol", "sprite": "gun_molotov" }
   }
 }
