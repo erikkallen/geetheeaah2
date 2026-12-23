@@ -45,7 +45,7 @@ const ANSWER_RANGE: f32 = 0.35;
 /// ...and this far away from the one you answered before it can ring for you again.
 const LEAVE_RANGE: f32 = 1.0;
 /// A delivered car must stand on a garage cell this close to the garage picked.
-const GARAGE_RANGE: f32 = 3.0;
+pub const GARAGE_RANGE: f32 = 3.0;
 /// A car stopped next to a person or a place (`wait_stop`, `wait_pick_up`): slower than this
 /// (cells per second).
 pub const STOP_SPEED: f32 = 0.3;
@@ -125,7 +125,7 @@ pub enum Wait {
     /// or any car with garage upgrades when `upgraded` (worth that); each upgrade level adds
     /// `per_upgrade`. The car is the mission's car from then on: destroyed = failed.
     Steal { cars: BTreeMap<String, u32>, upgraded: Option<u32>, per_upgrade: u32 },
-    /// Drive the mission's car into the garage at `at` (any garage: `None`); the garage takes it.
+    /// Drive the mission's car into the garage at `at` (no garage on the map: `None`); it takes it.
     Deliver { at: Option<Vec3> },
     /// `count` deaths of `target` by the player's hand.
     Kill { target: Victim, count: u32 },
@@ -660,7 +660,7 @@ fn release_patients(mut commands: Commands, missions: Res<Missions>, mut people:
 }
 
 /// The road cell centre nearest `at` within `cells`, on its level: where a car stops for it.
-fn road_near(map: &crate::map::Map, at: Vec3, cells: i32) -> Option<Vec3> {
+pub fn road_near(map: &crate::map::Map, at: Vec3, cells: i32) -> Option<Vec3> {
     let (x, y, z) = (at.x.floor() as i32, (at.y - 0.5).floor() as i32, at.z.floor() as i32);
     let near = (-cells..=cells).flat_map(|dx| (-cells..=cells).map(move |dz| IVec3::new(x + dx, y, z + dz)));
     near.filter(|&c| map.is_road(c)).map(|c| c.as_vec3() + Vec3::new(0.5, 1.0, 0.5)).min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
@@ -723,7 +723,7 @@ struct Ctx<'w, 's> {
     phones: Res<'w, Phones>,
     mark_look: Res<'w, MarkLook>,
     marks: Query<'w, 's, (Entity, &'static Mark)>,
-    wanted: Res<'w, Wanted>,
+    wanted: ResMut<'w, Wanted>,
     dialog: ResMut<'w, Dialog>,
     guidance: ResMut<'w, Guidance>,
     money: ResMut<'w, Money>,
@@ -900,6 +900,7 @@ impl Ctx<'_, '_> {
         match (wait, reply) {
             (_, Reply::Car(e, value)) => (Ent(e), value).into_lua_multi(lua),
             (Wait::Deliver { .. }, Reply::Value(value)) => {
+                let mut crashes = 0;
                 // the garage takes the car, the player steps out where it stood
                 if let Some(e) = self.driving.0.take()
                     && let Ok((_, c, ..)) = self.cars.get(e)
@@ -909,9 +910,10 @@ impl Ctx<'_, '_> {
                     if let Some(vis) = vis {
                         **vis = Visibility::Inherited;
                     }
+                    crashes = self.damage.get(e).map_or(0, |d| d.hits());
                     self.commands.entity(e).despawn();
                 }
-                value.into_lua_multi(lua)
+                (value, crashes).into_lua_multi(lua)
             }
             (Wait::PickUp { people, .. }, Reply::Aboard(picked)) => {
                 if let Some(person) = picked.map(|i| people[i]) {
@@ -1006,10 +1008,7 @@ impl Ctx<'_, '_> {
                 }
                 let at = match at {
                     Some(at) => Some(v3(at)),
-                    None => {
-                        let garages = self.garages();
-                        (!garages.is_empty()).then(|| garages[self.rng.pick(garages.len())])
-                    }
+                    None => kerbs::far_garage(&self.map.map, self.at(), &self.garages(), &mut self.rng),
                 };
                 wait(Wait::Deliver { at })
             }
@@ -1017,6 +1016,11 @@ impl Ctx<'_, '_> {
                 let (kind, count): (String, Option<u32>) = lua.unpack_multi(args)?;
                 let target = Victim::parse(&kind).ok_or_else(|| mlua::Error::runtime(format!("kill whom? {kind:?} (cop, pedestrian, anyone)")))?;
                 wait(Wait::Kill { target, count: count.unwrap_or(1) })
+            }
+            "wanted" => {
+                let level: u32 = lua.unpack_multi(args)?;
+                self.wanted.level = self.wanted.level.max(level.min(crate::police::MAX_WANTED));
+                none()
             }
             "wait_wanted" => wait(Wait::Wanted(lua.unpack_multi(args)?)),
             "wait_enter" => {
@@ -1139,8 +1143,13 @@ impl Ctx<'_, '_> {
                 ret(Value::Table(lua.create_table_from([("at", Value::Vector(vector(k.at))), ("road", Value::Vector(vector(road))), ("heading", k.heading.into_lua(lua)?), ("cells", cells.into_lua(lua)?)])?))
             }
             "road_cells" => {
-                let (from, to): (mlua::Vector, mlua::Vector) = lua.unpack_multi(args)?;
+                let (from, to): (mlua::Vector, Value) = lua.unpack_multi(args)?;
                 let map = &self.map.map;
+                if let Value::Table(stops) = &to {
+                    let stops = stops.sequence_values::<mlua::Vector>().map(|s| s.map(v3)).collect::<mlua::Result<Vec<_>>>()?;
+                    return ret(kerbs::route_cells(map, v3(from), &stops).into_lua(lua)?);
+                }
+                let to: mlua::Vector = lua.unpack(to)?;
                 let road = |at| road_near(map, v3(at), 4).map(kerbs::road_cell);
                 let cells = road(from).zip(road(to)).and_then(|(from, to)| kerbs::road_distances(map, from).get(&to).copied());
                 ret(cells.into_lua(lua)?)
@@ -1638,7 +1647,7 @@ mod app_tests {
         assert!(matches!(game.on(), Some((_, Some(Wait::Steal { .. })))), "an ordinary car doesn't count");
         game.drive(Some(sports));
         assert!(matches!(game.on(), Some((_, Some(Wait::Deliver { .. })))));
-        assert_eq!(game.objective(), "Deliver the car to the garage");
+        assert_eq!(game.objective(), "Deliver the car to the garage: every crash costs you 10%");
         let garage = game.guidance().target.expect("an arrow to the garage");
         assert!(garage.x > 9.0 && garage.z > 9.0, "{garage}");
         // driven onto the garage, it's delivered
@@ -1647,13 +1656,13 @@ mod app_tests {
         game.frames(2);
         assert_eq!(game.on(), None);
         assert_eq!(game.missions().done[0], 2);
-        assert_eq!(game.money() - before, 1500);
+        assert_eq!(game.money() - before, 2000);
         // the garage takes the car; the player stands where it was
         assert!(game.world().get_entity(sports).is_err(), "the delivered car is gone");
         assert_eq!(game.world().resource::<Driving>().0, None);
         let player = game.player;
         assert!(game.world().get::<Player>(player).unwrap().pos.distance(garage) < 0.01);
-        assert_eq!(game.banner(), Some((true, "$ 1,500".into())));
+        assert_eq!(game.banner(), Some((true, "$ 2,000".into())));
     }
 
     #[test]
@@ -1663,7 +1672,7 @@ mod app_tests {
         game.world().entity_mut(red).insert(CarUpgrades { engine: 2, grip: 1, ..default() });
         game.answer(KeyCode::Enter);
         game.drive(Some(red));
-        assert_eq!(game.missions().run.as_ref().and_then(|r| r.car), Some((red, 1000 + 3 * 40)));
+        assert_eq!(game.missions().run.as_ref().and_then(|r| r.car), Some((red, 1300 + 3 * 40)));
     }
 
     #[test]
@@ -1689,13 +1698,14 @@ mod app_tests {
         game.world().resource_mut::<Wanted>().level = 2;
         game.frames(2);
         assert_eq!(game.objective(), "Lose the police");
+        assert_eq!(game.world().resource::<Wanted>().level, 3, "they look after their own");
         game.frames(60);
         assert_eq!(game.on(), Some(("jake_3_cop", Some(&Wait::Wanted(0)))), "still wanted");
         let before = game.money();
         game.world().resource_mut::<Wanted>().level = 0;
         game.frames(2);
         assert_eq!(game.on(), None);
-        assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
+        assert_eq!((game.missions().done[0], game.money() - before), (3, 4000));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
         assert_eq!(game.missions().waiting(), [(1, 0)], "Jake's chain is done, Lola's rings");
     }

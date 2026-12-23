@@ -14,10 +14,12 @@ local function kerb(min, max)
     end
 end
 
+local clock = defs("mission_timers").mission_timers.lola_2_singer
+
 dialog("Lola", {
     "{name}, my singer Candy is stuck at her hotel and the show starts at ten.",
     "Take my pink car, it's parked around the corner from you. Pick her up, bring her to the Flamingo, by the marina.",
-    "Gently, sugar. She bruises like a peach, and so does my car.",
+    "She's late already, so step on it. But gently, sugar: she bruises like a peach, and every bump is a minute in front of the mirror.",
 })
 
 local k = kerb(3, 8)
@@ -28,7 +30,7 @@ wait_enter(car)
 unmark(car)
 stay_in_car("You left Lola's car")
 
-local pickup = kerb(6, 12)
+local pickup = kerb(10, 18)
 local candy = spawn_person(pickup.at, pickup.heading, true, "candy")
 mark(candy)
 objective("Pick up Candy")
@@ -41,15 +43,9 @@ dialog("Candy", {
     "Lola sends everybody. Just drive, and no bumps. I've got a high note to hit.",
 })
 
-local club, cells = CLUB, 0
-if kerb_near(CLUB, 0, 0) then
-    local way = CLUB - player_pos()
-    cells = math.abs(way.x) + math.abs(way.z) -- the streets are a grid
-else -- a map without the club: any kerb
-    local k = kerb(12, 24)
-    club, cells = k.at, k.cells
-end
-timer(25 + 1.5 * cells)
+-- a map without the club: any kerb
+local club = kerb_near(CLUB, 0, 0) and CLUB or kerb(12, 24).at
+timer(clock.base + clock.per_cell * road_cells(player_pos(), { club }))
 crash_costs(5) -- "no bumps"
 objective("Take Candy to the club")
 wait_stop(club, 1.0)
@@ -57,4 +53,4 @@ local bonus = math.round(10 * time_left())
 timer(nil)
 let_out()
 dialog("Candy", { "Not bad, driver. Tell Lola I said you can stay." })
-reward(600 + bonus)
+reward(900 + bonus)
