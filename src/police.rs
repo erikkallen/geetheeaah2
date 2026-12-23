@@ -172,6 +172,8 @@ impl Plugin for PolicePlugin {
 pub struct Police {
     /// The officers are out (on foot, or lying somewhere): the car stays where it is.
     pub out: bool,
+    /// One of them died: it stays empty, also once an ambulance has taken the body.
+    lost: bool,
     /// Closest it got to the player in this chase (0 = not chasing), and seconds since.
     best: f32,
     stalled: f32,
@@ -588,7 +590,8 @@ fn dispatch(
     for (e, c, mut p, wreck, sinking, ai, manned, frozen) in &mut police {
         p.investigating = scene.is_some() && (p.investigating || nearest == Some(e));
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
-        p.out = officers.iter().any(|(o, _)| o.car == e);
+        p.lost |= officers.iter().any(|(o, dead)| o.car == e && dead);
+        p.out = p.lost || officers.iter().any(|(o, _)| o.car == e);
         let crew_on_foot = officers.iter().any(|(o, dead)| o.car == e && !dead);
         let dist = c.pos.xz().distance(at);
         if driving.0 == Some(e) {
@@ -962,12 +965,15 @@ fn officers_on_foot(
 fn officer_sprites(
     mut commands: Commands,
     looks: Res<OfficerLooks>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     officers: Query<(Entity, Has<Dead>, Has<Down>), (With<Officer>, Or<(Added<Walk>, Added<Down>, Added<Dead>)>)>,
 ) {
     for (e, dead, down) in &officers {
         let mut officer = commands.entity(e);
         if dead {
-            officer.insert((Mesh3d(looks.lying.clone()), MeshMaterial3d(looks.dead.clone())));
+            // their own material: ambulance.rs fades it out
+            let own = materials.get(&looks.dead).cloned().unwrap_or_default();
+            officer.insert((Mesh3d(looks.lying.clone()), MeshMaterial3d(materials.add(own))));
         } else if down {
             officer.insert(MeshMaterial3d(looks.down.clone()));
         } else {
