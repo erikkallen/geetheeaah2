@@ -22,6 +22,7 @@ mod hints;
 mod hud;
 mod map;
 mod melee;
+mod menu;
 mod missions;
 mod parking;
 mod pedestrians;
@@ -46,10 +47,12 @@ mod world;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
-/// F5 switches between building the map and playing it.
+/// Where the game is (menu.rs switches). The pause menu is no state: it's `Play` with time stopped.
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AppState {
     #[default]
+    Title,
+    /// Building the map.
     Editor,
     Play,
 }
@@ -63,6 +66,19 @@ fn fast_scenarios() -> bool {
 
 /// Exits with the app's exit code (scenarios: 1 on FAIL).
 fn main() -> AppExit {
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return AppExit::Success;
+    }
+    let start = match start_state(std::env::args().skip(1)) {
+        // scenarios load the map in the editor and go on from there
+        Ok(_) if std::env::var("SCENARIO").is_ok() => AppState::Editor,
+        Ok(start) => start,
+        Err(e) => {
+            eprintln!("{e}\n{USAGE}");
+            return AppExit::from_code(2);
+        }
+    };
     let fast = fast_scenarios();
     let present_mode = if fast { bevy::window::PresentMode::AutoNoVsync } else { default() };
     let mut app = App::new();
@@ -77,7 +93,8 @@ fn main() -> AppExit {
         // open sea beyond the map's ring of water tiles: water.png as it looks lit by the sun
         // (daynight.rs changes it with the time of day)
         .insert_resource(ClearColor(Color::srgb_u8(78, 170, 183)))
-        .add_systems(Update, toggle_play)
+        // set in Startup, so it's entered right after: play needs the map that Startup loads
+        .add_systems(Startup, move |mut next: ResMut<NextState<AppState>>| next.set(start))
         .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
         .add_plugins(graphics::GraphicsPlugin)
         // gameplay features, one plugin each
@@ -113,6 +130,7 @@ fn main() -> AppExit {
             tracks::TracksPlugin,
             daynight::DayNightPlugin,
             audio::SoundPlugin,
+            menu::MenuPlugin,
         ))
         .add_plugins(scenario::ScenarioPlugin);
     if fast {
@@ -121,12 +139,41 @@ fn main() -> AppExit {
     app.run()
 }
 
-fn toggle_play(keys: Res<ButtonInput<KeyCode>>, state: Res<State<AppState>>, mut next: ResMut<NextState<AppState>>) {
-    let back = *state.get() == AppState::Play && keys.just_pressed(KeyCode::Escape);
-    if keys.just_pressed(KeyCode::F5) || back {
-        next.set(match state.get() {
-            AppState::Editor => AppState::Play,
-            AppState::Play => AppState::Editor,
-        });
+const USAGE: &str = "usage: geetheeaah2 [--play | --editor]
+  (nothing)  start on the title screen
+  --play     skip it: straight into play, with the default player
+  --editor   start in the map editor
+  --help     this text";
+
+/// Where the command line (without the program's name) says to start; `Err`: what's wrong.
+fn start_state(args: impl Iterator<Item = String>) -> Result<AppState, String> {
+    let mut start = AppState::Title;
+    for arg in args {
+        let to = match arg.as_str() {
+            "--play" => AppState::Play,
+            "--editor" => AppState::Editor,
+            _ => return Err(format!("unknown argument {arg}")),
+        };
+        if start != AppState::Title && start != to {
+            return Err("--play and --editor don't go together".into());
+        }
+        start = to;
+    }
+    Ok(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flags_pick_where_the_game_starts() {
+        let start = |args: &str| start_state(args.split_whitespace().map(String::from));
+        assert_eq!(start(""), Ok(AppState::Title));
+        assert_eq!(start("--play"), Ok(AppState::Play));
+        assert_eq!(start("--editor"), Ok(AppState::Editor));
+        assert!(start("--paly").is_err_and(|e| e.contains("--paly")));
+        assert!(start("--play extra").is_err());
+        assert!(start("--play --editor").is_err());
     }
 }

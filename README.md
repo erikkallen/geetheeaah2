@@ -2,8 +2,8 @@
 
 A top-down 2.5D city game in Rust and [Bevy](https://bevyengine.org) 0.20, in the spirit of the
 early top-down crime games, with an 80s Miami look: walk around a group of islands, take cars,
-drive, do jobs and deal with the consequences. It comes with an in-game map editor; press F5 to play the map you're
-editing.
+drive, do jobs and deal with the consequences. It comes with an in-game map editor; F5 switches between
+the map you're editing and playing it.
 
 ![The game: a city street with pastel Art Deco fronts, palms, the HUD and a ringing phone](docs/screenshot.png)
 
@@ -32,11 +32,11 @@ editing.
   fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm.
   Patrols set out from the police station; BUSTED, you're let go outside it, and its desk takes
   $500 to drop a star (but the officer there sees you walk in).
-- **Missions:** phones ring when Jake has a job for you; missions are Lua scripts
+- **Missions:** Jake and Lola each ring their own phone, with an arrow in their colour; missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
   missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays).
-- **You:** pick your look and name at the start; stamina for running; a weapon bar with your
+- **You:** pick your look and name on the title screen; stamina for running; a weapon bar with your
   fists and every gun you carry; first-time hints explain the keys.
 - **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
   mission objective and an arrow to your target.
@@ -55,6 +55,13 @@ You need Rust (stable) and the [usual Bevy dependencies on Linux](https://github
 cargo run
 ```
 
+The game starts on a title screen. To skip it while developing:
+
+```sh
+cargo run -- --play      # straight into play, with the default player
+cargo run -- --editor    # start in the map editor
+```
+
 Release build (Bevy linked statically): `cargo build --release --no-default-features`.
 
 The first build takes a while: it compiles Bevy, with dependencies fully optimised so the game
@@ -62,7 +69,14 @@ runs smoothly in debug builds. Later builds only recompile the game.
 
 ## Controls
 
-Play mode (F5 from the editor, Esc or F5 to go back):
+Menus (the title screen, and the pause menu that Esc opens in play): ↑ / ↓ (or W / S) and Enter,
+or the mouse. Esc closes the pause menu. The title screen has play, choose player, map editor and
+quit; the pause menu continue, title screen, map editor and quit.
+
+F5 goes to the map editor, and from the editor into play, starting where the camera looks. The
+editor's panel has a button back to the title screen.
+
+Play mode:
 
 | Key | On foot | In a vehicle |
 |---|---|---|
@@ -130,13 +144,13 @@ The map is saved to and loaded from `assets/map.ron` with the buttons in the edi
 ```sh
 cargo test                  # every check that doesn't need a screen: about 1 s
 tools/scenario.sh smoke     # the real game on a hidden screen, a few seconds
-tools/scenario.sh all       # every screen scenario: about 10 s
+tools/scenario.sh all       # every screen scenario: about 20 s
 tools/test-times.sh         # what each test costs, in CPU instructions (needs perf)
 ```
 
 Most checks are headless tests: the whole game without a window, on small maps built in code
 (`src/checks/`). The few scenarios that need the screen (textures, the 8-bit look, the HUD, the
-character screen) play the game by script, print PASS or FAIL with the time taken, and save a
+menus and character screen) play the game by script, print PASS or FAIL with the time taken, and save a
 screenshot in `target/`. `tools/scenario.sh` runs them on a headless Wayland screen (needs
 `weston`), so no window appears. Tests have a budget, in instructions rather than seconds so a
 busy machine doesn't matter; see AGENTS.md.

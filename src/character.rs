@@ -1,7 +1,7 @@
-//! The character screen: on the first play of a session (F5 from the editor) you pick the
-//! player's body, skin, hair, shirt and cap and type a name (default "Sam"), then Play (or
-//! Enter); Skip keeps the default look. The game waits behind it (virtual time is paused).
-//! Scenarios skip it, except "character" (`CharacterSelect`).
+//! The character screen, opened from the title screen (menu.rs) with `CharacterSelect`: you pick
+//! the player's body, skin, hair, shirt and cap and type a name (default "Sam"), then Done (or
+//! Enter, Esc); Default goes back to the default look. It works in play too (the "character"
+//! scenario): the game waits behind it (virtual time is paused).
 //!
 //! The look (`PlayerLook`) is applied by tinting: textures/player_parts_<body>.png
 //! (tools/textures/character.py) holds the walk cycle once per part, in grey; `compose`
@@ -134,17 +134,10 @@ pub fn compose(parts: &[u8], tints: &[Option<Rgb>]) -> Vec<u8> {
     out
 }
 
-/// Whether the screen still has to show: on the first play, never in scenarios but "character"
-/// (which sets it again to open the screen a second time).
-#[derive(Resource)]
+/// Set `pending` to open the screen (from the editor: once out of it).
+#[derive(Resource, Default)]
 pub struct CharacterSelect {
     pub pending: bool,
-}
-
-impl Default for CharacterSelect {
-    fn default() -> Self {
-        CharacterSelect { pending: std::env::var("SCENARIO").is_err() }
-    }
 }
 
 /// The player's walk sheet made from the look, and the parts per body.
@@ -168,7 +161,9 @@ impl FromWorld for PlayerSprite {
 #[derive(Message, Clone, Copy, Debug)]
 pub enum Action {
     Change(Field, i32),
+    /// Done: keep the look.
     Play,
+    /// Back to the default look, and done.
     Skip,
 }
 
@@ -191,9 +186,9 @@ impl Plugin for CharacterPlugin {
             .add_message::<Action>()
             .add_systems(OnExit(AppState::Play), |mut time: ResMut<Time<Virtual>>| time.unpause())
             // before anything in Update reads the keys
-            .add_systems(PreUpdate, swallow_keys.after(InputSystems).run_if(in_state(AppState::Play)))
-            .add_systems(Update, open.run_if(in_state(AppState::Play)).run_if(|s: Res<CharacterSelect>| s.pending))
-            .add_systems(Update, (type_name, act, show).chain().run_if(in_state(AppState::Play)))
+            .add_systems(PreUpdate, swallow_keys.after(InputSystems))
+            // open last: the Enter that opened it (in the title menu) doesn't also close it
+            .add_systems(Update, (type_name, act, show, open.run_if(|s: Res<CharacterSelect>, state: Res<State<AppState>>| s.pending && *state.get() != AppState::Editor)).chain())
             .add_systems(Update, (compose_sheet, wear_sheet).chain());
     }
 }
@@ -236,7 +231,7 @@ fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: R
                         panel.spawn(row()).with_children(|r| {
                             r.spawn((text(format!("{f:?}")), Node { width: px(70.0), ..default() }));
                             button(r, "<", Action::Change(f, -1));
-                            r.spawn((ValueText(f), text(""), Node { width: px(130.0), justify_content: JustifyContent::Center, ..default() }));
+                            r.spawn((ValueText(f), text(""), Node { width: px(140.0), justify_content: JustifyContent::Center, ..default() }));
                             button(r, ">", Action::Change(f, 1));
                         });
                     }
@@ -244,10 +239,10 @@ fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: R
                         r.spawn((text("Name"), Node { width: px(70.0), ..default() }));
                         r.spawn((NameText, text(""), Node { width: px(200.0), ..default() }));
                     });
-                    panel.spawn((Text::new("type a name, Enter to play"), TextFont::from_font_size(16.0), TextColor(Color::srgb(0.7, 0.7, 0.7))));
+                    panel.spawn((Text::new("type a name, Enter when done"), TextFont::from_font_size(16.0), TextColor(Color::srgb(0.7, 0.7, 0.7))));
                     panel.spawn(row()).with_children(|r| {
-                        button(r, "Play", Action::Play);
-                        button(r, "Skip", Action::Skip);
+                        button(r, "Done", Action::Play);
+                        button(r, "Default", Action::Skip);
                     });
                 });
         });
@@ -255,15 +250,21 @@ fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: R
 
 /// While the screen is up the keys and buttons are taken away before the game sees them, like
 /// dialog.rs does: typing the name (`KeyboardInput`, read by `type_name`) doesn't walk, jump or
-/// shoot, then or after the screen closes (a key still held stays up until pressed again).
-fn swallow_keys(screen: Query<(), With<CharacterScreen>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>) {
+/// shoot, then or after the screen closes (a key still held stays up until pressed again). On
+/// the title nothing reads held keys, and they stay down: the key repeat of an Enter forgotten
+/// here would press it again in the menu behind.
+fn swallow_keys(screen: Query<(), With<CharacterScreen>>, state: Res<State<AppState>>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>) {
     if !screen.is_empty() {
-        keys.reset_all();
+        if *state.get() == AppState::Play {
+            keys.reset_all();
+        } else {
+            keys.clear();
+        }
         mouse.reset_all();
     }
 }
 
-/// Typing edits the name (letters, digits, spaces, dashes); Enter plays.
+/// Typing edits the name (letters, digits, spaces, dashes); Enter or Escape: done.
 fn type_name(mut keys: MessageReader<KeyboardInput>, screen: Query<(), With<CharacterScreen>>, mut look: ResMut<PlayerLook>, mut actions: MessageWriter<Action>) {
     if screen.is_empty() {
         keys.clear();
@@ -271,7 +272,8 @@ fn type_name(mut keys: MessageReader<KeyboardInput>, screen: Query<(), With<Char
     }
     for k in keys.read().filter(|k| k.state == ButtonState::Pressed) {
         match &k.logical_key {
-            Key::Enter => {
+            // (not the repeat of the Enter that opened the screen)
+            Key::Enter | Key::Escape if !k.repeat => {
                 actions.write(Action::Play);
             }
             Key::Backspace => {
@@ -311,7 +313,8 @@ fn show(look: Res<PlayerLook>, mut values: Query<(&ValueText, &mut Text, &mut Te
     for (v, mut t, mut colour) in &mut values {
         let (label, rgb) = look.label(v.0);
         t.0 = label.into();
-        colour.0 = rgb.map_or(Color::WHITE, |[r, g, b]| Color::srgb_u8(r, g, b));
+        // black hair or a black cap still has to be readable on the dark panel
+        colour.0 = rgb.map_or(Color::WHITE, |[r, g, b]| Color::srgb_u8(r, g, b).mix(&Color::WHITE, if r.max(g).max(b) < 100 { 0.5 } else { 0.0 }));
     }
     for mut t in &mut name {
         t.0 = format!("{}_", look.name);

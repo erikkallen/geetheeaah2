@@ -1,0 +1,288 @@
+//! The title screen (`AppState::Title`, where the game starts) and the pause menu (Escape in
+//! play), and F5 between play and the map editor. Both are a `Menu`: Up/Down (or W/S) or the
+//! mouse choose, Enter or a click picks; Escape closes the pause menu.
+//!
+//! Paused is not a state of its own: like the dialog box and the character screen, the menu
+//! stops virtual time and takes the keys away before the game sees them, so leaving
+//! `AppState::Play` (which clears the game away) really means leaving the game.
+//! Behind the title the camera circles over the map, in a sunset.
+
+use crate::AppState;
+use crate::character::{CharacterScreen, CharacterSelect};
+use crate::dialog::Dialog;
+use crate::editor::{Editor, MeshView};
+use bevy::audio::{AudioSink, AudioSinkPlayback};
+use bevy::input::InputSystems;
+use bevy::input::keyboard::keyboard_input_system;
+use bevy::input::mouse::{AccumulatedMouseScroll, accumulate_mouse_scroll_system, mouse_button_input_system};
+use bevy::prelude::*;
+
+/// A line of a menu, and the message sent when it's picked.
+#[derive(Message, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Play,
+    Continue,
+    Player,
+    Title,
+    Editor,
+    Quit,
+}
+
+const TITLE: &[Item] = &[Item::Play, Item::Player, Item::Editor, Item::Quit];
+const PAUSE: &[Item] = &[Item::Continue, Item::Title, Item::Editor, Item::Quit];
+
+impl Item {
+    fn label(self) -> &'static str {
+        match self {
+            Item::Play => "Play",
+            Item::Continue => "Continue",
+            Item::Player => "Choose player",
+            Item::Title => "Title screen",
+            Item::Editor => "Map editor",
+            Item::Quit => "Quit",
+        }
+    }
+}
+
+/// The menu on screen (its root node).
+#[derive(Component)]
+pub struct Menu {
+    items: &'static [Item],
+    pub selected: usize,
+}
+
+/// Line `n` of the menu.
+#[derive(Component)]
+pub struct Line(pub usize);
+
+pub struct MenuPlugin;
+
+impl Plugin for MenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<CharacterSelect>()
+            .add_message::<Item>()
+            .add_systems(OnEnter(AppState::Title), spawn_title)
+            .add_systems(OnExit(AppState::Play), |mut time: ResMut<Time<Virtual>>| time.unpause())
+            // in InputSystems: before the dialog, the shops and the garages (all after it) look
+            .add_systems(
+                PreUpdate,
+                menu_keys.in_set(InputSystems).after(keyboard_input_system).after(mouse_button_input_system).after(accumulate_mouse_scroll_system),
+            )
+            .add_systems(Update, (toggle_play, act, paint, step_aside, hush).chain())
+            .add_systems(Update, circle.run_if(in_state(AppState::Title)));
+    }
+}
+
+/// F5: play from the editor, the editor from anywhere else. Escape in play: the pause menu
+/// (a shop, garage or dialog that is open has taken the key by now).
+fn toggle_play(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    state: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut time: ResMut<Time<Virtual>>,
+    menus: Query<(), With<Menu>>,
+) {
+    if keys.just_pressed(KeyCode::F5) {
+        next.set(if *state.get() == AppState::Editor { AppState::Play } else { AppState::Editor });
+    } else if keys.just_pressed(KeyCode::Escape) && *state.get() == AppState::Play && menus.is_empty() {
+        time.pause();
+        spawn_pause(&mut commands);
+    }
+}
+
+/// Moves and picks; in play every key but F5 stays here, so the game behind doesn't see it.
+fn menu_keys(
+    state: Res<State<AppState>>,
+    mut menus: Query<&mut Menu>,
+    screen: Query<(), With<CharacterScreen>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut scroll: ResMut<AccumulatedMouseScroll>,
+    mut picked: MessageWriter<Item>,
+) {
+    let Ok(mut menu) = menus.single_mut() else { return };
+    if !screen.is_empty() {
+        return; // choosing the player, in front of the title
+    }
+    let n = menu.items.len();
+    if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
+        menu.selected = (menu.selected + n - 1) % n;
+    }
+    if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
+        menu.selected = (menu.selected + 1) % n;
+    }
+    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+        picked.write(menu.items[menu.selected]);
+    }
+    if *state.get() == AppState::Play {
+        if keys.just_pressed(KeyCode::Escape) {
+            picked.write(Item::Continue);
+        }
+        // Escape stays held: forgotten, its key repeat would count as pressing it again
+        keys.clear_just_pressed(KeyCode::Escape);
+        let rest: Vec<KeyCode> = keys.get_pressed().copied().filter(|k| !matches!(k, KeyCode::Escape | KeyCode::F5)).collect();
+        rest.into_iter().for_each(|k| keys.reset(k));
+        mouse.reset_all();
+        *scroll = default();
+    }
+}
+
+fn act(
+    mut commands: Commands,
+    mut picked: MessageReader<Item>,
+    menus: Query<Entity, With<Menu>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut time: ResMut<Time<Virtual>>,
+    mut select: ResMut<CharacterSelect>,
+    dialog: Option<Res<Dialog>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    for item in picked.read() {
+        match item {
+            Item::Play => next.set(AppState::Play),
+            Item::Title => next.set(AppState::Title),
+            Item::Editor => next.set(AppState::Editor),
+            Item::Player => select.pending = true,
+            Item::Quit => {
+                exit.write(AppExit::Success);
+            }
+            Item::Continue => {
+                menus.iter().for_each(|e| commands.entity(e).despawn());
+                // a dialog that opened just as you paused goes on waiting
+                if !dialog.as_ref().is_some_and(|d| d.is_open()) {
+                    time.unpause();
+                }
+            }
+        }
+    }
+}
+
+/// The chosen line is lit.
+fn paint(menus: Query<&Menu, Changed<Menu>>, mut lines: Query<(&Line, &mut BackgroundColor)>) {
+    for menu in &menus {
+        for (line, mut colour) in &mut lines {
+            colour.0 = if line.0 == menu.selected { HOT_PINK } else { NIGHT.with_alpha(0.8) };
+        }
+    }
+}
+
+/// The title's name and lines make way for the character screen, the sky stays.
+fn step_aside(menus: Query<&Children, With<Menu>>, screen: Query<(), With<CharacterScreen>>, mut nodes: Query<&mut Visibility>) {
+    let show = if screen.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+    for &e in menus.iter().flatten() {
+        if let Ok(mut v) = nodes.get_mut(e) {
+            v.set_if_neq(show);
+        }
+    }
+}
+
+/// Engines, sirens and the phone hold their breath while the pause menu is up.
+fn hush(menus: Query<(), With<Menu>>, sinks: Query<&AudioSink>) {
+    for s in &sinks {
+        if !menus.is_empty() {
+            s.pause();
+        } else if s.is_paused() {
+            s.play();
+        }
+    }
+}
+
+/// The title's camera: a slow circle round where the game will start, looking north and down.
+fn circle(time: Res<Time>, ed: Res<Editor>, mut cam: Single<&mut Transform, With<Camera3d>>) {
+    let turn = time.elapsed_secs() * 0.06;
+    let at = ed.focus + Vec3::new(turn.sin(), 0.0, turn.cos()) * 14.0;
+    **cam = Transform::from_translation(at + Vec3::new(0.0, 14.0, 9.0)).looking_at(at, Vec3::Y);
+}
+
+// from tools/textures/_palette.py
+const NIGHT: Color = Color::srgb_u8(46, 40, 64);
+const PLUM: Color = Color::srgb_u8(112, 28, 84);
+const HOT_PINK: Color = Color::srgb_u8(212, 36, 120);
+const NEON_PINK: Color = Color::srgb_u8(255, 88, 168);
+const ORANGE: Color = Color::srgb_u8(240, 148, 56);
+const LEMON: Color = Color::srgb_u8(255, 234, 152);
+const CREAM: Color = Color::srgb_u8(250, 236, 212);
+const VIOLET: Color = Color::srgb_u8(88, 48, 144);
+
+/// The whole window, its content in a column in the middle.
+fn screen(items: &'static [Item], z: i32) -> impl Bundle {
+    (
+        Menu { items, selected: 0 },
+        GlobalZIndex(z),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100.0),
+            height: percent(100.0),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: px(10.0),
+            ..default()
+        },
+    )
+}
+
+fn heading(text: &str, size: f32) -> impl Bundle {
+    (Text::new(text), TextFont::from_font_size(size), TextColor(CREAM), TextShadow { offset: Vec2::splat(size * 0.05), color: HOT_PINK })
+}
+
+fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item]) {
+    for (i, &item) in items.iter().enumerate() {
+        parent
+            .spawn((
+                Line(i),
+                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), justify_content: JustifyContent::Center, ..default() },
+                BackgroundColor::default(),
+                children![(Text::new(item.label()), TextFont::from_font_size(26.0), TextColor(Color::WHITE))],
+            ))
+            // moving, not just being there: a mouse lying still doesn't fight the keys
+            .observe(move |_: On<PointerMove>, mut menus: Query<&mut Menu>| {
+                for mut m in &mut menus {
+                    if m.selected != i {
+                        m.selected = i;
+                    }
+                }
+            })
+            .observe(move |_: On<PointerClick>, mut picked: MessageWriter<Item>| {
+                picked.write(item);
+            });
+    }
+    parent.spawn((Text::new("Up / Down and Enter, or the mouse"), TextFont::from_font_size(14.0), TextColor(CREAM)));
+}
+
+fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>) {
+    // coming from play indoors: the building is whole again
+    view.set_if_neq(MeshView::default());
+    // the setting sun, with stripes of sky through its lower half
+    let mut sun = vec![ColorStop::percent(LEMON, 0.0), ColorStop::percent(ORANGE, 45.0)];
+    for (from, to) in [(52.0, 54.0), (62.0, 65.0), (72.0, 76.0), (82.0, 87.0), (93.0, 99.0)] {
+        sun.extend([ColorStop::percent(NEON_PINK, from), ColorStop::percent(Color::NONE, from), ColorStop::percent(Color::NONE, to), ColorStop::percent(NEON_PINK, to)]);
+    }
+    let sky = vec![
+        ColorStop::percent(VIOLET.with_alpha(0.9), 0.0),
+        ColorStop::percent(PLUM.with_alpha(0.75), 40.0),
+        ColorStop::percent(NEON_PINK.with_alpha(0.45), 70.0),
+        ColorStop::percent(ORANGE.with_alpha(0.35), 100.0),
+    ];
+    commands
+        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, 0), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
+        .with_children(|root| {
+            // the sun behind the name: a row of no height, so the name is drawn over it
+            root.spawn(Node { height: px(0.0), justify_content: JustifyContent::Center, ..default() }).with_child((
+                Node { position_type: PositionType::Absolute, top: px(-90.0), width: px(320.0), height: px(320.0), border_radius: BorderRadius::MAX, ..default() },
+                BackgroundGradient::from(LinearGradient::to_bottom(sun)),
+            ));
+            root.spawn((heading("GEETHEEAAH 2", 104.0), Node { margin: UiRect::bottom(px(110.0)), ..default() }));
+            lines(root, TITLE);
+        });
+}
+
+fn spawn_pause(commands: &mut Commands) {
+    commands
+        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 20), BackgroundColor(NIGHT.with_alpha(0.75))))
+        .with_children(|root| {
+            root.spawn((heading("PAUSED", 64.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
+            lines(root, PAUSE);
+        });
+}

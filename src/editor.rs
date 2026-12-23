@@ -898,6 +898,9 @@ fn ui(
         if ui.button("▶ Play (F5)").on_hover_text("Starts where the camera is looking").clicked() {
             next.set(AppState::Play);
         }
+        if ui.button("Title screen").clicked() {
+            next.set(AppState::Title);
+        }
         ui.horizontal(|ui| {
             let objects = ed.mode == Mode::Build && ed.tool == BuildTool::Objects;
             if ui.selectable_label(ed.mode == Mode::Build && !objects, "Build").clicked() {
