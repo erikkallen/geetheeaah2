@@ -11,6 +11,7 @@
 //! of view, and new ones come in there only when none are spare. Numbers:
 //! assets/defs/traffic.json.
 
+use crate::car_lights::Indicate;
 use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Player, Rng, Sinking, SpawnSettings, forward, right};
 use crate::defs::Handling;
 use crate::editor::MapRes;
@@ -230,6 +231,8 @@ const PASS_TRAFFIC_AFTER: f32 = 10.0;
 const PASS_TIME: f32 = 6.0;
 /// Back in the lane once this far (plus half its length) past it.
 const PASS_CLEAR: f32 = 0.75;
+/// Indicators go on for a turn this many road cells ahead.
+const SIGNAL_AHEAD: usize = 2;
 
 /// An AI driver: the cells ahead and the junctions it holds.
 #[derive(Component)]
@@ -258,6 +261,8 @@ pub struct CarAi {
     pub dest: Option<Destination>,
     /// Free to drive out of the simulation area (no turning round at its edge, `choose`).
     pub leave_area: bool,
+    /// Its indicators (`turn_signal`); vehicles.rs puts them on the lamps.
+    pub signal: Indicate,
 }
 
 /// Where a driver is heading: a road cell, and how many cells from it every road cell that leads
@@ -547,7 +552,7 @@ impl CarAi {
     /// For a car facing `heading`. It picks up the nearest lane on its first frame.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false, signal: Indicate::Off }
     }
 
     /// Start a new route on the lane nearest to the car (in its cell or next to it) that goes
@@ -604,6 +609,24 @@ impl CarAi {
             let Some(out) = toward.or_else(|| choose(map, next, d, area, rng)) else { return };
             self.route.push_back((next, out));
         }
+    }
+
+    /// The side to blink for: the turn it takes at the next place where roads meet, from
+    /// `SIGNAL_AHEAD` cells before it until it's out of it. Not for a bend, there is nothing to
+    /// choose; turning round goes to the left.
+    fn turn_signal(&self, map: &Map) -> Indicate {
+        let mut came = self.came;
+        for &(cell, out) in self.route.iter().take(SIGNAL_AHEAD + 1) {
+            let turn = (out as i32 - came as i32).rem_euclid(4);
+            if turn == 2 {
+                return Indicate::Left;
+            }
+            if Dir::ALL.into_iter().filter(|d| map.is_road(cell + d.step())).count() > 2 {
+                return [Indicate::Off, Indicate::Right, Indicate::Off, Indicate::Left][turn as usize];
+            }
+            came = out;
+        }
+        Indicate::Off
     }
 
     /// The next junction ahead it doesn't hold yet.
@@ -701,6 +724,7 @@ fn traffic(
             path = Path::new(ai.came, &ai.route, &h, LANE);
             near = path.nearest(pos, c.heading);
         }
+        ai.signal = ai.turn_signal(map);
         if path.pts.is_empty() {
             c.input = Pedals::default();
             continue;
@@ -1058,6 +1082,23 @@ mod tests {
         assert_eq!(ai.holds, vec![IVec3::new(1, 0, 3)], "still in it");
         ai.advance(IVec3::new(1, 0, 2));
         assert!(ai.holds.is_empty(), "gives it up once out");
+        // the indicators: on two cells before the T it turns at, off once out of it, and not for
+        // going straight on there or for a bend
+        let signals = |out: Dir, next: (i32, i32)| {
+            let mut ai = CarAi::new(Vec3::ZERO, 0.0);
+            ai.route = route(&[((1, 6), Dir::North), ((1, 5), Dir::North), ((1, 4), Dir::North), ((1, 3), out), (next, out)]);
+            [(1, 5), (1, 4), (1, 3), next].map(|(x, z)| {
+                let before = ai.turn_signal(&map);
+                ai.advance(IVec3::new(x, 0, z));
+                before
+            }).into_iter().chain([ai.turn_signal(&map)]).collect::<Vec<_>>()
+        };
+        let (off, left) = (Indicate::Off, Indicate::Left);
+        assert_eq!(signals(Dir::West, (0, 3)), [off, left, left, left, off]);
+        assert_eq!(signals(Dir::North, (1, 2)), [off; 5]);
+        ai.came = Dir::North;
+        ai.route = route(&[((0, 1), Dir::North), ((0, 0), Dir::East), ((1, 0), Dir::East)]);
+        assert_eq!(ai.turn_signal(&road_map(&[(0, 1), (0, 0), (1, 0)])), off, "a bend");
     }
 
     // Headless runs: the traffic and vehicle plugins on a map built here, 1/60 s a frame, no

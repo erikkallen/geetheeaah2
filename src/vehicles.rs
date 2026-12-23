@@ -260,8 +260,8 @@ fn drive(
             let waiting = !driven && (ai.is_some() || (police && manned)) && throttle == 0.0 && speed.abs() < 0.1;
             // the pedal against the way it rolls brakes: also the gas while rolling backwards
             let brake = handbrake || waiting || (throttle < 0.0 && speed > 0.1) || (throttle > 0.0 && speed < -0.1);
-            // indicators: steering hard into a turn
-            let indicate = if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
+            // indicators: AI drivers know where they'll turn; anyone else, steering hard into a turn
+            let indicate = if let Some(ai) = ai { ai.signal } else if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
             if l.brake != brake || l.indicate != indicate {
                 (l.brake, l.indicate) = (brake, indicate);
             }
