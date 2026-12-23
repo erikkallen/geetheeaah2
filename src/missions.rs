@@ -178,6 +178,8 @@ pub struct Run {
     pub stay_in_car: Option<String>,
     /// People in the mission's car (`wait_pick_up`); they get out when it ends or at `let_out`.
     pub passengers: u32,
+    /// Their looks, so the same people get out.
+    pub looks: Vec<usize>,
     /// Kills counted for the kill wait on.
     pub kills: u32,
     /// `crash_costs`: seconds off the timer per crash of the mission's car...
@@ -762,6 +764,9 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
             }
             Some((Progress::Failed(why), _)) => Some(End::Failed(why)),
             Some((Progress::Done(reply), w)) => {
+                if let (Wait::PickUp { people, .. }, Reply::Aboard(Some(i))) = (&w, &reply) {
+                    run.looks.extend(cx.people.get(people[*i]).map(|p| p.0.look));
+                }
                 let args = std::iter::once(Value::Boolean(true)).chain(cx.reply(scripts.lua(), &w, reply)).collect();
                 cx.resume(&scripts, &mut missions.unlocked, &mut run, &thread, args)
             }
@@ -1095,7 +1100,10 @@ impl Ctx<'_, '_> {
                 self.let_out(run);
                 none()
             }
-            "drop_off" => ret(std::mem::take(&mut run.passengers).into_lua(lua)?),
+            "drop_off" => {
+                run.looks.clear();
+                ret(std::mem::take(&mut run.passengers).into_lua(lua)?)
+            }
             "crash_costs" => {
                 if run.car.is_none() {
                     return Err(mlua::Error::runtime("no mission car to crash"));
@@ -1146,9 +1154,13 @@ impl Ctx<'_, '_> {
                 ret(Ent(e).into_lua(lua)?)
             }
             "spawn_person" => {
-                let (at, heading, waving): (mlua::Vector, Option<f32>, Option<bool>) = lua.unpack_multi(args)?;
+                let (at, heading, waving, look): (mlua::Vector, Option<f32>, Option<bool>, Option<String>) = lua.unpack_multi(args)?;
+                let look = look.map(|n| crate::pedestrians::look(&n).ok_or_else(|| mlua::Error::runtime(format!("no look \"{n}\"")))).transpose()?;
                 let (at, heading) = (v3(at), heading.unwrap_or(0.0));
                 let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, at, heading);
+                if let Some(look) = look {
+                    crate::pedestrians::set_look(&mut self.commands, e, look);
+                }
                 if waving == Some(true) {
                     let wave = self.commands.spawn((InPlay, sprite::transform(at, 0.0, 0.5))).id();
                     self.commands.queue(move |world: &mut World| {
@@ -1196,8 +1208,12 @@ impl Ctx<'_, '_> {
         for i in 0..std::mem::take(&mut run.passengers) {
             // one after another along the car
             let at = side - ahead * 0.3 * i as f32;
-            crate::pedestrians::spawn_pedestrian(&mut self.commands, pos + Vec3::new(at.x, 0.0, at.y), heading);
+            let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, pos + Vec3::new(at.x, 0.0, at.y), heading);
+            if let Some(&look) = run.looks.get(i as usize) {
+                crate::pedestrians::set_look(&mut self.commands, e, look);
+            }
         }
+        run.looks.clear();
     }
 
     /// The objective line and the arrow, for the wait on.
