@@ -8,6 +8,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- **3D cars, people and objects** (after `feat/brake-lights`, `feat/rotating-pickups` and `feat/title-screen`: same files): real low-poly meshes instead of flat sprites; the camera stays straight down as now. **Leave it in its branch for the user to test in play; don't merge until they say so.** Start with the regular car only (`car` in `vehicles.json`), let the user judge it, then the other vehicles, people, objects.
+  - How: a script makes the shapes (Blender 5.3 is installed, headless; glTF loading is already in Bevy's default features) and the existing sprite is laid over the shape from above (planar UVs). That keeps the colours, wrecks, respray and 8-bit look, and `missions.rs` `kind_of` and `taxis.rs`, which recognise a car by its texture. A test render of four car sprites on one shape looked right; people are untried.
+  - Raise what now lies just above the flat car: lamps, dents, flames, taxi sign, bike riders. People: a mesh per walk frame fits `Walk::frames` (no skeleton); lying, dead and riding poses are extra. Objects: 51 kinds, many can share a shape or stay flat (towels, shop signs).
+  - Movement, hitboxes and AI stay as they are. Keep people under about 300 triangles; measure `perf-town` before and after (about 4,100 objects on the map, 1,560 of them fences).
 
 ## In progress
 
