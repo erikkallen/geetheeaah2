@@ -8,6 +8,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- `feat/roadblocks` (after `fix/traffic-issues`): **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
+- `feat/harder-missions` (after `feat/people-get-in` and `fix/map-issues`): **harder missions**: the garage to bring a car to is never on the same block but a good drive away; tighter times and more trouble on the way in Jake's and Lola's missions.
+- `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. Needs a bank on the map.
+- `feat/hit-missions` (after `feat/harder-missions`): **missions to kill someone**, with armed guards around the target who shoot back.
 
 ## In progress
 
@@ -18,6 +22,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
   - `fix/look-issues`: textures, 8-bit set, `shapes.rs`, `daynight.rs`, `guidance.rs`, the editor palette.
 
+- `feat/big-weapons`: **missile launcher, molotov cocktail and grenades**, hidden in places that are hard to reach (placed on the map after `fix/map-issues`).
 - `feat/church-saving` (session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
 - After `fix/map-issues` (same session, which then owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
 
