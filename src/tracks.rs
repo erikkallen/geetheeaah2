@@ -199,7 +199,7 @@ fn draw(
     let shown = !marks.marks.is_empty();
     vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     // ponytail: rebuilt every frame while there are marks (at most `max` quads: cheap)
-    if shown || marks.is_changed() {
+    if shown {
         let d = &*defs;
         let _ = meshes.insert(&mesh.0, build(&marks, time.elapsed_secs(), &d.colour, d.width, d.fade));
     }
