@@ -7,7 +7,7 @@
 //! Dead pedestrians drop money where they lie (a `MoneyDrop`, not a map object), which stays
 //! for `DROP_SECS`. The player's armor goes when they die.
 //!
-//! Every item, map pickup or dropped money, bobs gently up and down over a soft pulsing glow
+//! Every item, map pickup or dropped money, turns slowly and bobs gently over a soft pulsing glow
 //! (a `Glow` child: an unlit additive disc on the ground, no texture), in play and the editor.
 
 use crate::AppState;
@@ -56,6 +56,8 @@ const DROP_LIFT: f32 = 0.03;
 /// Items bob this high (cells) above where they lie, this fast (radians per second).
 const BOB_HEIGHT: f32 = 0.05;
 const BOB_SPEED: f32 = 3.0;
+/// Items turn clockwise this fast (radians per second).
+const TURN_SPEED: f32 = 1.5;
 /// The glow under an item: radius (cells), colour in the middle (fading out to the rim), and
 /// how much it grows and shrinks with the bob.
 const GLOW_RADIUS: f32 = 0.24;
@@ -157,12 +159,14 @@ fn glow_pickups(
     }
 }
 
-/// Items move up and down; their glow stays on the ground, grows and shrinks with them, and
-/// goes when the item is drawn faint (on a see-through building, world.rs).
+/// Items turn and move up and down (only the sprite: the map keeps its angle); their glow
+/// stays on the ground, grows and shrinks with them, and goes when the item is drawn faint (on a see-through building, world.rs).
 fn bob(time: Res<Time>, mut items: Query<(&Bob, &mut Transform, Has<Faded>)>, mut glows: Query<(&Glow, &ChildOf, &mut Transform, &mut Visibility), Without<Bob>>) {
     let t = time.elapsed_secs();
     for (b, mut tr, _) in &mut items {
         tr.translation.y = b.rest + bob_at(t, b.phase);
+        // from the clock, not step by step: the editor respawns the sprites on every edit
+        tr.rotation = Quat::from_rotation_y(-(t * TURN_SPEED + b.phase));
     }
     for (g, parent, mut tr, mut vis) in &mut glows {
         let up = bob_at(t, g.phase);
