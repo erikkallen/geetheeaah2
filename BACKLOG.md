@@ -11,13 +11,14 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/3d-cars` (the regular car is done, waiting for the user's playtest; not merged): **3D cars, people and objects** (after `feat/brake-lights`, `feat/rotating-pickups` and `feat/title-screen`: same files): real low-poly meshes instead of flat sprites; the camera stays straight down as now. **Leave it in its branch for the user to test in play; don't merge until they say so.** Start with the regular car only (`car` in `vehicles.json`), let the user judge it, then the other vehicles, people, objects.
+- **The rest in 3D** (session "3D sprites for top-down game"): the user likes the 3D regular car, so now the other vehicles (sports, old, truck, motorbike, police, ambulance), then people, then objects. One branch per group, merged as each is done. The camera stays straight down.
   - How: a script makes the shapes (Blender 5.3 is installed, headless; glTF loading is already in Bevy's default features) and the existing sprite is laid over the shape from above (planar UVs). That keeps the colours, wrecks, respray and 8-bit look, and `missions.rs` `kind_of` and `taxis.rs`, which recognise a car by its texture. A test render of four car sprites on one shape looked right; people are untried.
   - Raise what now lies just above the flat car: lamps, dents, flames, taxi sign, bike riders. People: a mesh per walk frame fits `Walk::frames` (no skeleton); lying, dead and riding poses are extra. Objects: 51 kinds, many can share a shape or stay flat (towels, shop signs).
   - Movement, hitboxes and AI stay as they are. Keep people under about 300 triangles; measure `perf-town` before and after (about 4,100 objects on the map, 1,560 of them fences).
 
 ## Done
 
+- `feat/3d-cars`: the regular car is a low-poly body with its sprite laid over it from above (`src/shapes.rs`, `"shape": "saloon"` in `vehicles.json`); lights, dents, flames and the taxi sign sit on the body; `cars-3d` screen scenario.
 - `feat/title-screen`: the game starts on a title screen (play, choose player, map editor, quit) over the live map; Escape in play opens a pause menu; F5 still switches between play and the editor; `--play` and `--editor` skip the title; the character screen opens from the title (`src/menu.rs`, `AppState::Title`); `menu` screen scenario.
 - `feat/mission-phones`: a mission names its phone (`rings_at("harbour")`, names and rough spots in `assets/defs/missions.json`), every chain with a mission waiting rings at once; Jake cyan, Lola pink (`callers` in the same file) on their phone's ring, arrow and dialog name; an arrow per ringing phone; arrows stand beside the player and glide over to the target once it's close; `arrows` screen scenario.
 - `feat/churches`: three white churches with a pink gable roof and a neon cross on the tower: a city park (33, 38), the north island (13, -13) and the south island (37, 71); a `church` mat (`assets/defs/churches.json`) in the room behind each door is the spot for saving later, `Map::way_out(mat)` gives the direction out; nothing happens on it yet.
