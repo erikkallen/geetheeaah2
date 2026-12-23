@@ -1643,6 +1643,21 @@ for x0, z0, side in CHURCHES:
     obj(mid + 0.5, room + 0.5, "church", 0.4, angle=0.0, lift=0.02)
 print("churches at", ", ".join(f"{(x + 1, z + (0 if s == 'n' else 3))}" for x, z, s in CHURCHES))
 
+# the big weapons (assets/defs/weapons.json), hidden where it takes effort to get: up on roofs you can only
+# jump to from the roof of a car, on top of the industry's platforms, or far from any road
+for sprite, x, y, z in (
+        ("gun_launcher", 67.5, 3, 40.5),  # top of the industry's platforms, up the ramps
+        ("gun_launcher", 13.5, 3, -14.5),  # the northern church's roof: from a car
+        ("gun_grenade", 82.25, 2, 48.75),  # a low flat roof in the east: from a car
+        ("gun_grenade", 59.5, 2, 73.5),  # a cottage's roof in the south-east: from a car
+        ("gun_grenade", -8.5, 1, 64.5),  # the ground farthest from any road
+        ("gun_molotov", -15.5, 2, -4.5),  # a cottage's roof in the north-west: from a car
+        ("gun_molotov", 22.5, 1, -35.5),  # the northern beach's tip
+        ("gun_molotov", 46.5, 1, 27.5)):  # the end of the northernmost pier
+    near = [o for o, (tx, ty, tz, tf) in zip(objects, taken) if abs(ty - y) < 0.5 and math.hypot(tx - x, tz - z) < PICKUP / 2 + tf + 0.1]
+    assert not near and (math.floor(x), y - 1, math.floor(z)) in blocks, f"{sprite} at {(x, y, z)}: {near or 'nothing to stand on'}"
+    obj(x, z, sprite, PICKUP, angle=0.6, y=y)
+
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""

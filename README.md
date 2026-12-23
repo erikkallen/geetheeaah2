@@ -24,7 +24,8 @@ F5 switches between the map you're editing and playing it.
 - **Cars, trucks and motorbikes,** always faster than a runner, each with its own handling:
   rear-axle steering, handbrake skids that leave tyre marks, brake lights and indicators,
   collisions, damage, fire and explosions that leave burnt-out wrecks.
-- **An island group:** a city island in the middle, with farms, suburbs and an industrial port on
+- **An island group:** a city island in the middle (with a bank and a
+  nightclub by the marina), with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
 - **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
   the road and whatever passes under them, and headlights light up the road ahead.
@@ -40,6 +41,9 @@ F5 switches between the map you're editing and playing it.
 - **Missions:** Jake and Lola each ring their own phone, with an arrow in their colour; missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
   Stop beside someone who needs a lift and they walk over and get in.
+- **Big weapons:** a missile launcher, grenades that bounce before they go off, and petrol bombs
+  that leave a fire. They are hidden in places that are hard to reach, some only by jumping from
+  the roof of a car. Keep your distance: they hurt you too. Ammo boxes don't refill them.
 - **Churches:** white ones with a neon cross; you'll be able to save your game there.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
   missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays;

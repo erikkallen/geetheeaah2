@@ -8,14 +8,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- **Hide the big weapons** (after `fix/map-issues`, in `tools/gen_map.py`; recheck each spot; its 2-cell spacing rule only knows `pickups.json`; then drop the `ponytail:` line in `pickups_of_every_kind_stand_where_they_should` and add them to the README). `gun_launcher`: (67.5, 3, 40.5) top of the industry platforms, on foot; (13.5, 3, -14.5) church roof, from a car's roof. `gun_grenade`: (82.25, 2, 48.75) low roof in the east, car; (59.5, 2, 73.5) roof in the south-east, car; (-8.5, 1, 64.5) far from any road, on foot. `gun_molotov`: (-15.5, 2, -4.5) roof in the north-west, car; (22.5, 1, -35.5) northern beach tip; (46.5, 1, 27.5) end of the northernmost pier.
-- `feat/harder-missions` (after `feat/people-get-in` and `fix/map-issues`): **harder missions**: the garage to bring a car to is never on the same block but a good drive away; tighter times and more trouble on the way in Jake's and Lola's missions.
-- `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. Needs a bank on the map.
+- `feat/harder-missions`: **harder missions**: the garage to bring a car to is never on the same block but a good drive away; tighter times and more trouble on the way in Jake's and Lola's missions.
+- `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 
 ## In progress
 
-- The known issues below, all of them, split by files (the list is cleaned up as branches merge):
-  - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
 
 - `feat/roadblocks`: **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
 - `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
@@ -25,6 +22,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `fix/map-issues`: a church on every big island (5); dead ends 15 to 2 (both lead onto the quay), new coast roads and loops; suburbs with 63 houses, a third farm, sheds and vegetable plots; straighter ring roads (`STRAIGHTEN` in `gen_map.py`); real water within 45 cells of the city; the Pink Flamingo club by the marina and fixed places in Lola's missions; a bank building downtown; the big weapons hidden in 8 places (end of `gen_map.py`).
 - `feat/big-weapons`: missile launcher, grenades and petrol bombs (`src/explosives.rs`, numbers in `weapons.json`); in the editor's presets, not on the map yet. Ammo boxes don't refill them.
 - `fix/traffic-issues`: AI cars indicate before they turn and hold their brake lights on while waiting; police cars that turn up have lights, and drive back to the station when it's over; an officer stands at its desk; ambulances fetch dead officers too; a cop who comes across an alarm still going gives a star; deaths from a car you rammed until it blew up count as yours.
 - `fix/look-issues`: riders sit on their bike; the phone ring is a HUD ring in the arrow's colour, centred on the phone; Shift+N goes an hour back; see-through buildings glow at night; the editor shows only used tiles; darker tyre marks; Candy has her own look, and the people you let out are the ones who got in. 8-bit only for new images: `tools/pixelate.py --new` or `<names>`, never the whole set.
@@ -107,10 +105,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Known issues (small, for whoever passes by)
 
 - Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
-- Churches: none on the west and east islands (no free plot in the west without removing houses).
-- Lola: the club and delivery spots are random kerbs (no club building on the map).
-- The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
 - `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
-- Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - Taxis: AI taxis don't pick up fares (the user: not important, leave it if it's hard).
