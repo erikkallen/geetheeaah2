@@ -1,4 +1,8 @@
 {
+  "callers": {
+    "Jake": [72, 232, 232],
+    "Lola": [255, 88, 168]
+  },
   "phones": {
     "city centre": [29.5, 27.5],
     "west side": [19.5, 27.5],

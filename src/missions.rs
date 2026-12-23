@@ -367,6 +367,24 @@ pub struct Guidance {
 #[derive(Component)]
 pub struct Ring(pub usize);
 
+/// The people who give missions and their colours (sRGB 0-255), from assets/defs/missions.json: on
+/// their ringing phone, the arrows of their missions and their name in the dialog.
+#[derive(Resource)]
+pub struct Callers(pub BTreeMap<String, [u8; 3]>);
+
+impl Callers {
+    pub fn load() -> Callers {
+        Callers(crate::defs::settings(crate::defs::DEFS_DIR, "missions.json", "callers").unwrap_or_else(|e| panic!("{e}")))
+    }
+
+    /// The name and colour of `who`, upper or lower case: a dialog's speaker, or a chain (its
+    /// name is its caller's). Someone not listed keeps the name given, in yellow.
+    pub fn get<'a>(&'a self, who: &'a str) -> (&'a str, Color) {
+        let known = self.0.iter().find(|(n, _)| n.eq_ignore_ascii_case(who));
+        known.map_or((who, Color::srgb(1.0, 0.85, 0.3)), |(n, &[r, g, b])| (n, Color::srgb_u8(r, g, b)))
+    }
+}
+
 /// The map's phones.
 #[derive(Resource, Default)]
 pub struct Phones {
@@ -407,7 +425,7 @@ pub struct Mark(pub Entity);
 
 /// The marks' mesh and material, made once.
 #[derive(Resource, Default)]
-struct MarkLook {
+pub struct MarkLook {
     mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
 }
@@ -458,6 +476,7 @@ impl Plugin for MissionsPlugin {
         }
         app.insert_resource(missions)
             .insert_resource(scripts)
+            .insert_resource(Callers::load())
             .init_resource::<Guidance>()
             .init_resource::<Phones>()
             .init_resource::<MarkLook>()
@@ -472,7 +491,7 @@ impl Plugin for MissionsPlugin {
     }
 }
 
-fn spawn_rings(
+pub fn spawn_rings(
     mut commands: Commands,
     map: Res<MapRes>,
     mut phones: ResMut<Phones>,
@@ -483,27 +502,44 @@ fn spawn_rings(
     mark.mesh = meshes.add(Annulus::new(0.36, 0.42));
     mark.material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.7), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
     *phones = Phones::find(&map.map, &Phones::spots());
-    let mesh = meshes.add(Annulus::new(0.1, 0.14));
-    let material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.9, 0.2), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
+    let mesh = meshes.add(Annulus::new(0.17, 0.22));
     for (i, p) in phones.at.iter().enumerate() {
         commands.spawn((
             InPlay,
             Ring(i),
             Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            // flat on the ground plane, above the phone's top
-            Transform::from_translation(*p + Vec3::Y * 0.8).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            // its own: `ring` gives it the caller's colour
+            MeshMaterial3d(materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..default() })),
+            // flat, round the phone, just above the sprite of a pole (0.35 up)
+            Transform::from_translation(*p + Vec3::Y * 0.37).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             Visibility::Hidden,
             NotShadowCaster,
         ));
     }
 }
 
-/// Rings pulse above the phones that ring.
-fn ring(time: Res<Time<Real>>, guidance: Res<Guidance>, mut rings: Query<(&Ring, &mut Transform, &mut Visibility)>) {
+/// Rings pulse above the phones that ring, in the caller's colour.
+fn ring(
+    time: Res<Time<Real>>,
+    guidance: Res<Guidance>,
+    missions: Res<Missions>,
+    callers: Res<Callers>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut rings: Query<(&Ring, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility)>,
+) {
     let pulse = 0.8 + 0.6 * (time.elapsed_secs() * 3.0).fract();
-    for (r, mut t, mut v) in &mut rings {
-        *v = if guidance.calls.iter().any(|c| c.phone == r.0) { Visibility::Inherited } else { Visibility::Hidden };
+    for (r, look, mut t, mut v) in &mut rings {
+        let call = guidance.calls.iter().find(|c| c.phone == r.0);
+        *v = if call.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        if let Some(c) = call {
+            let (_, colour) = callers.get(&missions.chains[c.chain].name);
+            // only touched when it changes: a changed material is uploaded again
+            if materials.get(&look.0).is_some_and(|m| m.base_color != colour)
+                && let Some(mut m) = materials.get_mut(&look.0)
+            {
+                m.base_color = colour;
+            }
+        }
         t.scale = Vec3::splat(pulse);
     }
 }
@@ -1303,6 +1339,27 @@ mod tests {
         assert_eq!(play(&give, &mut run, &Seen { person_lost: true, ..default() }, 1), Progress::Done(Reply::Aboard(None)));
     }
 
+    /// The callers' colours come from the game's palette, so the 8-bit look keeps them, and can be
+    /// told apart: from each other and from the green arrow of side jobs.
+    fn callers_have_colours_of_their_own() {
+        let palette = std::fs::read_to_string("tools/textures/_palette.py").unwrap();
+        let callers = Callers::load();
+        for chain in chains(Scripts::load(MISSIONS_DIR).unwrap().names()) {
+            assert!(callers.0.keys().any(|n| n.eq_ignore_ascii_case(&chain.name)), "no colour for {} in assets/defs/missions.json", chain.name);
+        }
+        let mut seen = vec![("side jobs", crate::guidance::TARGET_COLOR.to_srgba().to_u8_array_no_alpha())];
+        for (name, c) in &callers.0 {
+            assert!(palette.contains(&format!("({}, {}, {})", c[0], c[1], c[2])), "{name}: {c:?} isn't in the palette");
+            for (other, o) in &seen {
+                let apart = Vec3::from(c.map(f32::from)).distance(Vec3::from(o.map(f32::from)));
+                assert!(apart > 120.0, "{name} and {other} look alike ({apart:.0} apart)");
+            }
+            seen.push((name, *c));
+        }
+        assert_eq!(callers.get("lola").0, "Lola");
+        assert_eq!(callers.get("Candy").0, "Candy");
+    }
+
     /// The rules above, in one test: each test costs start-up instructions (tools/test-times.sh).
     #[test]
     fn mission_rules() {
@@ -1317,6 +1374,7 @@ mod tests {
         crashes_cost_time();
         every_chain_rings_at_its_own_phone();
         enter_one_car_and_hand_over();
+        callers_have_colours_of_their_own();
     }
 }
 
@@ -1472,7 +1530,12 @@ mod app_tests {
         assert_eq!(game.guidance().calls, [Call { chain: 0, phone: 0, at: Vec3::new(5.5, 1.0, 5.5) }]);
         let shown = |g: &mut Game| g.world().query::<(&Ring, &Visibility)>().iter(g.app.world()).filter(|r| *r.1 != Visibility::Hidden).count();
         assert_eq!(shown(&mut game), 1, "the ring over it");
+        let jake = game.app.world().resource::<Callers>().get("jake").1;
+        let ring = game.world().query_filtered::<&MeshMaterial3d<StandardMaterial>, With<Ring>>().single(game.app.world()).unwrap().0.clone();
+        assert_eq!(game.app.world().resource::<Assets<StandardMaterial>>().get(&ring).unwrap().base_color, jake, "in Jake's colour");
         let (who, said) = game.answer(KeyCode::KeyE);
+        let name = *game.world().query_filtered::<&TextColor, With<crate::dialog::DialogSpeaker>>().single(game.app.world()).unwrap();
+        assert_eq!(name.0, jake, "and so is Jake's name (the last line is Jake's)");
         assert_eq!(who, "Jake");
         assert!(said.contains("Sam"), "{said}");
         // the E that closed it is gone before the game sees it

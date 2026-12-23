@@ -16,7 +16,7 @@ use bevy::window::PrimaryWindow;
 const ARROW: f32 = 36.0;
 /// Kept this far in from the window's edges.
 const EDGE: f32 = 40.0;
-const TARGET_COLOR: Color = Color::srgb(0.3, 1.0, 0.4);
+pub const TARGET_COLOR: Color = Color::srgb(0.3, 1.0, 0.4);
 const PHONE_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
 const BANNER_SECS: f32 = 4.0;
 
