@@ -253,9 +253,7 @@ pub fn sees_player(world: &mut World) -> bool {
 /// road in front `desk + 3 * out`.
 pub fn station(map: &Map) -> Option<(Vec3, Vec3)> {
     let desk = Vec3::from(map.objects.iter().find(|o| o.sprite == STATION_SIGN)?.pos);
-    let (cell, level) = (desk.floor().as_ivec3(), desk.y.round() as i32);
-    let out = [IVec2::NEG_Y, IVec2::X, IVec2::Y, IVec2::NEG_X].into_iter().find(|d| !map.blocks.contains_key(&[cell.x + d.x, level, cell.z + d.y]))?;
-    Some((desk, Vec3::new(out.x as f32, 0.0, out.y as f32)))
+    Some((desk, map.way_out(desk)?))
 }
 
 /// Officer sprites and the tracer of their shots, made once.

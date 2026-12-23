@@ -1,5 +1,6 @@
 //! Car lights: small glow quads at a vehicle's lights (`parts` in its def), children of the car,
-//! hidden until lit. Per car: one entity for both headlights, one for the tail lights, one per
+//! hidden until lit. Per car: one entity for both headlights, one for the tail lights, one for
+//! the brake lights (at the tail lights, but a far bigger glow with a white-hot middle), one per
 //! side for the indicators and one per roof light (police, ambulances); meshes and materials are
 //! shared per vehicle kind, so they batch into few draw calls.
 //!
@@ -24,6 +25,15 @@ const FLASH: f32 = 0.15;
 /// A glow's size in sprite pixels (128 = a cell): bigger than the lamp drawn, so it reads at
 /// the play camera's height.
 const GLOW: Vec2 = Vec2::new(9.0, 7.0);
+/// The brake lights' halo: bigger than the car's end, so it shows on the road around it. The
+/// tail lamps are drawn red, so a red glow of their size doesn't stand out, by day above all.
+const BRAKE_GLOW: Vec2 = Vec2::new(30.0, 34.0);
+/// The brake lights' halo from the middle out: part of the radius and colour (fades to nothing).
+const BRAKE_RINGS: [(f32, [f32; 4]); 4] =
+    [(0.0, [1.0, 0.75, 0.6, 1.0]), (0.22, [1.0, 0.45, 0.3, 1.0]), (0.36, [1.0, 0.02, 0.02, 0.85]), (1.0, [1.0, 0.0, 0.0, 0.0])];
+/// Seconds the brake lights stay on after braking: AI drivers mostly dab the brake for a few
+/// frames, too short to see.
+const BRAKE_HOLD: f32 = 0.25;
 const ROOF_GLOW: Vec2 = Vec2::new(10.0, 8.0);
 /// Corners of a glow's round shape.
 const SIDES: u32 = 10;
@@ -46,9 +56,11 @@ pub struct LightsOn(pub bool);
 /// What a car's lights are asked to do.
 #[derive(Component, Default)]
 pub struct Lamps {
-    /// Braking: the tail lights glow bright.
+    /// Braking (foot brake or handbrake): the brake lights glow.
     pub brake: bool,
     pub indicate: Indicate,
+    /// Seconds the brake lights stay on (`BRAKE_HOLD`).
+    hold: f32,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,6 +78,7 @@ pub enum Indicate {
 pub enum Lamp {
     Head,
     Tail,
+    Brake,
     /// The indicators on the left (true) or right side.
     Indicator(bool),
     /// A roof light, by its number: even ones red, odd ones blue.
@@ -83,7 +96,7 @@ struct LampAssets {
 const COLOURS: [(&str, [f32; 3]); 7] = [
     ("head", [1.0, 0.95, 0.7]),
     ("tail", [0.45, 0.02, 0.02]),
-    ("brake", [1.0, 0.08, 0.05]),
+    ("brake", [1.0, 1.0, 1.0]), // the mesh has the colours (`BRAKE_RINGS`)
     ("indicator", [1.0, 0.55, 0.0]),
     ("alarm", [1.0, 0.55, 0.0]),
     ("red", [1.0, 0.1, 0.1]),
@@ -96,7 +109,7 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
         return;
     }
     let p = &def.parts;
-    let mut lamps: Vec<(Lamp, Vec<[f32; 2]>, Vec2)> = vec![(Lamp::Head, p.headlights.clone(), GLOW), (Lamp::Tail, p.tail_lights.clone(), GLOW)];
+    let mut lamps: Vec<(Lamp, Vec<[f32; 2]>, Vec2)> = vec![(Lamp::Head, p.headlights.clone(), GLOW), (Lamp::Tail, p.tail_lights.clone(), GLOW), (Lamp::Brake, p.tail_lights.clone(), BRAKE_GLOW)];
     for left in [true, false] {
         let side = p.indicators.iter().filter(|i| (i[0] < def.size[0] * 64.0) == left).copied().collect();
         lamps.push((Lamp::Indicator(left), side, GLOW));
@@ -108,7 +121,7 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
         if assets.materials.is_empty() {
             let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
             for (name, [r, g, b]) in COLOURS {
-                let m = StandardMaterial { base_color: Color::srgba(r, g, b, 0.85), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() };
+                let m = StandardMaterial { base_color: Color::srgba(r, g, b, if name == "brake" { 1.0 } else { 0.85 }), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() };
                 assets.materials.insert(name, materials.add(m));
             }
         }
@@ -120,7 +133,7 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
             let mesh = match assets.meshes.get(&key) {
                 Some(m) => m.clone(),
                 None => {
-                    let m = world.resource_mut::<Assets<Mesh>>().add(glows(&points, def.size, glow));
+                    let m = world.resource_mut::<Assets<Mesh>>().add(if lamp == Lamp::Brake { halos(&points, def.size, glow) } else { glows(&points, def.size, glow) });
                     assets.meshes.insert(key, m.clone());
                     m
                 }
@@ -132,13 +145,13 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
     world.entity_mut(car).insert(Lamps::default());
 }
 
-/// The material a lamp shows; `alt`: braking (tail lights) or the alarm (headlights).
+/// The material a lamp shows; `alt`: the alarm (headlights).
 fn material(lamp: Lamp, alt: bool) -> &'static str {
     match lamp {
         Lamp::Head if alt => "alarm",
         Lamp::Head => "head",
-        Lamp::Tail if alt => "brake",
         Lamp::Tail => "tail",
+        Lamp::Brake => "brake",
         Lamp::Indicator(_) => "indicator",
         Lamp::Roof(i) if i % 2 == 0 => "red",
         Lamp::Roof(_) => "blue",
@@ -168,6 +181,35 @@ fn glows(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
+/// One mesh of soft halos (`size` sprite px across, `BRAKE_RINGS`), otherwise as `glows`.
+fn halos(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
+    let r = size / 256.0;
+    let (mut pos, mut colour, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for &p in points {
+        let o = Parts::offset(p, car);
+        let b = pos.len() as u32;
+        for (ring, (part, c)) in BRAKE_RINGS.into_iter().enumerate() {
+            let from = b + ring as u32 * SIDES;
+            for k in 0..SIDES {
+                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+                // above the tail lights' glow
+                pos.push([o.x + part * r.x * a.cos(), LIFT, -o.y + part * r.y * a.sin()]);
+                colour.push(c);
+                if ring > 0 {
+                    let n = (k + 1) % SIDES;
+                    idx.extend([from - SIDES + k, from + k, from + n, from - SIDES + k, from + n, from - SIDES + n]);
+                }
+            }
+        }
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
 /// Which lamps of a car are lit and how, at `t` seconds.
 pub struct State {
     pub night: bool,
@@ -185,7 +227,8 @@ impl State {
         let alarm = self.alarm.map(|a| (a / BLINK) as u32 % 2 == 0);
         match lamp {
             Lamp::Head => (alarm.unwrap_or(self.night), alarm.is_some()),
-            Lamp::Tail => (self.brake || self.night, self.brake),
+            Lamp::Tail => (self.night, false),
+            Lamp::Brake => (self.brake, false),
             Lamp::Indicator(left) => {
                 let on = match self.indicate {
                     Indicate::Off => false,
@@ -208,15 +251,16 @@ fn light_up(
     driving: Res<Driving>,
     wanted: Res<Wanted>,
     missions: Option<Res<crate::missions::Missions>>,
-    cars: Query<
-        (Entity, &Lamps, &Children, Option<&Alarm>, Option<&crate::police::Police>, Option<&crate::ambulance::Ambulance>, Has<crate::traffic::CarAi>, Has<Driver>),
+    mut cars: Query<
+        (Entity, &mut Lamps, &Children, Option<&Alarm>, Option<&crate::police::Police>, Option<&crate::ambulance::Ambulance>, Has<crate::traffic::CarAi>, Has<Driver>),
         Without<crate::sim_area::Frozen>,
     >,
     mut lamps: Query<(&Lamp, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let t = time.elapsed_secs();
     let ambulance_shift = missions.is_some_and(|m| m.side_job() == Some("ambulance"));
-    for (e, l, children, alarm, police, ambulance, ai, driver) in &cars {
+    for (e, mut l, children, alarm, police, ambulance, ai, driver) in &mut cars {
+        l.hold = if l.brake { BRAKE_HOLD } else { (l.hold - time.delta_secs()).max(0.0) };
         let player = driving.0 == Some(e);
         let flashing = match (police, ambulance) {
             (Some(p), _) => !player && !ai && (wanted.level > 0 || p.investigating()),
@@ -225,7 +269,7 @@ fn light_up(
         };
         // an ambulance stopped to load: hazard lights
         let indicate = if ambulance.is_some_and(|a| matches!(a.job, crate::ambulance::Job::Load(_))) { Indicate::Both } else { l.indicate };
-        let state = State { night: on.0 && (driver || player), brake: l.brake, indicate, alarm: alarm.map(|a| a.0), flashing };
+        let state = State { night: on.0 && (driver || player), brake: l.hold > 0.0, indicate, alarm: alarm.map(|a| a.0), flashing };
         for &child in children {
             let Ok((lamp, mut vis, mut mat)) = lamps.get_mut(child) else { continue };
             let (lit, alt) = state.lit(*lamp, t);
@@ -318,10 +362,10 @@ mod tests {
     fn what_lights_up() {
         let s = |brake, alarm, flashing| State { night: false, brake, indicate: Indicate::Off, alarm, flashing };
         let idle = s(false, None, false);
-        for lamp in [Lamp::Head, Lamp::Tail, Lamp::Indicator(true), Lamp::Roof(0)] {
+        for lamp in [Lamp::Head, Lamp::Tail, Lamp::Brake, Lamp::Indicator(true), Lamp::Roof(0)] {
             assert!(!idle.lit(lamp, 0.1).0, "{lamp:?} on by default");
         }
-        assert_eq!(s(true, None, false).lit(Lamp::Tail, 0.1), (true, true), "brake lights");
+        assert_eq!(s(true, None, false).lit(Lamp::Brake, 0.1), (true, false), "brake lights");
         let alarm = s(false, Some(1.1), false);
         assert_eq!(alarm.lit(Lamp::Head, 0.0), (true, true), "the alarm: headlights orange");
         assert!(alarm.lit(Lamp::Indicator(false), 0.0).0 && !s(false, Some(1.3), false).lit(Lamp::Indicator(false), 0.0).0, "...blinking");
