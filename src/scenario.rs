@@ -29,7 +29,7 @@ const SCENARIOS: [&str; 17] = [
     // (screenshot; the values are checked in checks::hud), and the first hint (hints.rs) at the
     // bottom
     "hud",
-    // one of each preset in assets/defs/decorations.json on open ground around the player: each
+    // one of each object preset (but the crane) on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
     // the generated map's busiest roof, its decorations drawn (screenshot; where they stand is
@@ -640,11 +640,11 @@ fn decorations(
     mut stretched: Local<bool>,
 ) {
     if test.placed.is_empty() {
-        let text = std::fs::read_to_string("assets/defs/decorations.json").unwrap_or_default();
-        let defs = match crate::defs::Defs::parse_all([("decorations.json", text.as_str())]) {
-            Ok(d) if !d.objects.is_empty() => d,
-            other => return scenario.finish(&time, false, format!("decorations.json: {:?}", other.err())),
+        let mut defs = match crate::defs::Defs::load(crate::defs::DEFS_DIR) {
+            Ok(d) => d,
+            Err(e) => return scenario.finish(&time, false, e),
         };
+        defs.objects.retain(|_, o| o.size <= 1.0); // no room for the crane
         let missing: Vec<_> = defs.objects.values().filter(|o| !std::path::Path::new(&format!("assets/textures/{}.png", o.sprite)).exists()).map(|o| o.sprite.clone()).collect();
         if !missing.is_empty() {
             return scenario.finish(&time, false, format!("no texture for {missing:?}"));
@@ -658,7 +658,7 @@ fn decorations(
         };
         player.pos = at + Vec3::Z * 0.2;
         for (i, (name, def)) in defs.objects.iter().enumerate() {
-            let pos = at + Vec3::new((i % 6) as f32 * 0.6 - 1.5, 0.0, (i / 6) as f32 * 0.6 - 1.0);
+            let pos = at + Vec3::new((i % 9) as f32 * 0.65 - 2.6, 0.0, (i / 9) as f32 * 0.65 - 1.8);
             let image = assets.load(format!("textures/{}.png", def.sprite));
             test.textures.push(image);
             test.placed.push((name.clone(), map.map.objects.len()));

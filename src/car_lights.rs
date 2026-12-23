@@ -1,7 +1,7 @@
-//! Car lights: small glow quads at a vehicle's lights (`parts` in its def), children of the car,
-//! hidden until lit. Per car: one entity for both headlights, one for the tail lights, one for
-//! the brake lights (at the tail lights, but a far bigger glow with a white-hot middle), one per
-//! side for the indicators and one per roof light (police, ambulances); meshes and materials are
+//! Car lights at a vehicle's lights (`parts` in its def), children of the car, hidden until lit:
+//! the lamp itself lit up on the body, a soft glow over it, and the light it throws on the road
+//! (`light`; the body hides what falls under it). Per car: one entity for both headlights, one
+//! for their beams, one for the tail lights, one for the brake lights (at the tail lights, far brighter), one per side for the indicators and one per roof light (police, ambulances); meshes and materials are
 //! shared per vehicle kind, so they batch into few draw calls.
 //!
 //! What lights them: braking (`Lamps::brake`, set by vehicles.rs), the indicators
@@ -23,23 +23,17 @@ use std::collections::HashMap;
 pub const BLINK: f32 = 0.25;
 /// Seconds per roof light flash.
 const FLASH: f32 = 0.15;
-/// A glow's size in sprite pixels (128 = a cell): bigger than the lamp drawn, so it reads at
-/// the play camera's height.
-const GLOW: Vec2 = Vec2::new(9.0, 7.0);
-/// The brake lights' halo: bigger than the car's end, so it shows on the road around it. The
-/// tail lamps are drawn red, so a red glow of their size doesn't stand out, by day above all.
-const BRAKE_GLOW: Vec2 = Vec2::new(30.0, 34.0);
-/// The brake lights' halo from the middle out: part of the radius and colour (fades to nothing).
-const BRAKE_RINGS: [(f32, [f32; 4]); 4] =
-    [(0.0, [1.0, 0.75, 0.6, 1.0]), (0.22, [1.0, 0.45, 0.3, 1.0]), (0.36, [1.0, 0.02, 0.02, 0.85]), (1.0, [1.0, 0.0, 0.0, 0.0])];
+/// A soft glow from the middle out: part of the radius and how strong (fades to nothing).
+const FADE: [(f32, f32); 5] = [(0.0, 1.0), (0.25, 0.72), (0.5, 0.36), (0.75, 0.11), (1.0, 0.0)];
 /// Seconds the brake lights stay on after braking: AI drivers mostly dab the brake for a few
 /// frames, too short to see.
 const BRAKE_HOLD: f32 = 0.25;
-const ROOF_GLOW: Vec2 = Vec2::new(10.0, 8.0);
 /// Corners of a glow's round shape.
-const SIDES: u32 = 10;
-/// Above the car's sprite, or the part of its shape the lamp is on.
-const LIFT: f32 = 0.005;
+const SIDES: u32 = 16;
+/// Lit lamps lie this far above the body, their glow a bit higher; light on the road this far
+/// above it (over painted lines and scorch marks). Cells.
+const LIFT: f32 = 0.004;
+const ROAD: f32 = 0.012 - crate::shapes::CAR_LIFT;
 
 pub struct CarLightsPlugin;
 
@@ -78,6 +72,8 @@ pub enum Indicate {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Lamp {
     Head,
+    /// What the headlights throw on the road: at night, not when an alarm blinks them.
+    Beam,
     Tail,
     Brake,
     /// The indicators on the left (true) or right side.
@@ -93,11 +89,11 @@ struct LampAssets {
     materials: HashMap<&'static str, Handle<StandardMaterial>>,
 }
 
-/// The colours (unlit, a little see-through).
+/// The colours (unlit; how see-through is in the meshes). Headlights brighten what they shine on.
 const COLOURS: [(&str, [f32; 3]); 7] = [
     ("head", [1.0, 0.95, 0.7]),
     ("tail", [0.45, 0.02, 0.02]),
-    ("brake", [1.0, 1.0, 1.0]), // the mesh has the colours (`BRAKE_RINGS`)
+    ("brake", [1.0, 1.0, 1.0]), // the mesh has the colours
     ("indicator", [1.0, 0.55, 0.0]),
     ("alarm", [1.0, 0.55, 0.0]),
     ("red", [1.0, 0.1, 0.1]),
@@ -110,23 +106,23 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
         return;
     }
     let p = &def.parts;
-    let mut lamps: Vec<(Lamp, Vec<[f32; 2]>, Vec2)> = vec![(Lamp::Head, p.headlights.clone(), GLOW), (Lamp::Tail, p.tail_lights.clone(), GLOW), (Lamp::Brake, p.tail_lights.clone(), BRAKE_GLOW)];
+    let mut lamps: Vec<(Lamp, Vec<[f32; 2]>)> = vec![(Lamp::Head, p.headlights.clone()), (Lamp::Beam, p.headlights.clone()), (Lamp::Tail, p.tail_lights.clone()), (Lamp::Brake, p.tail_lights.clone())];
     for left in [true, false] {
         let side = p.indicators.iter().filter(|i| (i[0] < def.size[0] * 64.0) == left).copied().collect();
-        lamps.push((Lamp::Indicator(left), side, GLOW));
+        lamps.push((Lamp::Indicator(left), side));
     }
     for (i, r) in p.roof_lights.iter().enumerate() {
-        lamps.push((Lamp::Roof(i), vec![*r], ROOF_GLOW));
+        lamps.push((Lamp::Roof(i), vec![*r]));
     }
     world.resource_scope(|world, mut assets: Mut<LampAssets>| {
         if assets.materials.is_empty() {
             let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
             for (name, [r, g, b]) in COLOURS {
-                let m = StandardMaterial { base_color: Color::srgba(r, g, b, if name == "brake" { 1.0 } else { 0.85 }), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() };
+                let m = StandardMaterial { base_color: Color::srgba(r, g, b, 1.0), unlit: true, alpha_mode: if name == "head" { AlphaMode::Add } else { AlphaMode::Blend }, cull_mode: None, ..default() };
                 assets.materials.insert(name, materials.add(m));
             }
         }
-        for (lamp, points, glow) in lamps {
+        for (lamp, points) in lamps {
             if points.is_empty() {
                 continue;
             }
@@ -135,13 +131,13 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
                 Some(m) => m.clone(),
                 None => {
                     let heights = def.shape.lamp_heights(def.size, &points);
-                    let m = world.resource_mut::<Assets<Mesh>>().add(if lamp == Lamp::Brake { halos(&points, &heights, def.size, glow) } else { glows(&points, &heights, def.size, glow) });
+                    let m = world.resource_mut::<Assets<Mesh>>().add(light(lamp, &points, &heights, def.size));
                     assets.meshes.insert(key, m.clone());
                     m
                 }
             };
             let material = assets.materials[material(lamp, false)].clone();
-            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, LIFT, 0.0), Visibility::Hidden, NotShadowCaster, ChildOf(car)));
+            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, ChildOf(car)));
         }
     });
     world.entity_mut(car).insert(Lamps::default());
@@ -151,7 +147,7 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
 fn material(lamp: Lamp, alt: bool) -> &'static str {
     match lamp {
         Lamp::Head if alt => "alarm",
-        Lamp::Head => "head",
+        Lamp::Head | Lamp::Beam => "head",
         Lamp::Tail => "tail",
         Lamp::Brake => "brake",
         Lamp::Indicator(_) => "indicator",
@@ -160,57 +156,124 @@ fn material(lamp: Lamp, alt: bool) -> &'static str {
     }
 }
 
-/// One mesh of round glows (`size` sprite px across) at `points` of a sprite (see `Parts`),
-/// each at its height, in
-/// the car's space (front is -z, as `sprite::quad`).
-fn glows(points: &[[f32; 2]], heights: &[f32], car: [f32; 2], size: Vec2) -> Mesh {
-    let r = size / 256.0;
-    let mut pos = Vec::new();
-    let mut idx = Vec::new();
+/// What a lamp lights up, in the car's space (front is -z): the vertex colours are white (red
+/// for brake lights, with a pale lamp), as strong as the light; the material has the lamp's colour.
+/// `points` in sprite px of a car of `size` cells, each lamp at its height.
+fn light(lamp: Lamp, points: &[[f32; 2]], heights: &[f32], size: [f32; 2]) -> Mesh {
+    let brake = lamp == Lamp::Brake;
+    let mut m = Lit::default();
+    let v = Vec2::new;
     for (&p, &h) in points.iter().zip(heights) {
-        let o = Parts::offset(p, car);
-        let b = pos.len() as u32;
-        pos.push([o.x, h, -o.y]);
-        for k in 0..SIDES {
-            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-            pos.push([o.x + r.x * a.cos(), h, -o.y + r.y * a.sin()]);
-            idx.extend([b, b + 1 + k, b + 1 + (k + 1) % SIDES]);
+        m.tint = if brake { [1.0, 0.01, 0.005] } else { [1.0; 3] };
+        let o = Parts::offset(p, size);
+        let at = v(o.x, -o.y);
+        // away from the car's middle line, for the indicators
+        let out = at.x.signum();
+        let px = 1.0 / 128.0;
+        // the lamp as drawn (px); its glow's radius and strength; on the road: where from the
+        // lamp, radius, strength
+        let (lens, glow, strength, road) = match lamp {
+            Lamp::Beam => {
+                m.beam(at - v(0.0, 3.0 * px), out);
+                continue;
+            }
+            Lamp::Head => (v(5.0, 3.5), v(7.0, 7.0), 0.45, None),
+            Lamp::Tail => (v(5.0, 3.0), v(6.0, 6.0), 0.35, Some((v(0.0, 7.0), v(14.0, 13.0), 0.45))),
+            Lamp::Brake => (v(6.0, 4.0), v(9.0, 8.0), 0.8, Some((v(0.0, 9.0), v(18.0, 21.0), 0.55))),
+            Lamp::Indicator(_) => (v(3.5, 3.5), v(7.0, 7.0), 0.6, Some((v(5.0 * out, 0.0), v(15.0, 13.0), 0.6))),
+            Lamp::Roof(_) => (v(7.0, 4.0), v(13.0, 11.0), 0.65, Some((v(12.0 * out, 0.0), v(44.0, 44.0), 0.5))),
+        };
+        if let Some((from, r, strength)) = road {
+            m.glow((at + from * px).extend(ROAD), r * px, strength);
         }
+        m.glow(at.extend(h + 2.0 * LIFT), glow * px, strength);
+        if brake {
+            m.tint = [1.0, 0.3, 0.18];
+        }
+        // brake lamps over the tail lamps in the same place
+        m.lens(at.extend(h + if brake { 3.0 } else { 1.0 } * LIFT), lens * px);
     }
-    let n = pos.len();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
-        .with_inserted_indices(Indices::U32(idx))
+    m.mesh()
 }
 
-/// One mesh of soft halos (`size` sprite px across, `BRAKE_RINGS`), otherwise as `glows`.
-fn halos(points: &[[f32; 2]], heights: &[f32], car: [f32; 2], size: Vec2) -> Mesh {
-    let r = size / 256.0;
-    let (mut pos, mut colour, mut idx) = (Vec::new(), Vec::new(), Vec::new());
-    for (&p, &h) in points.iter().zip(heights) {
-        let o = Parts::offset(p, car);
-        let b = pos.len() as u32;
-        for (ring, (part, c)) in BRAKE_RINGS.into_iter().enumerate() {
-            let from = b + ring as u32 * SIDES;
+/// Lit surfaces, all level; points are (x, z, height) in cells.
+#[derive(Default)]
+struct Lit {
+    /// Colour of what is added next, linear.
+    tint: [f32; 3],
+    pos: Vec<[f32; 3]>,
+    colour: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+
+impl Lit {
+    fn point(&mut self, x: f32, z: f32, y: f32, strength: f32) -> u32 {
+        self.pos.push([x, y, z]);
+        let [r, g, b] = self.tint;
+        self.colour.push([r, g, b, strength]);
+        self.pos.len() as u32 - 1
+    }
+
+    fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.idx.extend([a, b, c, a, c, d]);
+    }
+
+    /// The lamp itself, `size` big.
+    fn lens(&mut self, at: Vec3, size: Vec2) {
+        let r = size / 2.0;
+        let [a, b, c, d] = [(-r.x, -r.y), (r.x, -r.y), (r.x, r.y), (-r.x, r.y)].map(|(x, z)| self.point(at.x + x, at.y + z, at.z, 1.0));
+        self.quad(a, b, c, d);
+    }
+
+    /// A round glow of radii `r`, softly out to nothing.
+    fn glow(&mut self, at: Vec3, r: Vec2, strength: f32) {
+        let from = self.pos.len() as u32;
+        for (part, s) in FADE {
             for k in 0..SIDES {
-                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-                // above the tail lights' glow
-                pos.push([o.x + part * r.x * a.cos(), h + LIFT, -o.y + part * r.y * a.sin()]);
-                colour.push(c);
-                if ring > 0 {
-                    let n = (k + 1) % SIDES;
-                    idx.extend([from - SIDES + k, from + k, from + n, from - SIDES + k, from + n, from - SIDES + n]);
-                }
+                let (sin, cos) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                self.point(at.x + part * r.x * cos, at.y + part * r.y * sin, at.z, s * strength);
+            }
+        }
+        for ring in 0..FADE.len() as u32 - 1 {
+            for k in 0..SIDES {
+                let (a, n) = (from + ring * SIDES, (k + 1) % SIDES);
+                self.quad(a + k, a + SIDES + k, a + SIDES + n, a + n);
             }
         }
     }
-    let n = pos.len();
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
-        .with_inserted_indices(Indices::U32(idx))
+
+    /// A headlight's beam on the road, from the lamp at `at` ahead (-z) and a little to its
+    /// own side (`out`), widening and fading.
+    fn beam(&mut self, at: Vec2, out: f32) {
+        const LONG: f32 = 0.95;
+        const WIDE: [f32; 2] = [0.03, 0.2];
+        const ROWS: u32 = 8;
+        const COLS: u32 = 6;
+        let from = self.pos.len() as u32;
+        for row in 0..=ROWS {
+            let t = row as f32 / ROWS as f32;
+            for col in 0..=COLS {
+                let across = col as f32 / COLS as f32 * 2.0 - 1.0;
+                let x = at.x + out * 0.05 * t + across * (WIDE[0] + (WIDE[1] - WIDE[0]) * t);
+                self.point(x, at.y - LONG * t, ROAD, 0.3 * (1.0 - t).powf(1.3) * (1.0 - across * across).powi(2));
+            }
+        }
+        for row in 0..ROWS {
+            for col in 0..COLS {
+                let a = from + row * (COLS + 1) + col;
+                self.quad(a, a + COLS + 1, a + COLS + 2, a + 1);
+            }
+        }
+    }
+
+    fn mesh(self) -> Mesh {
+        let n = self.pos.len();
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colour)
+            .with_inserted_indices(Indices::U32(self.idx))
+    }
 }
 
 /// Which lamps of a car are lit and how, at `t` seconds.
@@ -230,6 +293,7 @@ impl State {
         let alarm = self.alarm.map(|a| (a / BLINK) as u32 % 2 == 0);
         match lamp {
             Lamp::Head => (alarm.unwrap_or(self.night), alarm.is_some()),
+            Lamp::Beam => (self.night && alarm.is_none(), false),
             Lamp::Tail => (self.night, false),
             Lamp::Brake => (self.brake, false),
             Lamp::Indicator(left) => {

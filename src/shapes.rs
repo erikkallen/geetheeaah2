@@ -1,4 +1,4 @@
-//! 3D shapes for vehicles and people: a low-poly body with its own sprite laid over it from
+//! 3D shapes for vehicles, people and map objects: a low-poly body with its own sprite laid over it from
 //! above, so every colour, wreck and the 8-bit look fit without textures of their own. A
 //! vehicle def names its shape (`"shape": "saloon"`); without one it is a flat sprite. The
 //! numbers follow where tools/textures/*.py draws the parts.
@@ -201,6 +201,178 @@ pub fn lying(pose: Lying) -> Mesh {
     f.mesh()
 }
 
+/// How far above its `lift` the editor draws an object.
+pub const OBJECT_LIFT: f32 = 0.02;
+
+/// The mesh of a map object of `size` cells, for an origin `lift` above the ground. Points are
+/// in px of its image (tools/textures/*.py), heights in 1/128 cell from the ground (a person is
+/// 30, a car 23). What isn't listed is a flat sprite (towels, the signs at shop doors).
+pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
+    let v = Vec2::new;
+    let mut f = Faces::new(size, lift);
+    let mut image = |w: f32, h: f32| (f.sheet, f.cell) = (v(w, h), f.size / v(w, h));
+    let mid = v(64.0, 64.0);
+    // the origin's height: what stands on a post or hangs in the air is drawn around it
+    let top = lift / PX;
+    match sprite {
+        // boxes and bins
+        "aircon_large" => {
+            image(128.0, 80.0);
+            f.block([4.0, 124.0], [4.0, 76.0], [0.0, 17.0], None);
+        }
+        "aircon_unit" => {
+            image(128.0, 128.0);
+            f.block([6.0, 122.0], [6.0, 122.0], [0.0, 17.0], None);
+        }
+        "aircon_small" => {
+            image(128.0, 96.0);
+            f.block([8.0, 120.0], [8.0, 88.0], [0.0, 10.0], None);
+        }
+        "dumpster" => {
+            image(128.0, 80.0);
+            f.block([5.0, 123.0], [7.0, 73.0], [0.0, 20.0], None);
+        }
+        "mailbox" | "newspaper_box" => {
+            image(128.0, 112.0);
+            f.block([7.0, 121.0], [7.0, 105.0], [0.0, 19.0], None);
+        }
+        "phone_booth" => {
+            image(128.0, 128.0);
+            f.block([21.0, 107.0], [21.0, 107.0], [0.0, 36.0], None);
+            f.block([44.0, 84.0], [107.0, 111.0], [0.0, 30.0], None);
+        }
+        "roof_fan" | "roof_hatch" => {
+            image(128.0, 128.0);
+            f.block([6.0, 122.0], [6.0, 122.0], [0.0, if sprite == "roof_fan" { 13.0 } else { 7.0 }], None);
+        }
+        "skylight" => {
+            image(96.0, 128.0);
+            f.block([4.0, 92.0], [4.0, 124.0], [0.0, 6.0], None);
+        }
+        // round things
+        "bollard" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(59.0, 59.0), [0.0, 13.0], 0.9, 8);
+        }
+        "trash_can" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(59.0, 59.0), [0.0, 14.0], 0.95, 10);
+        }
+        "trash_can_full" => {
+            image(128.0, 128.0);
+            f.layers(1.0, 1.0, 1); // litter around it
+            f.disc(mid, v(45.0, 45.0), [0.0, 14.0], 0.97, 10);
+        }
+        "roof_vent" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(57.0, 57.0), [0.0, 9.0], 0.7, 10);
+        }
+        "hay_bale" => {
+            image(64.0, 64.0);
+            f.disc(v(32.0, 32.0), v(27.5, 27.5), [0.0, 22.0], 0.95, 12);
+        }
+        "hydrant" => {
+            image(128.0, 128.0);
+            f.layers(5.0, 7.0, 3); // nozzles
+            f.disc(mid, v(43.0, 43.0), [0.0, 9.0], 0.95, 8);
+            f.disc(mid, v(38.0, 38.0), [9.0, 12.0], 0.4, 8);
+        }
+        "satellite_dish" => {
+            image(128.0, 128.0);
+            f.layers(9.0, 12.0, 3);
+        }
+        "water_tank" => {
+            image(128.0, 128.0);
+            for (x, y) in [(10.0, 10.0), (118.0, 10.0), (10.0, 118.0), (118.0, 118.0)] {
+                f.block([x - 2.5, x + 2.5], [y - 2.5, y + 2.5], [0.0, 20.0], None);
+            }
+            f.disc(mid, v(60.0, 60.0), [8.0, 34.0], 1.0, 14);
+            f.disc(mid, v(60.0, 60.0), [34.0, 42.0], 0.1, 14);
+        }
+        "planter" | "planter_round" => {
+            image(128.0, 128.0);
+            if sprite == "planter" {
+                f.block([2.5, 125.5], [2.5, 125.5], [0.0, 9.0], None);
+            } else {
+                f.disc(mid, v(61.0, 61.0), [0.0, 9.0], 0.98, 12);
+            }
+            f.disc(v(70.0, 64.0), v(40.0, 50.0), [9.0, 17.0], 0.55, 8); // the plants
+        }
+        // on posts (the editor draws the post)
+        "tree_top" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(64.0, 64.0), [top - 15.0, top + 5.0], 0.25, 12); // palm leaves droop
+        }
+        "pine_top" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(58.0, 58.0), [top - 6.0, top + 12.0], 0.6, 8);
+            f.disc(mid, v(38.0, 38.0), [top + 10.0, top + 30.0], 0.1, 8);
+        }
+        "umbrella_pink" | "umbrella_cyan" => {
+            image(64.0, 64.0);
+            f.disc(v(32.0, 32.0), v(30.0, 30.0), [top - 7.0, top + 4.0], 0.08, 8);
+        }
+        "street_light" | "street_light_double" | "antenna" | "phone_pole" => {
+            image(128.0, 128.0);
+            f.layers(top - if sprite == "phone_pole" { 10.0 } else { 3.0 }, top, 5);
+        }
+        "crane" => {
+            image(256.0, 768.0);
+            f.layers(top - 18.0, top, 7);
+        }
+        // the rest
+        "bus_shelter" => {
+            image(128.0, 56.0);
+            for x in [5.0, 121.0] {
+                for y in [5.0, 51.0] {
+                    f.block([x - 1.5, x + 1.5], [y - 1.5, y + 1.5], [0.0, 36.0], None);
+                }
+            }
+            f.block([2.5, 125.5], [2.5, 53.5], [36.0, 39.0], None);
+        }
+        "bench" => {
+            image(128.0, 48.0);
+            for x in [4.5, 112.5] {
+                f.block([x, x + 11.0], [3.0, 45.0], [0.0, 8.0], None);
+            }
+            f.layers(8.0, 10.0, 3);
+            f.block([8.5, 119.5], [6.5, 12.5], [10.0, 18.0], None); // back rest, along the north edge
+        }
+        "fence" => {
+            image(128.0, 16.0);
+            f.layers(0.5, 14.0, 8);
+        }
+        "railing" => {
+            image(128.0, 12.0);
+            for x in [[0.0, 4.0], [62.0, 66.0], [124.0, 128.0]] {
+                f.block(x, [0.5, 11.5], [0.0, 15.0], None);
+            }
+            f.layers(12.5, 14.0, 2);
+        }
+        "boat_motor" | "boat_motor_blue" | "boat_sail" => {
+            image(40.0, 96.0);
+            f.layers(1.0, 11.0, 8);
+            if sprite == "boat_sail" {
+                f.block([18.8, 21.2], [34.8, 37.2], [11.0, 70.0], None); // mast
+            } else {
+                f.block([11.5, 28.5], [48.0, 59.5], [11.0, 21.0], None); // cabin
+                f.block([11.5, 28.5], [40.5, 48.0], [11.0, 17.0], None); // its windscreen
+            }
+        }
+        "surfboard" => {
+            image(16.0, 64.0);
+            f.layers(1.5, 3.5, 3);
+        }
+        // items to pick up: they float, as thick as their outline
+        "gun_pistol" | "gun_shotgun" | "gun_smg" | "ammo" | "armor_vest" | "health_pack" | "cash" | "pill" => {
+            image(64.0, 64.0);
+            f.layers(top - 1.0, top + 5.0, 7);
+        }
+        _ => return sprite::quad(size[0], size[1], 0.0, 1.0),
+    }
+    f.mesh()
+}
+
 /// Flat-shaded faces, collected.
 struct Faces {
     size: Vec2,
@@ -209,6 +381,8 @@ struct Faces {
     /// Where this sprite starts in its image, and the image's size, px.
     at: Vec2,
     sheet: Vec2,
+    /// Cells per px of the sprite; heights are always in 1/128 cell.
+    cell: Vec2,
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
 }
@@ -216,7 +390,7 @@ struct Faces {
 impl Faces {
     fn new(size: [f32; 2], lift: f32) -> Faces {
         let size = Vec2::from(size);
-        Faces { size, lift, at: Vec2::ZERO, sheet: size / PX, pos: vec![], uv: vec![] }
+        Faces { size, lift, at: Vec2::ZERO, sheet: size / PX, cell: Vec2::splat(PX), pos: vec![], uv: vec![] }
     }
 
     /// Half the sprite's width in pixels: the middle line.
@@ -232,7 +406,7 @@ impl Faces {
         }
         for i in [0, 1, 2, 0, 2, 3] {
             let p = c[i];
-            self.pos.push([p.x * PX - self.size.x / 2.0, p.y * PX - self.lift, p.z * PX - self.size.y / 2.0]);
+            self.pos.push([p.x * self.cell.x - self.size.x / 2.0, p.y * PX - self.lift, p.z * self.cell.y - self.size.y / 2.0]);
             self.uv.push((ink.unwrap_or(p.xz() + self.at) / self.sheet).to_array());
         }
     }
@@ -283,6 +457,17 @@ impl Faces {
         for i in [0, 1] {
             self.face(inside, [c(i, 0, 0), c(i, 1, 0), c(i, 1, 1), c(i, 0, 1)], ink);
             self.face(inside, [c(0, i, 0), c(1, i, 0), c(1, i, 1), c(0, i, 1)], ink);
+        }
+    }
+
+    /// The whole sprite `n` times above each other: any outline gets thick, close enough
+    /// together to look solid from above.
+    fn layers(&mut self, from: f32, to: f32, n: usize) {
+        let s = self.sheet;
+        for i in 0..n {
+            let h = if n == 1 { from } else { from + (to - from) * i as f32 / (n - 1) as f32 };
+            let c = [(0.0, 0.0), (s.x, 0.0), (s.x, s.y), (0.0, s.y)].map(|(x, y)| Vec3::new(x, h, y));
+            self.face(Vec3::new(s.x / 2.0, h - 1.0, s.y / 2.0), c, None);
         }
     }
 
@@ -373,6 +558,14 @@ mod tests {
                 let h = shape.lamp_heights(size, lamps);
                 assert!(h.iter().all(|&h| h > 0.0 && h <= shape.roof() + 1e-5), "{name}: lamps at {h:?}");
             }
+        }
+        // objects: light (there are thousands), and nothing under the ground
+        for (name, o) in &defs.objects {
+            let lift = o.lift + OBJECT_LIFT;
+            let mesh = object(&o.sprite, [o.size, o.size], lift);
+            let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            assert!(pos.len() / 3 <= 130, "{name}: {} triangles", pos.len() / 3);
+            assert!(pos.iter().all(|p| p[1] + lift > -1e-5), "{name}: under the ground");
         }
         // people (in this test: each test costs a start-up)
         let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([Lying::Down, Lying::Dead, Lying::Beaten].map(lying));
