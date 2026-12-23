@@ -883,6 +883,69 @@ for name, along, offsets in (("north", 0, (-0.45, 0.0, 0.45)), ("west", 1, (-0.3
         if path:
             lay(path, dirt=name == "north")
 
+# straight lines where the routes above jog, double back or run side by side: (drop, lay), each a
+# list of lines (x0, z0, x1, z1) or, laid as a dirt track, (x0, z0, x1, z1, True)
+def cells_of(line):
+    x0, z0, x1, z1 = line[:4]
+    return [(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)]
+
+
+STRAIGHTEN = {
+    "north": ([(18, -27, 26, -26), (26, -24, 26, -23), (27, -23, 47, -23), (34, -16, 36, -15)],
+              [(18, -25, 48, -25), (48, -24, 48, -24), (33, -24, 33, -15, True)]),
+    "west": ([(-29, 8, -15, 45)],  # the whole ring: a street down each side, cross streets, a loop to the west
+             [(-17, -2, -17, 45), (-23, 10, -23, 45), (-29, 26, -29, 35), (-22, 10, -18, 10), (-22, 23, -18, 23),
+              (-28, 26, -24, 26), (-28, 35, -18, 35), (-22, 45, -18, 45), (-16, 30, -12, 30)]),
+    "south": ([(28, 65, 29, 70), (28, 64, 29, 64), (31, 69, 31, 70), (23, 72, 28, 73), (7, 71, 17, 73),  # keeps the corner at the church
+               (28, 80, 36, 82), (34, 81, 40, 82), (40, 78, 40, 80)],
+              [(30, 64, 30, 70), (18, 71, 34, 71), (18, 72, 18, 73), (18, 77, 37, 77), (29, 83, 37, 83), (37, 81, 37, 82)]),
+    "east": ([(84, 23, 85, 25), (65, 40, 66, 49), (71, 51, 76, 53), (82, 51, 86, 52)],
+             [(85, 22, 86, 22), (86, 23, 86, 24), (64, 41, 64, 50), (65, 50, 86, 50)]),
+}
+for name, (drop, new) in STRAIGHTEN.items():
+    for c in (c for line in drop for c in cells_of(line)):
+        rd.pop(c, None)
+    for line in new:
+        assert all(buildable(c) for c in cells_of(line)), f"{name}: the road {line} leaves the land"
+        lay(cells_of(line), len(line) > 4)
+
+# the city's dead ends joined into loops: a park loop in the north, a road along the west and the
+# north-east beach, one past the end of the marina and one in the south. After the city was built, so
+# nothing else in it moves. Two stubs stay: (38, 30) and (39, 36), the way onto the quay.
+for c in cells_of((30, 11, 37, 12)):  # a beach outside the road along the north-east
+    ground(*c, IDX["sand"])
+for c in cells_of((41, 25, 43, 25)):  # the boardwalk goes on along the basin
+    ground(*c, IDX["planks"], 1)
+city_drop = {(18, 8), (8, 18), (24, 46)}
+city_new = {c for line in ((13, 9, 17, 9), (9, 13, 9, 17), (9, 19, 9, 23), (18, 42, 18, 42), (29, 12, 36, 12), (36, 13, 36, 13),
+                           (40, 24, 42, 24), (25, 45, 29, 45)) for c in cells_of(line)}
+city_roads -= city_drop
+city_roads |= city_new
+for c in city_drop:
+    ground(*c, IDX["grass"])
+relaid = {c for n in city_new | city_drop for a in range(-2, 3) for b in range(-2, 3) if is_road(*(c := (n[0] + a, n[1] + b)))}
+for x, z in relaid:
+    lay_road(x, z, conn_all(x, z), any(len(conn_all(*n)) >= 3 for n in nb4((x, z)) if road_cell(*n)))
+# what stood there goes; the lamps of the relaid cells come back in their usual places
+gone = lambda i, c: c in city_new | city_drop or c in relaid and "street_light" in objects[i]
+keep = [i for i, (tx, ty, tz, _) in enumerate(taken) if not gone(i, (math.floor(tx), math.floor(tz)))]
+objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
+cars[:] = [c for c in cars if tuple(math.floor(float(v)) for v in re.search(r"pos: \(([-\d.]+), [-\d.]+, ([-\d.]+)\)", c).groups()) not in city_drop]
+
+
+def lamp(x, z):  # every third cell of a straight road, sides alternating
+    conn, side = set(conn_all(x, z)), (x + z) // 3 % 2
+    if (x + z) % 3 or is_crossing(x, z):
+        return
+    if conn == {"n", "s"}:
+        obj(x + (POST if side else 1 - POST), z + 0.5, "street_light", 0.5, angle=PI / 2 if side else -PI / 2, lift=0.6, radius=0.04, trunk=0.015)
+    elif conn == {"e", "w"}:
+        obj(x + 0.5, z + (POST if side else 1 - POST), "street_light", 0.5, angle=PI if side else 0.0, lift=0.6, radius=0.04, trunk=0.015)
+
+
+for c in sorted(relaid):
+    lamp(*c)
+
 # the bridges' landings on the city's beach: clear away what stood there (trees, pickups)
 clear = {(x + a, z + b) for cells in bridges for x, z in cells for a in (-1, 0, 1) for b in (-1, 0, 1) if not mainland(x, z)}
 keep = [i for i, (tx, ty, tz, _) in enumerate(taken) if (math.floor(tx), math.floor(tz)) not in clear]
@@ -890,6 +953,7 @@ objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
 
 # ground: roads, beach, lots (the pieces of land between roads and beach), the sea a few cells out
 SHORE = 3  # the sea is drawn this far out from any land; beyond it the clear colour plays open sea
+CHANNEL = 45  # and this far from the city's centre: the channels between the islands
 near_land = set()
 disc = [(a, b) for a in range(-SHORE, SHORE + 1) for b in range(-SHORE, SHORE + 1) if a * a + b * b <= SHORE * SHORE]
 for x, z in {c for c in LAND if dist[c] == 1} | {(x, z) for (x, y, z) in blocks if y == 0}:
@@ -899,7 +963,7 @@ for x, z in BOX:
         continue  # below, once every road is known
     if mainland(x, z):
         ground(x, z, IDX["sand" if mcoast(x, z) else "grass"])
-    elif (x, 0, z) not in blocks and (x, z) in near_land:
+    elif (x, 0, z) not in blocks and ((x, z) in near_land or math.hypot(x - C, z - C) < CHANNEL):
         ground(x, z, IDX["water"])
 for (x, z), dirt in sorted(rd.items()):
     if dirt:
@@ -974,7 +1038,9 @@ def near_road(c, diag=True):
 
 
 def suburb(lot):
-    """Houses with gardens on plots of 3x3 behind a sidewalk ring, a picket fence in front."""
+    """Houses with gardens on plots of 3x3 behind a sidewalk ring, a picket fence in front; where
+    only 2x2 is left, a cottage with its door on the sidewalk. Behind them vegetable plots, sheds
+    and trees."""
     walk = {c for c in lot if near_road(c)}
     inner = lot - walk
     for c in walk:
@@ -982,12 +1048,12 @@ def suburb(lot):
     if not inner:
         return
     used, gap = set(), set()
-    for px, pz in sorted(inner):
-        if True:
-            plot = {(px + a, pz + b) for a in range(3) for b in range(3)}
+    for size in (3, 2):
+        for px, pz in sorted(inner):
+            plot = {(px + a, pz + b) for a in range(size) for b in range(size)}
             if plot & gap:
                 continue
-            edge = {"n": lambda x, z: z == pz, "s": lambda x, z: z == pz + 2, "w": lambda x, z: x == px, "e": lambda x, z: x == px + 2}
+            edge = {"n": lambda x, z: z == pz, "s": lambda x, z: z == pz + size - 1, "w": lambda x, z: x == px, "e": lambda x, z: x == px + size - 1}
             front = next((s for s in "nswe" if all((x + SIDES[s][0], z + SIDES[s][1]) in walk for x, z in plot if edge[s](x, z))), None)
             if not plot <= inner or front is None:
                 continue
@@ -995,8 +1061,11 @@ def suburb(lot):
             gap |= {(x + a, z + b) for x, z in plot for a in (-1, 0, 1) for b in (-1, 0, 1)}
             dx, dz = SIDES[front]
             # the house: the two rows (or columns) away from the street, two cells of the three wide
-            o = mrng.choice((0, 1))
-            if front in "ns":
+            o = mrng.choice((0, 1)) if size == 3 else 0
+            if size == 2:
+                cells = sorted(plot)
+                door_row = [c for c in cells if edge[front](*c)]
+            elif front in "ns":
                 rows = (pz + 1, pz + 2) if front == "n" else (pz, pz + 1)
                 cells = [(px + o + a, r) for a in (0, 1) for r in rows]
                 door_row = [(px + o + a, rows[0] if front == "n" else rows[1]) for a in (0, 1)]
@@ -1007,11 +1076,13 @@ def suburb(lot):
             mrng.random()  # was: blue or not; the looks come from lrng, so the layout stays
             wall = lrng.choice(("wall_house", "wall_house_blue", "wall_house_yellow"))
             roof = lrng.choice(("roof_tiles", "roof_slate"))
-            levels = 1 if mrng.random() < 0.65 else 2
+            levels = 1 if size == 2 or mrng.random() < 0.65 else 2
             door = mrng.choice(door_row)
             for c in cells:
                 box(*c, levels, roof, wall, faces={(1, front): wall + "_door"} if c == door else None)
             part(CUR, "houses")
+            if size == 2:
+                continue
             # the gate: the front yard cell in front of the door; a picket fence either side of it
             gate = (door[0] + dx, door[1] + dz)
             for x, z in plot:
@@ -1022,8 +1093,15 @@ def suburb(lot):
             for _ in range(mrng.randint(1, 2)):
                 gx, gz = mrng.choice(garden)
                 mplant(gx + mrng.uniform(0.3, 0.7), gz + mrng.uniform(0.3, 0.7))
-    for c in inner - used:  # what's left: a little green with trees
-        if mrng.random() < 0.3:
+    for c in sorted(inner - used):  # what's left: vegetable plots and sheds behind the houses, a little green with trees
+        beside = any(n in used for n in nb4(c))
+        if beside and mrng.random() < 0.3:
+            ground(*c, IDX["field_crops"], mrng.choice((0, 1)))
+            part(CUR, "vegetable plots")
+        elif not beside and not any((n[0], 1, n[1]) in blocks for n in nb8(c)) and mrng.random() < 0.12:
+            box(*c, 1, "planks", "wall_barn", faces={(1, mrng.choice("nesw")): "wall_barn_door"})
+            part(CUR, "sheds")
+        elif mrng.random() < 0.3:
             mplant(c[0] + mrng.uniform(0.25, 0.75), c[1] + mrng.uniform(0.25, 0.75), mrng.choice(("tree", "pine")))
 
 
@@ -1144,11 +1222,11 @@ def industry(lot, kind):
     return False
 
 
-def town_building(lot, wall, sign=None, garage=False):
-    """A 3x3 building like the city's (a room behind a doorway, two floors) whose doorway looks
+def town_building(lot, at, wall, sign=None, garage=False):
+    """A 3x3 building at `at` (its north-west cell) like the city's (a room behind a doorway, two floors) whose doorway looks
     across one sidewalk cell at a paved road: a shop (`sign`: its floor sign, src/shops.rs) or a
     garage (src/garage.rs). Returns its cells and the sidewalk in front, or None if it doesn't fit."""
-    for x0, z0 in sorted(lot, key=lambda c: (mrng.random(), c)):
+    for x0, z0 in (at,):
         fp = {(x0 + a, z0 + b) for a in range(3) for b in range(3)}
         if not fp <= lot or any(near_road(c) for c in fp):
             continue
@@ -1183,15 +1261,19 @@ def town_building(lot, wall, sign=None, garage=False):
     return None
 
 
-# the outer islands' own shops and garage, in their biggest suburb lots; then the lots get built up
+# the outer islands' own shops and garage, at fixed spots; then the lots get built up
 outer_shops = []  # (sign or "garage", doorway, sidewalk in front)
-TOWN = {"south": (("wall_clothes", "shop_clothes", False), ("wall_brick", None, True)), "west": (("wall_gunshop", "shop_guns", False),)}
-lots = [(z, a, set(l)) for z, a, l in lots]
+TOWN = {"south": (((1, 82), "wall_clothes", "shop_clothes", False), ((10, 76), "wall_brick", None, True)),
+        "west": (((-19, 47), "wall_gunshop", "shop_guns", False),)}
+# the churches (built at the end): (north-west cell, side of the door); no lot builds there
+CHURCHES = ((32, 38, "n"), (12, -16, "s"), (36, 68, "s"), (-21, 40, "s"), (83, 52, "n"))  # a city park, the north, south, west and east islands
+churchyards = {(x, z) for x0, z0, _ in CHURCHES for x in range(x0 - 1, x0 + 4) for z in range(z0 - 1, z0 + 5) if not near_road((x, z))}
+lots = [(z, a, set(l) - churchyards) for z, a, l in lots]
 for name, buildings in TOWN.items():
     CUR = name
-    big = max((l for z, a, l in lots if z == name), key=len)
-    for wall, sign, garage in buildings:
-        used = town_building(big, wall, sign, garage)
+    for at, wall, sign, garage in buildings:
+        big = next(l for _, _, l in lots if at in l)
+        used = town_building(big, at, wall, sign, garage)
         assert used, f"no room for {sign or 'a garage'} on the {name} island"
         big -= {(x + a, z + b) for x, z in used for a in (-1, 0, 1) for b in (-1, 0, 1)} - {c for c in big if near_road(c)}
 # the biggest yards get the platforms, a warehouse and containers; the rest one of the last two
@@ -1201,7 +1283,7 @@ for CUR, where, lot in lots:
     if where == "suburbs":
         suburb(lot)
     elif where == "farms":
-        farm(lot, farmsteads < 2 or mrng.random() < 0.6)
+        farm(lot, farmsteads < 3 or mrng.random() < 0.6)
         farmsteads = parts.get(CUR, {}).get("barns", 0)
     elif where == "industry":
         want = kinds.get(id(lot)) or mrng.choice(("warehouse", "containers", "containers"))
@@ -1224,14 +1306,8 @@ for cells in bridges:
 # street lights on the islands' paved roads, like the city's; traffic and parked cars, far fewer
 # than in the city (quiet streets; every AI car costs frame time); parking bays along the suburb and industry curbs
 for (x, z), dirt in sorted(rd.items()):
-    conn = set(conn_all(x, z))
-    if dirt or (x + z) % 3 or is_crossing(x, z):
-        continue
-    side = (x + z) // 3 % 2
-    if conn == {"n", "s"}:
-        obj(x + (POST if side else 1 - POST), z + 0.5, "street_light", 0.5, angle=PI / 2 if side else -PI / 2, lift=0.6, radius=0.04, trunk=0.015)
-    elif conn == {"e", "w"}:
-        obj(x + 0.5, z + (POST if side else 1 - POST), "street_light", 0.5, angle=PI if side else 0.0, lift=0.6, radius=0.04, trunk=0.015)
+    if not dirt:
+        lamp(x, z)
 for (x, z) in sorted(rd):
     conn = set(conn_all(x, z))
     if conn not in ({"n", "s"}, {"e", "w"}) or mrng.random() > 0.012:
@@ -1356,6 +1432,35 @@ for px, pz, a in station_bays:
     else:
         cars[i] = re.sub(r'sprite: "\w+"', 'sprite: "police_car"', cars[i])
 print("police station at", doorway_cell(*station), "with", len(station_bays), "bays")
+
+# the Pink Flamingo, Lola's nightclub (assets/missions/lola_2_singer.luau drops Candy at its door):
+# the city building nearest the marina and the beach. The sunset mural on the ground floor, neon
+# glass above, a boarded dance floor in the room and pink umbrellas on the roof. No random numbers.
+CLUB = (6, 3)
+assert CLUB in built and CLUB not in garages and CLUB not in shops.values() and CLUB != station and faces_road(CLUB)
+cx, cz = CLUB[0] * STEP + 2, CLUB[1] * STEP + 2
+for (x, lvl, z), (faces, collides) in list(blocks.items()):
+    if lvl and cx <= x < cx + 3 and cz <= z < cz + 3:
+        blocks[(x, lvl, z)] = ([faces[0]] + [tile(IDX["wall_mural" if lvl == 1 else "wall_glass"])] * 4, collides)
+for c in (doorway_cell(*CLUB), (cx + 1, cz + 1)):
+    ground(*c, IDX["planks"])
+for u, v in ((0.5, 0.5), (1.5, 0.5), (2.5, 0.5), (0.5, 1.5), (2.5, 1.5), (0.5, 2.5), (1.5, 2.5), (2.5, 2.5)):
+    y = heights[CLUB] + 1.0
+    if all(abs(ty - y) > 0.5 or math.hypot(tx - cx - u, tz - cz - v) > 0.25 + tf for tx, ty, tz, tf in taken):
+        obj(cx + u, cz + v, "umbrella_pink", 0.42, angle=0.0, lift=0.3, radius=0.02, trunk=0.01, y=y)
+print("the Pink Flamingo's door at", doorway_cell(*CLUB))
+
+# the bank, for heists: a tall stone building downtown with its door on the main street, two parking
+# bays in front and a metal vault floor in the room. No random numbers.
+BANK = (4, 5)
+assert BANK in built and BANK not in garages and BANK not in shops.values() and BANK not in (station, CLUB) and faces_road(BANK)
+cx, cz = BANK[0] * STEP + 2, BANK[1] * STEP + 2
+for (x, lvl, z), (faces, collides) in list(blocks.items()):
+    if lvl and cx <= x < cx + 3 and cz <= z < cz + 3:
+        blocks[(x, lvl, z)] = ([faces[0]] + [tile(IDX["wall_stone"])] * 4, collides)
+ground(*doorway_cell(*BANK), IDX["concrete"])
+ground(cx + 1, cz + 1, IDX["metal_plate"])
+print("the bank's door at", doorway_cell(*BANK))
 
 # roof borders: each roof cell open to the sky gets its roof's _edge or _corner version on the
 # sides with no block beside it (a parapet on flat roofs, an eave on the others), turned or
@@ -1496,9 +1601,8 @@ assert beach >= 20, "hardly any umbrellas on the beaches"
 
 # churches: white, with a pink gable roof and a neon cross on the bell tower over the door. 3 cells
 # wide and 4 deep; behind the doorway a room (as in the shops) with the "church" mat
-# (assets/defs/churches.json): the spot for saving the game, Map::way_out leads outside. Fixed spots
-# (north-west cell, side of the door), placed last: only the trees, benches and fences there go.
-CHURCHES = ((32, 38, "n"), (12, -16, "s"), (36, 68, "s"))  # a city park, the north island, the south island
+# (assets/defs/churches.json): the spot for saving the game, Map::way_out leads outside. At the spots
+# in CHURCHES, placed last: only the trees, benches and fences there go.
 for x0, z0, side in CHURCHES:
     dz = SIDES[side][1]
     rows = range(z0, z0 + 4) if side == "n" else range(z0 + 3, z0 - 1, -1)  # from the door to the back
@@ -1539,13 +1643,30 @@ for x0, z0, side in CHURCHES:
     obj(mid + 0.5, room + 0.5, "church", 0.4, angle=0.0, lift=0.02)
 print("churches at", ", ".join(f"{(x + 1, z + (0 if s == 'n' else 3))}" for x, z, s in CHURCHES))
 
+# the big weapons (assets/defs/weapons.json), hidden where it takes effort to get: up on roofs you can only
+# jump to from the roof of a car, on top of the industry's platforms, or far from any road
+for sprite, x, y, z in (
+        ("gun_launcher", 67.5, 3, 40.5),  # top of the industry's platforms, up the ramps
+        ("gun_launcher", 13.5, 3, -14.5),  # the northern church's roof: from a car
+        ("gun_grenade", 82.25, 2, 48.75),  # a low flat roof in the east: from a car
+        ("gun_grenade", 59.5, 2, 73.5),  # a cottage's roof in the south-east: from a car
+        ("gun_grenade", -8.5, 1, 64.5),  # the ground farthest from any road
+        ("gun_molotov", -15.5, 2, -4.5),  # a cottage's roof in the north-west: from a car
+        ("gun_molotov", 22.5, 1, -35.5),  # the northern beach's tip
+        ("gun_molotov", 46.5, 1, 27.5)):  # the end of the northernmost pier
+    near = [o for o, (tx, ty, tz, tf) in zip(objects, taken) if abs(ty - y) < 0.5 and math.hypot(tx - x, tz - z) < PICKUP / 2 + tf + 0.1]
+    assert not near and (math.floor(x), y - 1, math.floor(z)) in blocks, f"{sprite} at {(x, y, z)}: {near or 'nothing to stand on'}"
+    obj(x, z, sprite, PICKUP, angle=0.6, y=y)
+
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):
     walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
     shape = f"corners: {corners[(x, y, z)]}, " if (x, y, z) in corners else ""
     lines.append(f"        ({x}, {y}, {z}): ({shape}faces: ({', '.join(faces)}), collides: {collides}{walk}),")
 lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
-(ROOT / "assets/map.ron").write_text("\n".join(lines))
+# most of a map test is reading this file: leave out spaces and the objects' zeros (map.rs's defaults)
+text = "\n".join(re.sub(r", (lift|radius|trunk|angle): 0\.0+(?=[,)])", "", l) if "lift: " in l else l for l in lines)
+(ROOT / "assets/map.ron").write_text(re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":"))
 print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, "
       f"{HI - LO}x{HI - LO} cells ({LO}..{HI - 1}), the city's island {N}x{N}")
 

@@ -65,11 +65,13 @@ fn decoration_problems(
             (z0..=z1).flat_map(move |z| by_cell.get(&(x, z)).into_iter().flatten().copied())
         })
     };
-    let mut local = map.clone();
+    // the blocks; the objects and bays near a decoration are filled in below
+    let mut local = Map {
+        blocks: map.blocks.clone(),
+        ..default()
+    };
     // the floor of each cell without objects (street level is flat: one look per cell)
-    let mut bare = map.clone();
-    bare.objects.clear();
-    bare.objects_changed();
+    let bare = local.clone();
     let cells: std::cell::RefCell<HashMap<(i32, i32), Option<Option<(f32, Surface)>>>> =
         Default::default();
     for (i, o) in map.objects.iter().enumerate().filter(|(_, o)| deco(o)) {
@@ -173,11 +175,10 @@ fn decoration_problems(
                         let p =
                             origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.1;
                         let p3 = Vec3::new(p.x, at.y, p.y);
-                        person_outline().iter().all(|&d| floor(p + d).is_some())
-                            && floor(p).is_some_and(|(y, s)| {
-                                (y - p3.y).abs() < 0.1 && s == Surface::Ground
-                            })
-                            && bay_at(local, p).is_none()
+                        floor(p).is_some_and(|(y, s)| {
+                            (y - p3.y).abs() < 0.1 && s == Surface::Ground
+                        }) && bay_at(local, p).is_none()
+                            && person_outline().iter().all(|&d| floor(p + d).is_some())
                     })
                     .collect();
                 let (mut seen, mut count) = (vec![false; N * N], 0);
@@ -285,10 +286,8 @@ fn every_decoration_has_a_texture() {
 /// was part of `pickups-map`: pickups of every kind, placed like the decorations.
 #[test]
 fn pickups_of_every_kind_stand_where_they_should() {
-    let mut sprites: BTreeSet<String> = DEFS.pickups.values().map(|p| p.sprite.clone()).collect();
+    let sprites: BTreeSet<String> = DEFS.pickups.values().map(|p| p.sprite.clone()).collect();
     let (counts, _, _, problems) = decoration_problems(&MAP, &sprites);
-    // ponytail: not on the map yet; drop this line once gen_map.py hides them
-    sprites.retain(|s| counts.contains_key(s) || !["gun_launcher", "gun_grenade", "gun_molotov"].contains(&s.as_str()));
     assert!(
         problems.is_empty(),
         "{} problems: {:?}",
@@ -401,7 +400,7 @@ fn churches_can_be_walked_into(map: &Map) {
         .filter(|o| o.sprite == *sprite)
         .map(|o| o.pos.into())
         .collect();
-    assert!(mats.len() >= 3, "churches at {mats:?}");
+    assert!(mats.len() >= 5, "churches at {mats:?}");
     let city = Vec3::new(24.5, 1.0, 24.5);
     let in_city = mats.iter().filter(|m| m.distance(city) < 25.0).count();
     assert_eq!(in_city, 1, "churches in the city, of {mats:?}");
@@ -438,6 +437,8 @@ mod tiles {
     pub const CROSSWALK: u16 = 10;
     pub const FIELDS: [u16; 2] = [24, 25];
     pub const CONTAINERS: [u16; 3] = [31, 32, 33];
+    /// The Pink Flamingo's ground floor.
+    pub const MURAL: u16 = 79;
     pub const HOUSES: [u16; 6] = [36, 37, 38, 39, 48, 49];
 }
 
@@ -474,8 +475,16 @@ fn road_tiles(map: &Map) -> Vec<(IVec3, u8, u8)> {
 }
 
 /// Every road is continuous: each way a road tile is drawn going leads onto another road cell
-/// (no sidewalk, grass or sand between two pieces of a road).
+/// (no sidewalk, grass or sand between two pieces of a road). One test with the next two and the bridges: each
+/// test on its own loads the map again (tools/test-times.sh).
 #[test]
+fn road_tiles_fit_together() {
+    roads_are_continuous();
+    junctions_are_complete();
+    crossings_sit_on_straight_roads_turned_to_match();
+    bridges_have_railings_that_block();
+}
+
 fn roads_are_continuous() {
     let broken: Vec<_> = road_tiles(&MAP)
         .into_iter()
@@ -491,7 +500,6 @@ fn roads_are_continuous() {
 }
 
 /// Every junction is complete: a road cell beside another is drawn joining it.
-#[test]
 fn junctions_are_complete() {
     let open: Vec<_> = road_tiles(&MAP)
         .into_iter()
@@ -508,7 +516,6 @@ fn junctions_are_complete() {
 
 /// Every zebra crossing sits on a straight road (two roads beside it, opposite each other) and
 /// its tile is turned to run with it; crossings are where pedestrians may cross (`Crossing`).
-#[test]
 fn crossings_sit_on_straight_roads_turned_to_match() {
     use crate::map::Dir;
     let ns = Dir::North.bit() | Dir::South.bit();
@@ -602,7 +609,7 @@ fn every_road_can_be_reached_from_the_city() {
         &bad[..bad.len().min(10)]
     );
     assert!(
-        dead_ends <= 15,
+        dead_ends <= 2,
         "{dead_ends} dead ends: join roads up instead"
     );
     let cut_off: Vec<_> = roads.iter().filter(|c| !seen.contains(c)).collect();
@@ -748,7 +755,6 @@ fn each_island_has_its_parts() {
 /// Bridges have railings that block: along both sides of every road cell with water either side,
 /// nobody gets from the road to the water (posts across every way straight out), and the lanes
 /// stay clear.
-#[test]
 fn bridges_have_railings_that_block() {
     use crate::map::Dir;
     let map = &*MAP;
@@ -862,6 +868,7 @@ fn missions_ring_at_phones_on_the_map() {
             panic!("{name:?} and {other:?} are the same phone, at {}", phones.at[i]);
         }
     }
+    lolas_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
@@ -874,5 +881,36 @@ fn missions_ring_at_phones_on_the_map() {
                 assert_eq!(*owner, chain.name, "both ring at {n:?}");
             }
         }
+    }
+}
+
+/// The fixed places in Lola's missions (`vec(x, 1, z)`: the club's door, where people wait): someone
+/// can stand there, beside a road and off the parking bays; and the club is the building behind its door.
+fn lolas_places_are_on_the_map() {
+    use crate::missions::MISSIONS_DIR;
+    let map = &*MAP;
+    let mut places = Vec::new();
+    for name in ["lola_2_singer", "lola_3_packages", "lola_4_icecream"] {
+        let text = std::fs::read_to_string(format!("{MISSIONS_DIR}/{name}.luau")).unwrap();
+        for at in text.split("vec(").skip(1) {
+            let n: Vec<f32> = at.split(')').next().unwrap().split(',').map(|v| v.trim().parse().unwrap()).collect();
+            places.push((name, Vec3::new(n[0], n[1], n[2])));
+        }
+    }
+    assert_eq!(places.len(), 8, "{places:?}");
+    for &(name, p) in &places {
+        let stands = crate::common::person_outline().iter().all(|d| {
+            let q = p.xz() + d;
+            map.ground_at(q.x, p.y, q.y, PERSON_HEIGHT, PERSON_STEP) == Some(1.0) && crate::parking::bay_at(map, q).is_none()
+        });
+        let c = (p - Vec3::Y).floor().as_ivec3();
+        let by_road = !map.is_road(c) && crate::map::Dir::ALL.iter().any(|d| map.is_road(c + d.step()));
+        assert!(stands && by_road, "{name}: nobody can wait at {p}");
+    }
+    let door = places[0].1.floor().as_ivec3() + IVec3::NEG_X;
+    let front = |c: IVec3| map.blocks.get(&c.to_array()).and_then(|b| b.faces[crate::map::Dir::East.face()]).map(|t| t.index);
+    assert!(front(door).is_none(), "the club's door is open");
+    for side in [IVec3::Z, IVec3::NEG_Z] {
+        assert_eq!(front(door + side), Some(tiles::MURAL), "the club's front");
     }
 }
