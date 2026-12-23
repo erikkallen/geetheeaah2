@@ -99,7 +99,7 @@ fn bob_at(t: f32, phase: f32) -> f32 {
 
 /// The glow's disc and material, shared by every item.
 #[derive(Resource)]
-struct GlowLook(Handle<Mesh>, Handle<StandardMaterial>);
+pub(crate) struct GlowLook(Handle<Mesh>, Handle<StandardMaterial>);
 
 impl FromWorld for GlowLook {
     fn from_world(world: &mut World) -> Self {
@@ -125,7 +125,7 @@ impl FromWorld for GlowLook {
 }
 
 /// Makes the item drawn by `e` (resting at height `rest`, at `pos`) bob over a glow `depth` below it.
-fn make_glow(commands: &mut Commands, look: &GlowLook, e: Entity, rest: f32, pos: Vec3, depth: f32) {
+pub(crate) fn make_glow(commands: &mut Commands, look: &GlowLook, e: Entity, rest: f32, pos: Vec3, depth: f32) {
     let phase = pos.x * 1.7 + pos.z * 2.3; // not all in step
     let (mesh, mat) = (look.0.clone(), look.1.clone());
     // silenced: the editor may respawn the sprites in the same frame
@@ -215,7 +215,7 @@ pub fn take(c: &mut Carried, def: &PickupDef, defs: &Defs) -> bool {
 }
 
 /// Whether the player at `player` is close enough to take an item at `at`.
-fn in_reach(player: Vec3, at: Vec3) -> bool {
+pub(crate) fn in_reach(player: Vec3, at: Vec3) -> bool {
     at.xz().distance(player.xz()) <= PICKUP_RANGE && (at.y - player.y).abs() <= LEVEL_REACH
 }
 
