@@ -13,7 +13,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/sim_area.rs`: which cars and people are simulated (`Frozen` for those far from the player); systems that move things skip `Frozen`.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
-- `src/shapes.rs`: 3D shapes for vehicles, with their sprite laid over them from above; a vehicle def picks one with `"shape"` (`flat` without; `extends` inherits it).
+- `src/shapes.rs`: 3D shapes for vehicles (`"shape"` in the vehicle def, `extends` inherits it), people (`walker`, `lying`) and map objects (`object`, by sprite name; one not listed there is a flat sprite). The sprite is laid over the shape from above, so a new texture must keep its parts where the shape expects them.
 - Map and editor: `map.rs` (blocks, mesh, picking, ground heights), `editor.rs`, `sprite.rs`.
 - Data: `assets/defs/*.json`, all merged at startup. One file per feature (`vehicles.json`, `objects.json`, later `weapons.json`); an entry may `extends` another in the same section. The same entry name in two files is an error.
 - Textures: `tools/gen_textures.py` runs the groups in `tools/textures/<group>.py`. The 8-bit look (`graphics.rs`, F8) swaps the pixels of every loaded `textures/x.png` and `tiles.png` for those of `textures_8bit/x.png` / `tiles_8bit.png`: keep loading textures by those paths, and after adding or changing a texture or the atlas run `python3 tools/gen_textures.py --8bit` (or `tools/pixelate.py`) so the 8-bit set matches (same file names and sizes).
@@ -32,8 +32,8 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- the rest in 3D (session "3D sprites for top-down game"): `shapes.rs`, `vehicles.rs`, `car_lights.rs`, `damage.rs`, `taxis.rs`, `police.rs`, `ambulance.rs`, `pedestrians.rs`, `character.rs`.
-- (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `pickups.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `menu.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
+- the rest in 3D (session "3D sprites for top-down game"): `shapes.rs`, `vehicles.rs`, `car_lights.rs`, `damage.rs`, `taxis.rs`, `police.rs`, `ambulance.rs`, `pedestrians.rs`, `character.rs`, `player.rs`, `common.rs`, `melee.rs`, `missions.rs`, `pickups.rs`, `editor.rs`, `world.rs`, `daynight.rs`.
+- (nobody): `map.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `weapons.rs`, `hud.rs`, `menu.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks

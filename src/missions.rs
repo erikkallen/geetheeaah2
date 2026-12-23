@@ -599,7 +599,7 @@ fn hold_waiting(
             continue;
         }
         (p.pos, p.heading, walk.moving) = (w.at, w.heading, false);
-        *t = sprite::transform(w.at, w.heading, 0.03);
+        *t = sprite::transform(w.at, w.heading, crate::shapes::PERSON_LIFT);
         if let Ok(mut t) = waves.get_mut(w.wave) {
             let s = time.elapsed_secs();
             *t = sprite::transform(w.at + Vec3::new(0.0, 0.0, -0.3 - 0.04 * (s * 6.0).sin().abs()), 0.35 * (s * 8.0).sin(), 0.5);

@@ -736,8 +736,8 @@ fn sync_objects(
     mut built: Local<Option<(u64, Option<i32>)>>,
     mut drawn: Local<Vec<Object>>,
     mut mats: Local<HashMap<String, Handle<StandardMaterial>>>,
-    // one mesh per size, shared, so the renderer draws objects alike in one batch
-    mut shapes: Local<HashMap<[u32; 3], Handle<Mesh>>>,
+    // one mesh per kind and size, shared, so the renderer draws objects alike in one batch
+    mut shapes: Local<HashMap<(String, [u32; 3]), Handle<Mesh>>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -752,7 +752,7 @@ fn sync_objects(
         return;
     }
     drawn.clone_from(&map.map.objects);
-    let mut shape = |kind: u32, a: f32, b: f32, make: &dyn Fn() -> Mesh| shapes.entry([kind, a.to_bits(), b.to_bits()]).or_insert_with(|| meshes.add(make())).clone();
+    let mut shape = |kind: &str, dims: [f32; 3], make: &dyn Fn() -> Mesh| shapes.entry((kind.into(), dims.map(f32::to_bits))).or_insert_with(|| meshes.add(make())).clone();
     for e in &existing {
         commands.entity(e).despawn();
     }
@@ -767,9 +767,9 @@ fn sync_objects(
             .clone();
         commands.spawn((
             ObjectSprite(i),
-            Mesh3d(shape(0, o.size[0], o.size[1], &|| sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
+            Mesh3d(shape(&o.sprite, [o.size[0], o.size[1], o.lift], &|| crate::shapes::object(&o.sprite, o.size, o.lift + crate::shapes::OBJECT_LIFT))),
             MeshMaterial3d(mat),
-            sprite::transform(Vec3::from(o.pos), o.angle, o.lift + 0.02),
+            sprite::transform(Vec3::from(o.pos), o.angle, o.lift + crate::shapes::OBJECT_LIFT),
         ));
         if o.trunk > 0.0 && o.lift > 0.0 {
             let bark = mats
@@ -778,7 +778,7 @@ fn sync_objects(
                 .clone();
             commands.spawn((
                 ObjectSprite(i),
-                Mesh3d(shape(1, o.trunk, o.lift, &|| Cylinder::new(o.trunk, o.lift).into())),
+                Mesh3d(shape("<trunk>", [o.trunk, o.lift, 0.0], &|| Cylinder::new(o.trunk, o.lift).into())),
                 MeshMaterial3d(bark),
                 Transform::from_translation(Vec3::from(o.pos) + Vec3::Y * o.lift / 2.0),
             ));

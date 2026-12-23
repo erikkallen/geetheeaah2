@@ -10,7 +10,7 @@ use crate::events::Knocked;
 use crate::map::{CarSpawn, Map, Object};
 use crate::police::Police;
 use crate::schedule::Stage;
-use crate::shapes::CAR_LIFT;
+use crate::shapes::{self, CAR_LIFT};
 use crate::sprite;
 use bevy::prelude::*;
 
@@ -138,11 +138,11 @@ fn seat_riders(
                 let (mesh, mats) = looks.get_or_insert_with(|| {
                     let names = crate::pedestrians::PEDESTRIAN_SPRITES.iter().chain(&["officer"]);
                     let mats = names.map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png"))))).collect();
-                    (meshes.add(sprite::quad(32.0 * sprite::PX, 32.0 * sprite::PX, 0.0, 0.25)), mats)
+                    (meshes.add(shapes::walker(0, shapes::BODY_HALF)), mats)
                 });
                 let n = mats.len() - 1;
                 let look = if police { n } else { e.index_u32() as usize % n };
-                let seat = Transform::from_xyz(0.0, 0.02, -0.03).with_scale(Vec3::splat(0.8));
+                let seat = Transform::from_xyz(0.0, shapes::saddle(), -0.03).with_scale(Vec3::splat(shapes::RIDER_SCALE));
                 let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats[look].clone()), seat, ChildOf(e))).id();
                 commands.entity(e).insert(Rider(child));
             }

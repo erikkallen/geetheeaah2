@@ -438,13 +438,14 @@ fn knock_over(
         }
         // the object itself, tumbling off the way the car went
         let tex = assets.load(format!("textures/{}.png", o.sprite));
+        let lift = o.lift.min(0.03);
         let vel = k.vel * DEBRIS_SPEED + Vec2::new(rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
         commands.spawn((
             InPlay,
-            Debris { pos, vel, angle: o.angle, spin: rng.range(-12.0, 12.0), lift: o.lift.min(0.03) },
-            Mesh3d(meshes.add(sprite::quad(o.size[0], o.size[1], 0.0, 1.0))),
+            Debris { pos, vel, angle: o.angle, spin: rng.range(-12.0, 12.0), lift },
+            Mesh3d(meshes.add(crate::shapes::object(&o.sprite, o.size, lift))),
             MeshMaterial3d(materials.add(sprite::material(tex))),
-            sprite::transform(pos, o.angle, o.lift),
+            sprite::transform(pos, o.angle, lift),
         ));
     }
 }

@@ -39,7 +39,8 @@ use crate::events::{Busted, Crime, CrimeKind, Damage, Died, ShotFired};
 use crate::map::{Map, Surface, raycast};
 use crate::pedestrians::{Down, Panic};
 use crate::schedule::Stage;
-use crate::sprite::{self, PX};
+use crate::shapes::{self, Lying, PERSON_LIFT};
+use crate::sprite;
 use crate::traffic::CarAi;
 use crate::weapons::{HAND_HEIGHT, ray_car, ray_circle, wall_distance};
 use bevy::platform::collections::HashMap;
@@ -263,7 +264,7 @@ struct OfficerLooks {
     walk: Handle<StandardMaterial>,
     down: Handle<StandardMaterial>,
     dead: Handle<StandardMaterial>,
-    /// 48x48 quad for lying on the ground.
+    /// Lying dead.
     lying: Handle<Mesh>,
     tracer: (Handle<Mesh>, Handle<StandardMaterial>),
 }
@@ -277,11 +278,11 @@ fn load_looks(mut commands: Commands, assets: Res<AssetServer>, mut meshes: ResM
     let (walk, down, dead) = (look("officer_walk"), look("officer_down"), look("officer_dead"));
     let tracer = materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..sprite::material(assets.load("textures/tracer.png")) });
     commands.insert_resource(OfficerLooks {
-        frames: walk_frames(&mut meshes),
+        frames: walk_frames(&mut meshes, shapes::BODY_HALF),
         walk,
         down,
         dead,
-        lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)),
+        lying: meshes.add(shapes::lying(Lying::Dead)),
         tracer: (meshes.add(sprite::quad(1.0, 1.0, 0.0, 1.0)), tracer),
     });
 }
@@ -631,9 +632,9 @@ fn dispatch(
     // ponytail: same bundle as vehicles::spawn_cars; share a helper once traffic settles
     let mut car = commands.spawn((
         InPlay,
-        Mesh3d(meshes.add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0))),
+        Mesh3d(meshes.add(def.shape.mesh(def.size))),
         MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", def.sprites[0]))))),
-        sprite::transform(pos, heading, 0.04),
+        sprite::transform(pos, heading, shapes::CAR_LIFT),
         Car { pos, heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling, rider: def.rider, impact: 0.0 },
         Health::new(def.damage.health),
         VehicleDamage::new(&def),
@@ -782,7 +783,7 @@ fn officer(looks: &OfficerLooks, pos: Vec3, heading: f32, car: Entity, shoot_in:
         InPlay,
         Mesh3d(looks.frames[0].clone()),
         MeshMaterial3d(looks.walk.clone()),
-        sprite::transform(pos, heading, 0.03),
+        sprite::transform(pos, heading, PERSON_LIFT),
         Pedestrian { pos, heading, turn_in: 0.0, look: 0 },
         Health::new(OFFICER_HEALTH),
         Officer { car, walked: 0.0, shoot_in, search: None },
@@ -930,7 +931,7 @@ fn officers_on_foot(
         if mesh.0 != looks.frames[frame] {
             mesh.0 = looks.frames[frame].clone();
         }
-        *t = sprite::transform(ped.pos, ped.heading, 0.03);
+        *t = sprite::transform(ped.pos, ped.heading, PERSON_LIFT);
     }
 }
 

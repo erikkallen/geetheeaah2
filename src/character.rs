@@ -12,7 +12,7 @@
 //! Only the walk sheet: the player has no lying sprites (on death they respawn at once).
 
 use crate::AppState;
-use crate::common::{InPlay, Player};
+use crate::common::{InPlay, Player, Walk, walk_frames};
 use bevy::asset::RenderAssetUsages;
 use bevy::input::{ButtonState, InputSystems};
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -22,6 +22,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 pub type Rgb = [u8; 3];
 
 pub const BODIES: [&str; 3] = ["slim", "regular", "broad"];
+/// Half their width in sprite px (tools/textures/character.py).
+const BODY_HALVES: [f32; 3] = [6.0, 8.0, 10.0];
 pub const SKINS: [(&str, Rgb); 5] =
     [("light", [230, 190, 150]), ("pale", [245, 210, 180]), ("tan", [200, 150, 110]), ("brown", [150, 100, 70]), ("dark", [95, 60, 40])];
 pub const HAIRS: [(&str, Rgb); 6] =
@@ -335,9 +337,20 @@ fn compose_sheet(look: Res<PlayerLook>, sprite: Res<PlayerSprite>, mut events: M
     }
 }
 
-/// The player (player.rs loads the old player_walk.png) wears the sheet instead.
-fn wear_sheet(sprite: Res<PlayerSprite>, players: Query<&MeshMaterial3d<StandardMaterial>, Added<Player>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    for m in &players {
+/// The player (player.rs loads the old player_walk.png) wears the sheet instead,
+/// and has the body's build.
+fn wear_sheet(
+    look: Res<PlayerLook>,
+    sprite: Res<PlayerSprite>,
+    mut players: Query<(Ref<Player>, &mut Walk, &MeshMaterial3d<StandardMaterial>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (p, mut walk, m) in &mut players {
+        if !p.is_added() && !look.is_changed() {
+            continue;
+        }
+        walk.frames = walk_frames(&mut meshes, BODY_HALVES[look.body]);
         if let Some(mut mat) = materials.get_mut(m) {
             mat.base_color_texture = Some(sprite.sheet.clone());
         }

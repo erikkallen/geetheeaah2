@@ -18,6 +18,7 @@ use crate::editor::{Editor, MapRes};
 use crate::events::{BrokeIn, Crime, CrimeKind, Died};
 use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
+use crate::shapes::{self, PERSON_LIFT};
 use crate::sprite;
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -216,12 +217,12 @@ fn spawn_player(
     let (pos, heading) = start_spot(&map.map, ed.focus.x, ed.focus.z, ed.level).unwrap_or((ed.focus, 0.0));
     // ponytail: respawn where play started; shops.rs then moves the player to the hospital
     commands.insert_resource(RespawnPoint(pos));
-    let frames = walk_frames(&mut meshes);
+    let frames = walk_frames(&mut meshes, shapes::BODY_HALF);
     commands.spawn((
         InPlay,
         Mesh3d(frames[0].clone()),
         MeshMaterial3d(materials.add(sprite::material(assets.load("textures/player_walk.png")))),
-        sprite::transform(pos, heading, 0.03),
+        sprite::transform(pos, heading, PERSON_LIFT),
         Player { pos, heading, vy: 0.0 },
         Walk { frames, walked: 0.0, moving: false },
         Health::new(PLAYER_HEALTH),
@@ -278,7 +279,7 @@ fn walk(
             p.vy = 0.0;
         }
     }
-    **t = sprite::transform(p.pos, p.heading, 0.03);
+    **t = sprite::transform(p.pos, p.heading, PERSON_LIFT);
     if map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
         commands.entity(*e).insert(Sinking(0.0));
     }
@@ -394,7 +395,7 @@ fn jack(
     if to_car.length_squared() > 1e-6 {
         p.heading = to_car.x.atan2(-to_car.y);
     }
-    *t = sprite::transform(p.pos, p.heading, 0.03);
+    *t = sprite::transform(p.pos, p.heading, PERSON_LIFT);
     if k >= 1.0 && !j.pulled {
         j.pulled = true;
         // from the driver's seat, out past the player
@@ -438,8 +439,7 @@ fn ride(driving: Res<Driving>, cars: Query<&Car>, player: Single<(&mut Transform
     let Some(c) = driving.0.and_then(|e| cars.get(e).ok()).filter(|c| c.rider) else { return };
     let (mut t, mut vis) = player.into_inner();
     *vis = Visibility::Inherited;
-    // a bit smaller than walking, so the bike shows around them
-    *t = sprite::transform(c.pos, c.heading, 0.06).with_scale(Vec3::splat(0.8));
+    *t = sprite::transform(c.pos, c.heading, shapes::CAR_LIFT + shapes::saddle()).with_scale(Vec3::splat(shapes::RIDER_SCALE));
 }
 
 /// Walk-cycle frames for everyone walking (player and pedestrians).

@@ -20,7 +20,8 @@ use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired
 use crate::map::{FULL, Map, Surface, chunk_of};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
-use crate::sprite::{self, PX};
+use crate::shapes::{self, Lying, PERSON_LIFT};
+use crate::sprite;
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -104,11 +105,11 @@ fn spawn_pedestrians(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     // the sprites first: scenarios spawn their own people with them too
-    let frames = walk_frames(&mut meshes);
+    let frames = walk_frames(&mut meshes, shapes::BODY_HALF);
     let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
     let walk = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "walk")).collect();
     let down = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
-    commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0)) });
+    commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(shapes::lying(Lying::Down)) });
     let map = &map.map;
     let mut cells: HashMap<(i32, i32), Vec<[i32; 3]>> = HashMap::new();
     for (&[x, y, z], b) in &map.blocks {
@@ -172,7 +173,7 @@ fn keep_crowd(
             Some(e) => {
                 let (_, mut p, mut t, ..) = people.get_mut(e).unwrap();
                 (p.pos, p.heading) = (pos, heading);
-                *t = sprite::transform(pos, heading, 0.03);
+                *t = sprite::transform(pos, heading, PERSON_LIFT);
                 commands.entity(e).remove::<Panic>(); // sim_area.rs wakes them next frame
             }
             None => {
@@ -197,7 +198,7 @@ pub fn spawn_pedestrian(commands: &mut Commands, pos: Vec3, heading: f32) -> Ent
         world.entity_mut(e).insert((
             Mesh3d(frames[0].clone()),
             MeshMaterial3d(material),
-            sprite::transform(pos, heading, 0.03),
+            sprite::transform(pos, heading, PERSON_LIFT),
             Pedestrian { pos, heading, turn_in, look },
             Walk { frames, walked: 0.0, moving: false },
             Health::new(punches as f32 * crate::melee::PUNCH_DAMAGE),
@@ -365,7 +366,7 @@ pub(crate) fn wander(
         };
         w.moving = speed.is_some();
         w.walked += speed.unwrap_or(0.0) * dt;
-        *t = sprite::transform(p.pos, p.heading, 0.03);
+        *t = sprite::transform(p.pos, p.heading, PERSON_LIFT);
     }
 }
 
@@ -412,7 +413,7 @@ fn tumble(mut commands: Commands, time: Res<Time>, mut people: Query<(Entity, &m
         let k = (tb.t / TUMBLE_TIME).min(1.0);
         let (at, spin) = tumble_at(tb.from, tb.to, p.heading, k);
         p.pos = tb.from.lerp(tb.to, k);
-        *t = sprite::transform(at, spin, 0.03);
+        *t = sprite::transform(at, spin, PERSON_LIFT);
         if k >= 1.0 {
             commands.entity(e).remove::<Tumble>();
         }
@@ -534,7 +535,7 @@ fn kill(
     body.insert(Dead).remove::<(Walk, Down, Panic, Tumble)>();
     if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {
         body.insert((
-            Mesh3d(meshes.add(sprite::quad(48.0 * PX, 48.0 * PX, 0.0, 1.0))),
+            Mesh3d(meshes.add(shapes::lying(if sprite == "beaten" { Lying::Beaten } else { Lying::Dead }))),
             MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_{sprite}.png"))))),
         ));
     } else {

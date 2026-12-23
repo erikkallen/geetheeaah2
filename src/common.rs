@@ -7,7 +7,7 @@
 
 use crate::defs::Handling;
 use crate::map::Map;
-use crate::sprite::{self, PX};
+use crate::shapes;
 use bevy::prelude::*;
 
 /// Player walking speed, cells per second (a cell is ~8 m: a car, 0.5 cells, is ~4.5 m long).
@@ -87,10 +87,10 @@ pub struct Walk {
     pub moving: bool,
 }
 
-/// The four walk-cycle frames of a 4-frame sheet; frame 0 doubles as the standing pose.
-pub fn walk_frames(meshes: &mut Assets<Mesh>) -> [Handle<Mesh>; 4] {
-    let size = 32.0 * PX;
-    [0, 1, 2, 3].map(|i| meshes.add(sprite::quad(size, size, i as f32 / 4.0, (i + 1) as f32 / 4.0)))
+/// The four walk-cycle frames of a 4-frame sheet, for a body `half` px wide each side
+/// (`shapes::BODY_HALF`); frame 0 doubles as the standing pose.
+pub fn walk_frames(meshes: &mut Assets<Mesh>, half: f32) -> [Handle<Mesh>; 4] {
+    [0, 1, 2, 3].map(|i| meshes.add(shapes::walker(i, half)))
 }
 
 /// A vehicle (car, truck, motorbike); its kind's numbers come from assets/defs.

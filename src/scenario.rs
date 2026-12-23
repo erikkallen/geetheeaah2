@@ -29,7 +29,7 @@ const SCENARIOS: [&str; 17] = [
     // (screenshot; the values are checked in checks::hud), and the first hint (hints.rs) at the
     // bottom
     "hud",
-    // one of each preset in assets/defs/decorations.json on open ground around the player: each
+    // one of each object preset (but the crane) on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
     // the generated map's busiest roof, its decorations drawn (screenshot; where they stand is
@@ -72,7 +72,7 @@ const SCENARIOS: [&str; 17] = [
     // pairs of cars rolling along, the left one coasting and the right one braking, from the
     // driving camera: at noon (target/scenario-brake-lights-noon.png), then at 22:00 (screenshot)
     "brake-lights",
-    // every regular car in 3D, the player's in the middle, and one dented, one on fire and one
+    // every kind of vehicle and regular car in 3D, one dented, one on fire and three
     // burnt out, from the height of a car standing still (screenshot)
     "cars-3d",
 ];
@@ -344,6 +344,15 @@ fn riders(
             bikes.push(crate::vehicles::spawn_car(&mut commands, spawn));
         }
         driving.0 = Some(bikes[0]);
+        // and people: standing, walking, lying hurt, run over
+        for i in 0..4 {
+            let e = crate::pedestrians::spawn_pedestrian(&mut commands, p.pos + Vec3::new(i as f32 * 0.45 - 0.7, 0.0, 0.6), i as f32 * 0.6);
+            match i {
+                2 => crate::pedestrians::lie_down(&mut commands, e),
+                3 => commands.queue(move |world: &mut World| world.get_mut::<Health>(e).unwrap().hp = 0.0),
+                _ => {}
+            }
+        }
         return;
     }
     let seated = riders.iter().count();
@@ -578,26 +587,30 @@ fn cars_3d(
     mut cars: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
     mut row: Local<Vec<Entity>>,
 ) {
-    const SPRITES: [&str; 11] = ["car_blue", "car_yellow", "car_white", "car_black", "car_red", "car_pink", "car_teal", "car_wagon", "car_white", "car_yellow", "car_red"];
+    const SPRITES: [&str; 18] = [
+        "car_blue", "car_yellow", "police_car", "car_sport", "car_old", "truck_cargo", "ambulance", "motorbike_red", // straight
+        "car_sport_yellow", "police_car", "car_wagon", "car_old_cream", "truck_blue", "car_white", "car_yellow", // turned; the last two hurt
+        "car_red", "truck_blue", "motorbike", // burnt out
+    ];
     if row.is_empty() {
         for (i, sprite) in SPRITES.iter().enumerate() {
-            // the burnt out one off to the side: it blows up
-            let pos = if i == 10 { Vec3::new(18.6, 1.0, 17.5) } else { Vec3::new(13.6 + (i % 5) as f32 * 0.8, 1.0, 16.5 + (i / 5) as f32) };
-            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 5 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: false };
+            // the burnt out ones off to the side: they blow up
+            let pos = if i >= 15 { Vec3::new(12.8 + (i - 15) as f32 * 1.9, 1.0, 19.3) } else { Vec3::new(12.8 + (i % 8) as f32 * 0.8, 1.0, 16.5 + (i / 8) as f32 * 1.1) };
+            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 8 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: *sprite == "motorbike_red" };
             row.push(crate::vehicles::spawn_car(&mut commands, spawn));
         }
-        driving.0 = Some(row[7]);
+        driving.0 = Some(row[10]);
         return;
     }
     let clock = scenario.clock(&time);
-    for (i, hp) in [(8, 50.0), (9, 24.0), (10, 0.0)] {
+    for (i, hp) in [(13, 50.0), (14, 24.0), (15, 0.0), (16, 0.0), (17, 0.0)] {
         if let Ok((mut h, false)) = cars.get_mut(row[i]) {
             h.hp = hp;
         }
     }
-    let loaded = SPRITES.iter().chain(&["wreck_car", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
         && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
-    let wrecked = cars.get(row[10]).is_ok_and(|(_, w)| w);
+    let wrecked = row[15..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
     // the camera is down and the explosion over
     if (loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1) || clock > SETTLE {
         scenario.finish(&time, loaded && wrecked, format!("textures loaded {loaded}, wreck {wrecked}"));
@@ -627,11 +640,11 @@ fn decorations(
     mut stretched: Local<bool>,
 ) {
     if test.placed.is_empty() {
-        let text = std::fs::read_to_string("assets/defs/decorations.json").unwrap_or_default();
-        let defs = match crate::defs::Defs::parse_all([("decorations.json", text.as_str())]) {
-            Ok(d) if !d.objects.is_empty() => d,
-            other => return scenario.finish(&time, false, format!("decorations.json: {:?}", other.err())),
+        let mut defs = match crate::defs::Defs::load(crate::defs::DEFS_DIR) {
+            Ok(d) => d,
+            Err(e) => return scenario.finish(&time, false, e),
         };
+        defs.objects.retain(|_, o| o.size <= 1.0); // no room for the crane
         let missing: Vec<_> = defs.objects.values().filter(|o| !std::path::Path::new(&format!("assets/textures/{}.png", o.sprite)).exists()).map(|o| o.sprite.clone()).collect();
         if !missing.is_empty() {
             return scenario.finish(&time, false, format!("no texture for {missing:?}"));
@@ -645,7 +658,7 @@ fn decorations(
         };
         player.pos = at + Vec3::Z * 0.2;
         for (i, (name, def)) in defs.objects.iter().enumerate() {
-            let pos = at + Vec3::new((i % 6) as f32 * 0.6 - 1.5, 0.0, (i / 6) as f32 * 0.6 - 1.0);
+            let pos = at + Vec3::new((i % 9) as f32 * 0.65 - 2.6, 0.0, (i / 9) as f32 * 0.65 - 1.8);
             let image = assets.load(format!("textures/{}.png", def.sprite));
             test.textures.push(image);
             test.placed.push((name.clone(), map.map.objects.len()));
