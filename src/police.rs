@@ -43,6 +43,7 @@ use crate::shapes::{self, Lying, PERSON_LIFT};
 use crate::sprite;
 use crate::traffic::CarAi;
 use crate::weapons::{HAND_HEIGHT, ray_car, ray_circle, wall_distance};
+use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::collections::VecDeque;
@@ -133,7 +134,7 @@ const BOARD_MARGIN: f32 = 0.25;
 /// Distance per walk-cycle frame (as player.rs).
 const STRIDE: f32 = 0.12;
 /// Turns tried, in order, when the way to the goal is blocked: slide along walls and cars.
-const TURNS: [f32; 7] = [0.0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8];
+pub(crate) const TURNS: [f32; 7] = [0.0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8];
 const TRACER_TIME: f32 = 0.08;
 const TRACER_WIDTH: f32 = 0.025;
 /// The police station's front desk: a map object with this sprite in the station's room.
@@ -803,7 +804,7 @@ pub fn spawn_officer(commands: &mut Commands, pos: Vec3, heading: f32, car: Enti
 
 /// One step of `dist` along `heading` from `pos` (sliding round what is in the way,
 /// `common::slide`), if a person can go there: no water ahead.
-fn walk_step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dist: f32, dt: f32) -> Option<Vec3> {
+pub(crate) fn walk_step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32, dist: f32, dt: f32) -> Option<Vec3> {
     let fwd = forward(heading);
     let (next, floor) = crate::common::slide(map, cars, pos, fwd * dist, outline)?;
     let look = next + Vec3::new(fwd.x, 0.0, fwd.y) * 0.2;
@@ -812,6 +813,51 @@ fn walk_step(map: &Map, cars: &[&Car], outline: &[Vec2], pos: Vec3, heading: f32
         return None;
     }
     Some(next.with_y(settle(next.y, floor, dt)))
+}
+
+/// Whether someone standing at `feet` can shoot at `target` (the player, or the `car` they drive):
+/// at most `range` cells away, on the same level and no wall in between.
+pub(crate) fn clear_shot(map: &Map, feet: Vec3, target: Vec3, car: Option<&Car>, range: f32) -> bool {
+    let to = (target - feet).xz();
+    // up to the side of the car
+    let margin = car.map_or(0.0, |c| c.half.y) + 0.1;
+    to.length() < range && (target.y - feet.y).abs() < LEVEL_REACH && wall_distance(map, feet + Vec3::Y * HAND_HEIGHT, to.normalize_or_zero(), range) >= to.length() - margin
+}
+
+/// Shots at the player, by officers and by armed guards (guards.rs).
+#[derive(SystemParam)]
+pub(crate) struct Gunfire<'w> {
+    looks: Res<'w, OfficerLooks>,
+    pub(crate) rng: ResMut<'w, Rng>,
+    shots: MessageWriter<'w, ShotFired>,
+    damage: MessageWriter<'w, Damage>,
+}
+
+impl Gunfire<'_> {
+    /// `by`, standing at `feet`, fires one shot at `target` (the player, or the car they drive,
+    /// `car`), up to `range` cells far and `spread` radians wide. A hit does `damage`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shoot(&mut self, commands: &mut Commands, map: &Map, by: Entity, feet: Vec3, (target, at): (Entity, Vec3), car: Option<&Car>, range: f32, spread: f32, damage: f32) {
+        let hand = feet + Vec3::Y * HAND_HEIGHT;
+        let aim = heading_of((at - feet).xz()) + self.rng.range(-0.5, 0.5) * spread;
+        let (from, d) = (feet.xz(), forward(aim));
+        let wall = wall_distance(map, hand, d, range);
+        // ponytail: only you (or your car) can be hit; pedestrians in between are missed
+        let hit = car.map_or_else(|| ray_circle(from, d, at.xz(), PERSON_RADIUS), |c| ray_car(from, d, c)).filter(|&h| h < wall);
+        if hit.is_some() {
+            self.damage.write(Damage { target, amount: damage, source: Some(by) });
+        }
+        self.shots.write(ShotFired { shooter: by, from: hand, heading: aim });
+        let end = hit.unwrap_or(wall);
+        let mid = from + d * end / 2.0;
+        commands.spawn((
+            InPlay,
+            Mesh3d(self.looks.tracer.0.clone()),
+            MeshMaterial3d(self.looks.tracer.1.clone()),
+            sprite::transform(Vec3::new(mid.x, hand.y, mid.y), aim, 0.0).with_scale(Vec3::new(TRACER_WIDTH, 1.0, end)),
+            Tracer(TRACER_TIME),
+        ));
+    }
 }
 
 /// Officers on foot: after you while they see you (to arrest you, or from 3 stars to shoot at
@@ -826,9 +872,7 @@ fn officers_on_foot(
     heat: Res<Heat>,
     driving: Res<Driving>,
     looks: Res<OfficerLooks>,
-    mut rng: ResMut<Rng>,
-    mut shots: MessageWriter<ShotFired>,
-    mut damage: MessageWriter<Damage>,
+    mut gun: Gunfire,
     player: Single<(Entity, &Player)>,
     cars: Query<&Car>,
     homes: Query<&Car, (With<Police>, Without<Wreck>)>,
@@ -848,15 +892,7 @@ fn officers_on_foot(
             commands.entity(e).despawn();
             continue;
         }
-        let hand = ped.pos + Vec3::Y * HAND_HEIGHT;
-        let dir = to_target.normalize_or_zero();
-        // a clear line to you (to the side of your car)
-        let margin = in_car.map_or(0.0, |(_, c)| c.half.y) + 0.1;
-        let shooting = heat.seen
-            && wanted.level >= SHOOT_LEVEL
-            && dist < SHOOT_RANGE
-            && (target.y - ped.pos.y).abs() < LEVEL_REACH
-            && wall_distance(map, hand, dir, SHOOT_RANGE) >= dist - margin;
+        let shooting = heat.seen && wanted.level >= SHOOT_LEVEL && clear_shot(map, ped.pos, target, in_car.map(|c| c.1), SHOOT_RANGE);
         let (goal, stop_at) = if wanted.level == 0 {
             // ponytail: they vanish into their car; a stolen or burnt-out one and they just vanish
             match homes.get(o.car) {
@@ -872,7 +908,7 @@ fn officers_on_foot(
             if done {
                 let spot = match o.search {
                     None => heat.guess().unwrap_or(seen_at),
-                    Some(_) => seen_at + Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * OFFICER_SEARCH,
+                    Some(_) => seen_at + Vec3::new(gun.rng.range(-1.0, 1.0), 0.0, gun.rng.range(-1.0, 1.0)) * OFFICER_SEARCH,
                 };
                 o.search = Some((spot, OFFICER_SPOT_SECS));
             }
@@ -907,25 +943,8 @@ fn officers_on_foot(
         }
         o.shoot_in -= dt;
         if shooting && o.shoot_in <= 0.0 {
-            o.shoot_in = SHOOT_EVERY * rng.range(0.8, 1.2);
-            let aim = heading_of(to_target) + rng.range(-0.5, 0.5) * SPREAD;
-            let (from, d) = (ped.pos.xz(), forward(aim));
-            let wall = wall_distance(map, hand, d, SHOOT_RANGE);
-            // ponytail: only you (or your car) can be hit; pedestrians in between are missed
-            let hit = in_car.map_or_else(|| ray_circle(from, d, p.pos.xz(), PERSON_RADIUS), |(_, c)| ray_car(from, d, c)).filter(|&h| h < wall);
-            if hit.is_some() {
-                damage.write(Damage { target: target_e, amount: SHOT_DAMAGE, source: Some(e) });
-            }
-            shots.write(ShotFired { shooter: e, from: hand, heading: aim });
-            let end = hit.unwrap_or(wall);
-            let mid = from + d * end / 2.0;
-            commands.spawn((
-                InPlay,
-                Mesh3d(looks.tracer.0.clone()),
-                MeshMaterial3d(looks.tracer.1.clone()),
-                sprite::transform(Vec3::new(mid.x, hand.y, mid.y), aim, 0.0).with_scale(Vec3::new(TRACER_WIDTH, 1.0, end)),
-                Tracer(TRACER_TIME),
-            ));
+            o.shoot_in = SHOOT_EVERY * gun.rng.range(0.8, 1.2);
+            gun.shoot(&mut commands, map, e, ped.pos, (target_e, target), in_car.map(|c| c.1), SHOOT_RANGE, SPREAD, SHOT_DAMAGE);
         }
         let frame = if moving { (o.walked / STRIDE) as usize % 4 } else { 0 };
         if mesh.0 != looks.frames[frame] {
