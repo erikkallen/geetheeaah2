@@ -135,6 +135,8 @@ impl Apply {
 
 #[derive(Resource)]
 pub struct Editor {
+    /// `MapRes::generation` as last saved or loaded: another one is unsaved edits.
+    pub saved: u64,
     mode: Mode,
     /// Floor used when clicking empty space, and the cut-off for `hide_above`. The game starts on it.
     pub level: i32,
@@ -238,6 +240,7 @@ fn setup(
     let focus = map.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n;
     commands.insert_resource(MapRes { map, generation: 1 });
     commands.insert_resource(Editor {
+        saved: 1,
         mode: Mode::Build,
         level: 0,
         tool: BuildTool::Place,
@@ -1134,7 +1137,10 @@ fn ui(
         ui.horizontal(|ui| {
             if ui.button("Save").clicked() {
                 ed.status = match map.map.save(MAP_FILE) {
-                    Ok(()) => format!("saved {MAP_FILE}"),
+                    Ok(()) => {
+                        ed.saved = map.generation;
+                        format!("saved {MAP_FILE}")
+                    }
                     Err(e) => format!("save failed: {e}"),
                 };
             }
@@ -1143,6 +1149,7 @@ fn ui(
                     Ok(m) => {
                         map.map = m;
                         map.generation += 1;
+                        ed.saved = map.generation;
                         format!("loaded {MAP_FILE}")
                     }
                     Err(e) => format!("load failed: {e}"),
@@ -1180,6 +1187,7 @@ fn tile_rect(index: u16) -> egui::Rect {
 #[cfg(test)]
 pub fn test_editor(focus: Vec3) -> Editor {
     Editor {
+        saved: 1,
         mode: Mode::Build,
         level: 0,
         tool: BuildTool::Place,

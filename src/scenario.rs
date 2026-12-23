@@ -208,8 +208,12 @@ fn wrap_up(mut commands: Commands, time: Res<Time>, scenario: Res<Scenario>, mut
         *shot = true;
         SHOT.store(0, Relaxed);
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-{}.png", scenario.name))).observe(|c: On<ScreenshotCaptured>| {
-            // more than one colour: not just black or the clear colour
-            let drawn = c.image.data.as_ref().is_some_and(|d| d.chunks(4).any(|p| p[..3] != d[..3]));
+            // the world too, not just the HUD at the edges: the middle has many colours
+            let (w, h) = (c.image.width() as usize, c.image.height() as usize);
+            let drawn = c.image.data.as_ref().is_some_and(|d| {
+                let middle = d.chunks(4 * w).skip(h / 4).take(h / 2).flat_map(|row| row[w..3 * w].chunks(4));
+                middle.map(|p| [p[0], p[1], p[2]]).collect::<std::collections::HashSet<_>>().len() > 16
+            });
             SHOT.store(if drawn { 1 } else { 2 }, Relaxed);
         });
     }

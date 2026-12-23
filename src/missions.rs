@@ -18,6 +18,7 @@
 
 use crate::AppState;
 use crate::character::PlayerLook;
+use crate::kerbs;
 use crate::common::{Car, Dead, Driving, InPlay, Money, Pedestrian, Player, Rng, Walk, Wanted, right};
 use crate::damage::Wreck;
 use crate::defs::Defs;
@@ -48,6 +49,15 @@ const GARAGE_RANGE: f32 = 3.0;
 /// A car stopped next to a person or a place (`wait_stop`, `wait_pick_up`): slower than this
 /// (cells per second).
 pub const STOP_SPEED: f32 = 0.3;
+/// How fast someone picked up walks to the car (cells per second).
+const GET_IN_SPEED: f32 = 0.8;
+/// Seconds a crash's cost shows by the timer.
+const CRASH_SHOWN: f32 = 2.0;
+
+/// Whether `c` has stopped within `radius` of `at`.
+fn stopped_by(c: &Car, at: Vec3, radius: f32) -> bool {
+    c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius
+}
 
 /// A chain's scripts, in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,7 +133,7 @@ pub enum Wait {
     Wanted(u32),
     /// Stop the mission's car within `radius` of `at`.
     Stop { at: Vec3, radius: f32 },
-    /// Stop the mission's car within `radius` of one of `people`; they get in.
+    /// Stop the mission's car within `radius` of one of `people`; they walk to it and get in.
     PickUp { people: Vec<Entity>, radius: f32 },
     /// `wait_enter`: drive the mission's car, that one car and no other.
     Enter,
@@ -174,6 +184,8 @@ pub struct Run {
     pub crash_cost: f32,
     /// ...counted from its crashes so far.
     pub crashes: u32,
+    /// The last crash's cost shows by the timer for so many more seconds.
+    pub crash_shown: f32,
     /// Money paid since the last MISSION PASSED.
     pub earned: u32,
     /// Ends it at the next frame, without a banner (taxi duty off).
@@ -243,6 +255,7 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
     let crashes = seen.crashes.saturating_sub(std::mem::replace(&mut run.crashes, seen.crashes));
     if let Some(t) = &mut run.time_left {
         *t -= seen.dt + run.crash_cost * crashes as f32;
+        run.crash_shown = if crashes > 0 && run.crash_cost > 0.0 { CRASH_SHOWN } else { run.crash_shown - seen.dt };
         if *t <= 0.0 {
             return Progress::Failed("Out of time".into());
         }
@@ -415,12 +428,21 @@ impl Phones {
 }
 
 /// A person a script spawned waving (`spawn_person(at, heading, true)`): they stand at `at`
-/// facing `heading` while a mission is on, the hand `wave` over their head.
+/// facing `heading` while a mission is on, the hand `wave` over their head. When the car that
+/// picks them up stops, they walk to its door (`now`: where they are).
 #[derive(Component)]
 pub struct Waiting {
     at: Vec3,
+    now: Vec3,
     heading: f32,
     wave: Entity,
+}
+
+/// Where someone at `from` gets into `c`: beside it, on their side.
+fn door(c: &Car, from: Vec3) -> Vec3 {
+    let side = right(c.heading);
+    let side = side * (c.half.y + 0.08) * (from.xz() - c.pos.xz()).dot(side).signum();
+    c.pos + Vec3::new(side.x, 0.0, side.y)
 }
 
 /// `mark(handle)`: a pulsing ring on the ground round this car or person, while a mission is on.
@@ -584,28 +606,42 @@ fn answer_phone(guidance: Res<Guidance>, driving: Res<Driving>, player: Single<&
     missions.answered = Some(call.at);
 }
 
-/// People waiting for a lift stand still facing the road, the hand over them waving; once no
-/// mission is on, or they die, they're on their own again.
+/// People waiting for a lift stand still facing the road, the hand over them waving; the car
+/// picking them up stopped nearby, they walk to its door (and back if it drives off without
+/// them). Once no mission is on, or they die, they're on their own again.
 // ponytail: puts them back every frame after pedestrians.rs walked them a step; a "hold" marker
-// that `wander` skips if that ever shows
+// that `wander` skips if that ever shows. Straight to the door, through a lamp post if need be
 fn hold_waiting(
     mut commands: Commands,
     time: Res<Time>,
     missions: Res<Missions>,
-    mut people: Query<(Entity, &Waiting, &mut Pedestrian, &mut Walk, &mut Transform, Has<Dead>)>,
-    mut waves: Query<&mut Transform, Without<Pedestrian>>,
+    cars: Query<&Car, Without<Wreck>>,
+    mut people: Query<(Entity, &mut Waiting, &mut Pedestrian, &mut Walk, &mut Transform, Has<Dead>)>,
+    mut waves: Query<(&mut Transform, &mut Visibility), Without<Pedestrian>>,
 ) {
-    for (e, w, mut p, mut walk, mut t, dead) in &mut people {
+    let pick_up = missions.run.as_ref().and_then(|r| match &r.wait {
+        Some(Wait::PickUp { people, radius }) => Some((people, *radius, cars.get(r.car?.0).ok()?)),
+        _ => None,
+    });
+    for (e, mut w, mut p, mut walk, mut t, dead) in &mut people {
         if dead || missions.run.is_none() {
             commands.entity(w.wave).try_despawn();
             commands.entity(e).remove::<Waiting>();
             continue;
         }
-        (p.pos, p.heading, walk.moving) = (w.at, w.heading, false);
-        *t = sprite::transform(w.at, w.heading, crate::shapes::PERSON_LIFT);
-        if let Ok(mut t) = waves.get_mut(w.wave) {
+        let car = pick_up.filter(|(people, radius, c)| people.contains(&e) && stopped_by(c, w.now, *radius)).map(|p| p.2);
+        let to = car.map_or(w.at, |c| door(c, w.now));
+        let next = w.now.move_towards(to, GET_IN_SPEED * time.delta_secs());
+        let way = next.xz() - w.now.xz();
+        (p.pos, walk.moving) = (next, way != Vec2::ZERO);
+        p.heading = if walk.moving { way.x.atan2(-way.y) } else { w.heading };
+        walk.walked += way.length();
+        w.now = next;
+        *t = sprite::transform(p.pos, p.heading, crate::shapes::PERSON_LIFT);
+        if let Ok((mut t, mut vis)) = waves.get_mut(w.wave) {
+            vis.set_if_neq(if car.is_some() { Visibility::Hidden } else { Visibility::Inherited });
             let s = time.elapsed_secs();
-            *t = sprite::transform(w.at + Vec3::new(0.0, 0.0, -0.3 - 0.04 * (s * 6.0).sin().abs()), 0.35 * (s * 8.0).sin(), 0.5);
+            *t = sprite::transform(w.now + Vec3::new(0.0, 0.0, -0.3 - 0.04 * (s * 6.0).sin().abs()), 0.35 * (s * 8.0).sin(), 0.5);
         }
     }
 }
@@ -781,13 +817,13 @@ impl Ctx<'_, '_> {
     }
 
     fn stopped_near(&self, run: &Run, at: Vec3, radius: f32) -> bool {
-        self.mission_car(run).is_some_and(|c| c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius)
+        self.mission_car(run).is_some_and(|c| stopped_by(c, at, radius))
     }
 
     /// On foot within `radius` of `at`, or stopped there in any car.
     fn beside(&self, at: Vec3, radius: f32) -> bool {
         match self.driving.0.and_then(|e| self.cars.get(e).ok()) {
-            Some((_, c, ..)) => c.speed().abs() < STOP_SPEED && c.pos.xz().distance(at.xz()) < radius,
+            Some((_, c, ..)) => stopped_by(c, at, radius),
             None => self.player.1.pos.xz().distance(at.xz()) < radius,
         }
     }
@@ -819,7 +855,11 @@ impl Ctx<'_, '_> {
             _ => (false, false),
         };
         let picked = match wait {
-            Wait::PickUp { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.stopped_near(run, p.pos, *radius))),
+            Wait::PickUp { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, waiting)| {
+                // the hurt are loaded where they lie, who waits first walks to the car
+                let there = |w: &Waiting| self.mission_car(run).is_some_and(|c| w.now.xz().distance(door(c, w.now).xz()) < 0.05);
+                !dead && self.stopped_near(run, p.pos, *radius) && waiting.is_none_or(there)
+            })),
             Wait::HandOver { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.beside(p.pos, *radius))),
             _ => None,
         };
@@ -1085,10 +1125,17 @@ impl Ctx<'_, '_> {
                 let map = &self.map.map;
                 // from the road nearest `from` (the player may be on a sidewalk, at a phone)
                 let start = road_near(map, v3(from), 4).unwrap_or(v3(from));
-                let dist = crate::taxis::road_distances(map, crate::taxis::road_cell(start));
-                let Some((k, cells)) = crate::taxis::pick_kerb(&crate::taxis::kerbs(map), &dist, [min, max], &mut self.rng) else { return ret(Value::Nil) };
+                let dist = kerbs::road_distances(map, kerbs::road_cell(start));
+                let Some((k, cells)) = kerbs::pick_kerb(&kerbs::kerbs(map), &dist, [min, max], &mut self.rng) else { return ret(Value::Nil) };
                 let road = k.road.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
                 ret(Value::Table(lua.create_table_from([("at", Value::Vector(vector(k.at))), ("road", Value::Vector(vector(road))), ("heading", k.heading.into_lua(lua)?), ("cells", cells.into_lua(lua)?)])?))
+            }
+            "road_cells" => {
+                let (from, to): (mlua::Vector, mlua::Vector) = lua.unpack_multi(args)?;
+                let map = &self.map.map;
+                let road = |at| road_near(map, v3(at), 4).map(kerbs::road_cell);
+                let cells = road(from).zip(road(to)).and_then(|(from, to)| kerbs::road_distances(map, from).get(&to).copied());
+                ret(cells.into_lua(lua)?)
             }
             "spawn_car" => {
                 let (sprite, at, angle): (String, mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
@@ -1110,7 +1157,7 @@ impl Ctx<'_, '_> {
                         let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
                         world.entity_mut(wave).insert((Mesh3d(mesh), MeshMaterial3d(material)));
                     });
-                    self.commands.entity(e).insert(Waiting { at, heading, wave });
+                    self.commands.entity(e).insert(Waiting { at, now: at, heading, wave });
                 }
                 ret(Ent(e).into_lua(lua)?)
             }
@@ -1157,7 +1204,10 @@ impl Ctx<'_, '_> {
     fn guide(&mut self, run: &Run) {
         let at = self.at();
         self.guidance.objective = match run.time_left {
-            Some(t) if !run.objective.is_empty() => format!("{}  {}:{:02}", run.objective, t as u32 / 60, t as u32 % 60),
+            Some(t) if !run.objective.is_empty() => {
+                let crash = if run.crash_shown > 0.0 { format!("  crash: -{} s", run.crash_cost) } else { String::new() };
+                format!("{}  {}:{:02}{crash}", run.objective, t as u32 / 60, t as u32 % 60)
+            }
             _ => run.objective.clone(),
         };
         self.guidance.calls.clear();
