@@ -19,7 +19,8 @@ fn paused(game: &Game) -> bool {
 #[test]
 fn title_play_pause_and_editor() {
     let mut game = Game::build(maps::plain(), SpawnSettings::none(), |app| {
-        app.add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin));
+        // (the callers: the dialog colours its speaker, without the missions here)
+        app.insert_resource(crate::missions::Callers::load()).add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin));
     });
     assert!(game.all::<Menu>().is_empty() && game.all::<CharacterScreen>().is_empty(), "play starts at once");
 

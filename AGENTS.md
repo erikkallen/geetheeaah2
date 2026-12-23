@@ -31,12 +31,9 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- `feat/brake-lights`: `car_lights.rs`, `vehicles.rs`.
-- `feat/rotating-pickups`: `pickups.rs`.
 - `feat/mission-phones`: `missions.rs`, `script.rs`, `dialog.rs`, `guidance.rs`, `assets/missions/`, `docs/missions.md`.
-- `feat/churches`: `tools/gen_map.py`, `assets/map.ron`, `assets/tiles.png`, `tools/textures/`.
 - `feat/title-screen`: `character.rs`, app states and startup in `main.rs`, `README.md`.
-- (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `damage.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `grid.rs`.
+- (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `vehicles.rs`, `car_lights.rs`, `damage.rs`, `pickups.rs`, `pedestrians.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks

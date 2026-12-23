@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 14] = [
+const SCENARIOS: [&str; 16] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -65,6 +65,13 @@ const SCENARIOS: [&str; 14] = [
     // the title screen (target/scenario-menu-title.png), choose player from it and back
     // (target/scenario-menu-player.png), play with the mouse, Escape: the pause menu (screenshot)
     "menu",
+    // Jake's phone and two of Lola's ring: arrows beside the player, one over the near phone
+    // (target/scenario-arrows-phones.png); Jake's call (target/scenario-arrows-dialog.png);
+    // then his mission's target, a car a few cells off (screenshot)
+    "arrows",
+    // pairs of cars rolling along, the left one coasting and the right one braking, from the
+    // driving camera: at noon (target/scenario-brake-lights-noon.png), then at 22:00 (screenshot)
+    "brake-lights",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -78,6 +85,8 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("alarm", "plain"),
     ("skid", "plain"),
     ("riders", "plain"),
+    ("arrows", "plain"),
+    ("brake-lights", "plain"),
 ];
 
 #[derive(Resource)]
@@ -141,6 +150,7 @@ impl Plugin for ScenarioPlugin {
             app.insert_resource(crate::character::CharacterSelect { pending: true });
         }
         app.insert_resource(Scenario { name, started: None, result: None })
+            .add_systems(OnEnter(AppState::Play), arrows_phones.run_if(is("arrows")).before(crate::missions::spawn_rings))
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, character.run_if(is("character")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
             .add_systems(Update, menu.run_if(is("menu")).before(wrap_up))
@@ -156,6 +166,8 @@ impl Plugin for ScenarioPlugin {
                     skid.run_if(is("skid")),
                     daynight.run_if(is("daynight")),
                     riders.run_if(is("riders")),
+                    arrows.run_if(is("arrows")),
+                    brake_lights.run_if(is("brake-lights")),
                     wrap_up,
                 )
                     .chain()
@@ -379,6 +391,81 @@ fn skid(
     }
 }
 
+/// The arrows scenario's player and phones: Jake's and one of Lola's off
+/// screen the same way (their arrows queue), Lola's other one near.
+const ARROWS_AT: Vec3 = Vec3::new(12.5, 1.0, 12.5);
+const ARROWS_PHONES: [(&str, Vec3); 3] = [("harbour", Vec3::new(17.5, 1.0, 11.5)), ("pond", Vec3::new(20.5, 1.0, 11.5)), ("west side", Vec3::new(13.5, 1.0, 13.0))];
+
+fn arrows_phones(mut map: ResMut<MapRes>, mut missions: ResMut<crate::missions::Missions>) {
+    let booth = |(_, p): (&str, Vec3)| crate::map::Object { pos: p.into(), angle: 0.0, sprite: "phone_booth".into(), size: [0.3, 0.3], lift: 0.05, radius: 0.12, trunk: 0.0 };
+    map.map.objects.extend(ARROWS_PHONES.map(booth));
+    map.map.objects_changed();
+    map.generation += 1;
+    let chain = |n: &str| missions.chains.iter().position(|c| c.name == n).unwrap();
+    let (jake, lola) = (chain("jake"), chain("lola"));
+    missions.done[jake] = 1; // jake_2_cars waits
+    let script = missions.chains[lola].missions[0].clone();
+    missions.rings_at.insert(script, vec!["pond".into(), "west side".into()]);
+}
+
+/// Both callers' phones, then Jake's call answered, then the arrow to the car it asks for.
+#[allow(clippy::too_many_arguments)]
+fn arrows(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut player: Single<&mut Player>,
+    mut phones: ResMut<crate::missions::Phones>,
+    mut dialog: ResMut<crate::dialog::Dialog>,
+    guidance: Res<crate::missions::Guidance>,
+    shown: Query<&InheritedVisibility, With<crate::guidance::HudArrow>>,
+    assets: Res<AssetServer>,
+    cam: Single<&Transform, With<Camera3d>>,
+    real: Res<Time<Real>>,
+    mut step: Local<(u32, f32)>,
+) {
+    let clock = real.elapsed_secs();
+    let (step, since) = &mut *step;
+    let n = shown.iter().filter(|v| v.get()).count();
+    let mut shot = |name: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-arrows-{name}.png")));
+    };
+    let loaded = |names: &[&'static str]| names.iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p)));
+    match *step {
+        0 => {
+            // the names' spots are on the real map: here each phone is one of them
+            phones.names = ARROWS_PHONES.iter().filter_map(|(n, p)| Some((n.to_string(), phones.at.iter().position(|a| a == p)?))).collect();
+            player.pos = ARROWS_AT;
+            (*step, *since) = (1, clock);
+        }
+        // the camera down to the player, the near arrow over to its phone
+        1 if loaded(&["textures/phone_booth.png", "tiles.png"]) && cam.translation.y - player.pos.y < 6.2 && clock > *since + 1.5 => {
+            if n != 3 {
+                return scenario.finish(&time, false, format!("{n} arrows for {} ringing phones", guidance.calls.len()));
+            }
+            shot("phones");
+            (*step, *since) = (2, clock);
+        }
+        2 if clock > *since + 0.3 => {
+            player.pos = ARROWS_PHONES[0].1 + Vec3::Z * 0.3;
+            (*step, *since) = (3, clock);
+        }
+        3 if dialog.is_open() && clock > *since + 0.5 => {
+            shot("dialog");
+            (*step, *since) = (4, clock);
+        }
+        4 if clock > *since + 0.3 => {
+            dialog.close();
+            let spawn = crate::map::CarSpawn { pos: [player.pos.x + 3.5, 1.0, player.pos.z - 1.5], angle: 0.0, sprite: "car_sport".into(), parked: true, driver: false };
+            crate::vehicles::spawn_car(&mut commands, spawn);
+            (*step, *since) = (5, clock);
+        }
+        5 if clock > *since + 0.7 && loaded(&["textures/car_sport.png"]) => scenario.finish(&time, n == 1 && guidance.target.is_some(), format!("3 arrows to ringing phones, then {n} to the target")),
+        _ if scenario.clock(&time) > 30.0 || clock > *since + SETTLE => scenario.finish(&time, false, format!("stuck at step {step}")),
+        _ => {}
+    }
+}
+
 /// Noon, a screenshot, then 22:00 for the verdict's screenshot.
 fn daynight(
     mut commands: Commands,
@@ -410,6 +497,66 @@ fn daynight(
         2 if clock > *since + 0.2 => {
             let shown = glows.iter().filter(|v| **v != Visibility::Hidden).count();
             scenario.finish(&time, lit.0 && shown > 0, format!("22:00: car lights {}, {shown} street lights glow", lit.0));
+        }
+        _ => {}
+    }
+}
+
+/// Pairs of cars held in place at cruising speed, the left one coasting, the right one on the
+/// brakes (the red one is the player's); noon, a screenshot, then 22:00 for the verdict's.
+fn brake_lights(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut driving: ResMut<crate::common::Driving>,
+    mut tod: ResMut<crate::daynight::TimeOfDay>,
+    assets: Res<AssetServer>,
+    cam: Single<&Transform, With<Camera3d>>,
+    mut cars: Query<(&mut Car, &crate::car_lights::Lamps)>,
+    mut row: Local<Vec<(Entity, Vec3)>>,
+    mut noon: Local<Option<f32>>,
+) {
+    const SPRITES: [&str; 8] = ["car_red", "car_white", "car_sport", "car_old", "truck_cargo", "ambulance", "police_car", "motorbike"];
+    if row.is_empty() {
+        for (i, sprite) in SPRITES.iter().enumerate() {
+            for (j, dx) in [0.0, 0.5].into_iter().enumerate() {
+                let pos = Vec3::new(13.0 + (i % 4) as f32 * 1.6 + dx, 1.0, 16.5 + (i / 4) as f32 * 1.5);
+                let spawn = crate::map::CarSpawn { pos: pos.into(), angle: 0.0, sprite: (*sprite).into(), parked: true, driver: true };
+                let car = crate::vehicles::spawn_car(&mut commands, spawn);
+                if (i, j) == (0, 1) {
+                    driving.0 = Some(car);
+                }
+                row.push((car, pos));
+            }
+        }
+        keys.press(KeyCode::ArrowDown);
+        tod.hours = 12.0;
+        return;
+    }
+    let mut right = 0;
+    for (i, &(e, pos)) in row.iter().enumerate() {
+        let Ok((mut c, lamps)) = cars.get_mut(e) else { continue };
+        right += (lamps.brake == (i % 2 == 1)) as usize;
+        (c.pos, c.heading, c.vel) = (pos, 0.0, Vec2::new(0.0, -1.5));
+        c.input.throttle = if i % 2 == 1 { -1.0 } else { 0.0 };
+    }
+    let clock = scenario.clock(&time);
+    let loaded = SPRITES.iter().all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+        && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
+    // the camera eases down from the editor's height to the driver's
+    let close = (cam.translation.y - 11.0).abs() < 0.5;
+    match *noon {
+        None if (loaded && close && right == row.len()) || clock > SETTLE => {
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-brake-lights-noon.png"));
+            *noon = Some(clock);
+        }
+        Some(at) if clock > at + 0.2 => {
+            tod.hours = 22.0;
+            // the headlights' shader compiles when they first come on
+            if clock > at + 1.5 {
+                scenario.finish(&time, right == row.len(), format!("{right} of {} cars show the brake lights they should", row.len()));
+            }
         }
         _ => {}
     }

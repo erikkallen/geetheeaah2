@@ -1,4 +1,6 @@
 -- Jake calls: the debt, and what you'll do about it. Nothing to do yet but listen.
+rings_at("city centre")
+
 dialog("Jake", {
     "{name}. It's Jake. Don't hang up.",
     "Five hundred grand, {name}. That's what you owe me. I haven't forgotten, and neither have my boys.",

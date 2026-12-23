@@ -327,7 +327,7 @@ fn loops(
     driving: Res<Driving>,
     wanted: Res<Wanted>,
     missions: Option<Res<crate::missions::Missions>>,
-    phones: Option<Res<crate::missions::Phones>>,
+    guidance: Option<Res<crate::missions::Guidance>>,
     cars: Query<&Car>,
     alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>)>,
     police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
@@ -360,9 +360,8 @@ fn loops(
             add(e, Sfx::AmbulanceSiren, c.pos, 1.0);
         }
     }
-    if missions.is_some_and(|m| m.waiting().is_some())
-        && let Some(p) = phones.and_then(|ph| ph.0.iter().copied().min_by(|a, b| a.distance(req.ear).total_cmp(&b.distance(req.ear))))
-    {
+    // the nearest one ringing
+    if let Some(p) = guidance.and_then(|g| g.calls.iter().map(|c| c.at).min_by(|a, b| a.distance(req.ear).total_cmp(&b.distance(req.ear)))) {
         req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx: Sfx::Phone, at: p, speed: 1.0 });
     }
 }

@@ -98,7 +98,7 @@ fn spawn_box(mut commands: Commands) {
         BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.9)),
         Visibility::Hidden,
         children![
-            (DialogSpeaker, Text::new(""), TextFont::from_font_size(22.0), TextColor(Color::srgb(1.0, 0.85, 0.3))),
+            (DialogSpeaker, Text::new(""), TextFont::from_font_size(22.0), TextColor::default()),
             (DialogText, Text::new(""), TextFont::from_font_size(22.0), TextColor(Color::WHITE)),
             (Text::new("Enter / E"), TextFont::from_font_size(14.0), TextColor(Color::srgb(0.6, 0.6, 0.6)), Node { align_self: AlignSelf::End, ..default() }),
         ],
@@ -107,8 +107,9 @@ fn spawn_box(mut commands: Commands) {
 
 fn show(
     dialog: Res<Dialog>,
+    callers: Res<crate::missions::Callers>,
     mut panel: Query<&mut Visibility, With<DialogBox>>,
-    mut speaker: Query<&mut Text, (With<DialogSpeaker>, Without<DialogText>)>,
+    mut speaker: Query<(&mut Text, &mut TextColor), (With<DialogSpeaker>, Without<DialogText>)>,
     mut text: Query<&mut Text, With<DialogText>>,
 ) {
     let line = dialog.lines.front();
@@ -116,8 +117,10 @@ fn show(
         *v = if line.is_some() { Visibility::Inherited } else { Visibility::Hidden };
     }
     let Some((who, said)) = line else { return };
-    for mut t in &mut speaker {
+    for (mut t, mut colour) in &mut speaker {
         t.0.clone_from(who);
+        // mission givers in their own colour, like their phone and arrow
+        colour.0 = callers.get(who).1;
     }
     for mut t in &mut text {
         t.0.clone_from(said);

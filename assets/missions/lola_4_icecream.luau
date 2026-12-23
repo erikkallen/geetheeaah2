@@ -1,6 +1,7 @@
 -- Big Sal's ice cream truck: steal that one blue truck (marked), sell from it to three of Sal's
 -- customers before the time runs out, then bring it to the garage. Out of the truck, a wreck or
 -- a dead customer fails it.
+rings_at("gun shop")
 
 local function kerb(min, max)
     while true do

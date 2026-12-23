@@ -27,7 +27,8 @@ ATLAS = ["grass", "sidewalk", "road", "water", "roof",
          "roof_gravel_edge", "roof_gravel_corner", "roof_tiles_edge", "roof_tiles_edge_e", "roof_tiles_corner",
          "roof_slate_edge", "roof_slate_edge_e", "roof_slate_corner", "roof_metal_edge", "roof_metal_edge_e", "roof_metal_corner",
          "wall_hospital", "wall_gunshop", "wall_clothes", "wall_police",
-         "wall_deco_aqua", "wall_deco_lemon", "wall_hotel", "wall_memphis", "wall_arcade", "wall_video", "wall_diner", "wall_mural"]
+         "wall_deco_aqua", "wall_deco_lemon", "wall_hotel", "wall_memphis", "wall_arcade", "wall_video", "wall_diner", "wall_mural",
+         "wall_church", "wall_church_tower", "roof_church_cross", "wall_church_plain", "roof_church", "roof_church_ridge"]
 IDX = {n: i for i, n in enumerate(ATLAS)}
 
 # Each tile sits in a SLOT with a GUTTER of copies of its own edge pixels around it: with MSAA the
@@ -1492,6 +1493,51 @@ for x, z in sorted((x, z) for x, y, z in blocks if y == 0 and top(x, z) == tile(
     beach += 1
 print(f"{beach} beach umbrellas")
 assert beach >= 20, "hardly any umbrellas on the beaches"
+
+# churches: white, with a pink gable roof and a neon cross on the bell tower over the door. 3 cells
+# wide and 4 deep; behind the doorway a room (as in the shops) with the "church" mat
+# (assets/defs/churches.json): the spot for saving the game, Map::way_out leads outside. Fixed spots
+# (north-west cell, side of the door), placed last: only the trees, benches and fences there go.
+CHURCHES = ((32, 38, "n"), (12, -16, "s"), (36, 68, "s"))  # a city park, the north island, the south island
+for x0, z0, side in CHURCHES:
+    dz = SIDES[side][1]
+    rows = range(z0, z0 + 4) if side == "n" else range(z0 + 3, z0 - 1, -1)  # from the door to the back
+    mid, door, room, front = x0 + 1, rows[0], rows[1], rows[0] + dz
+    street = (mid, front + dz)
+    site = {(x, z) for x in range(x0, x0 + 3) for z in rows}
+    assert not any((x + a, 1, z + b) in blocks for x, z in site for a in (-1, 0, 1) for b in (-1, 0, 1)), f"the church at {(x0, z0)} touches a building"
+    assert not any(road_cell(*c) or (c[0], 0, c[1]) in surfaces for c in site | {(mid, front)}) and surfaces.get((street[0], 0, street[1])) == "Road", f"the church at {(x0, z0)} isn't beside a road"
+    keep = []
+    for i, (tx, ty, tz, tf) in enumerate(taken):
+        gone = x0 - 0.3 < tx < x0 + 3.3 and min(rows) - 0.3 < tz < max(rows) + 1.3 or (math.floor(tx), math.floor(tz)) in {(x, front) for x in range(x0, x0 + 3)}
+        lamp = "street_light" in objects[i]
+        if gone and not lamp:
+            assert re.search(r'sprite: "(\w+)"', objects[i])[1] not in PICKUPS | {"phone_pole", "phone_booth"}, f"in the way of the church: {objects[i]}"
+        else:
+            keep.append(i)
+    objects[:], taken[:] = [objects[i] for i in keep], [taken[i] for i in keep]
+    for x in range(x0 - 1, x0 + 4):  # a churchyard, and a path to the door
+        for z in range(z0 - 1, z0 + 5):
+            if top(x, z) in (tile(IDX["field_crops"]), tile(IDX["field_wheat"]), tile(IDX["field_crops"], 1), tile(IDX["field_wheat"], 1)):
+                ground(x, z, IDX["grass"])
+    ground(mid, front, IDX["sidewalk"])
+    ground(mid, door, IDX["planks"])
+    ground(mid, room, IDX["planks"])
+    for x, z in sorted(site):
+        if (x, z) not in ((mid, door), (mid, room)):
+            box(x, z, 1, "wall_church_plain", "wall_church")
+        if x == mid:
+            box(x, z, 1, "roof_church_ridge", "wall_church_plain", 2)
+        else:  # the roof slopes up to the middle, a gable at either end
+            slope = [tile(IDX["roof_church"], flip=x > mid)] + ["None"] * 4
+            for z_, face in ((z0, "n"), (z0 + 3, "s")):
+                if z == z_:
+                    slope["nesw".index(face) + 1] = tile(IDX["wall_church_plain"])
+            blocks[(x, 2, z)] = (slope, "true")
+            corners[(x, 2, z)] = (0, 8, 8, 0) if x < mid else (8, 0, 0, 8)
+    box(mid, door, 2, "roof_church_cross", "wall_church_tower", 2, faces={(2, s): "wall_church" for s in "nesw"})
+    obj(mid + 0.5, room + 0.5, "church", 0.4, angle=0.0, lift=0.02)
+print("churches at", ", ".join(f"{(x + 1, z + (0 if s == 'n' else 3))}" for x, z, s in CHURCHES))
 
 lines = ["(", "    blocks: {"]
 for (x, y, z), (faces, collides) in sorted(blocks.items()):

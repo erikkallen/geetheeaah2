@@ -246,6 +246,7 @@ fn drive(
         let mut speed = c.vel.dot(fwd);
         let mut slide = c.vel.dot(side);
 
+        let handbrake = key(HANDBRAKE_KEY) > 0.0;
         if throttle > 0.0 {
             speed += h.accel * throttle * dt;
         } else if throttle < 0.0 {
@@ -253,7 +254,7 @@ fn drive(
         }
         if let Some(mut l) = lamps {
             use crate::car_lights::Indicate;
-            let brake = throttle < 0.0 && speed > 0.1;
+            let brake = handbrake || (throttle < 0.0 && speed > 0.1);
             // indicators: steering hard into a turn
             let indicate = if steer > 0.5 { Indicate::Right } else if steer < -0.5 { Indicate::Left } else { Indicate::Off };
             if l.brake != brake || l.indicate != indicate {
@@ -261,7 +262,6 @@ fn drive(
             }
         }
         speed = (speed * (1.0 - h.drag * dt)).clamp(-h.reverse_speed, h.max_speed);
-        let handbrake = key(HANDBRAKE_KEY) > 0.0;
         if handbrake {
             speed -= speed.signum() * (h.handbrake_brake * dt).min(speed.abs());
         }
