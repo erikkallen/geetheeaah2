@@ -3,7 +3,7 @@
 //! other. Handling, sizes and hitboxes per kind: assets/defs/vehicles.json.
 
 use crate::AppState;
-use crate::common::{Car, Driving, Health, InPlay, Pedals, Sinking, SpawnSettings, forward, right, settle};
+use crate::common::{Car, Driving, Health, InPlay, Pedals, Player, Sinking, SpawnSettings, forward, right, settle};
 use crate::defs::{Defs, Handling};
 use crate::editor::MapRes;
 use crate::events::Knocked;
@@ -217,6 +217,7 @@ fn drive(
     >,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
+    player: Query<Entity, With<Player>>,
 ) {
     let dt = time.delta_secs();
     // where everyone was at the start of the frame, for car-to-car bumps
@@ -226,7 +227,7 @@ fn drive(
     let grid = crate::grid::Grid::new(others.iter().map(|o| o.1));
     // two cars touch only with their middles less than their half lengths apart
     let longest = others.iter().map(|o| o.3.x).fold(0.0, f32::max);
-    let mut pushes: Vec<(Entity, Vec2, f32)> = Vec::new();
+    let mut pushes: Vec<(Entity, Vec2, f32, Entity)> = Vec::new();
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
     for (e, mut c, mut t, d, police, lamps, tyres, ai, manned) in &mut cars {
@@ -343,7 +344,7 @@ fn drive(
                         let j = closing * (1.0 + BOUNCE) / 2.0;
                         c.vel -= n * j;
                         c.impact = c.impact.max(crash_impact(closing, o.5, ram_speed(d)));
-                        pushes.push((o.0, n * j, crash_impact(closing, police, o.6)));
+                        pushes.push((o.0, n * j, crash_impact(closing, police, o.6), e));
                     }
                 }
                 // into a wall or off a ledge: bounce back
@@ -364,10 +365,15 @@ fn drive(
             commands.entity(e).insert(Sinking(0.0));
         }
     }
-    for (e, push, closing) in pushes {
-        if let Ok((_, mut c, ..)) = cars.get_mut(e) {
+    for (e, push, closing, by) in pushes {
+        if let Ok((_, mut c, _, d, ..)) = cars.get_mut(e) {
             c.vel += push;
             c.impact = c.impact.max(closing);
+            // a real crash: whoever drove into it is to blame for what comes of it
+            if d.is_some_and(|d| closing >= d.def().min_crash_speed) {
+                let by = player.single().ok().filter(|_| driving.0 == Some(by)).unwrap_or(by);
+                commands.entity(e).insert(crate::damage::HurtBy(by));
+            }
         }
     }
 }
