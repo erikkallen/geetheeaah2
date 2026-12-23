@@ -17,7 +17,7 @@ fn game() -> Game {
 }
 
 /// Starts story mission `script` as if the phone was answered, and reads the call.
-fn start(game: &mut Game, script: &str) {
+pub fn start(game: &mut Game, script: &str) {
     game.frames(2); // the last mission's people stop waiting
     let mut m = game.res_mut::<Missions>();
     let chain = m.chains.iter().position(|c| script.starts_with(&c.name));
@@ -26,7 +26,7 @@ fn start(game: &mut Game, script: &str) {
 }
 
 /// Waits for a dialog and reads it to the end.
-fn read(game: &mut Game) {
+pub fn read(game: &mut Game) {
     assert!(game.until(1.0, |g| g.res::<Dialog>().is_open()), "no dialog"); // Candy walks to the car first
     for _ in 0..20 {
         if !game.res::<Dialog>().is_open() {
@@ -38,7 +38,7 @@ fn read(game: &mut Game) {
     game.frames(2);
 }
 
-fn objective(game: &Game) -> String {
+pub fn objective(game: &Game) -> String {
     game.res::<Guidance>().objective.clone()
 }
 
@@ -47,7 +47,7 @@ fn waits(game: &Game) -> Option<&Wait> {
 }
 
 /// What is marked now.
-fn marked(game: &mut Game) -> Vec<Entity> {
+pub fn marked(game: &mut Game) -> Vec<Entity> {
     game.world().query::<&Mark>().iter(game.app.world()).map(|m| m.0).collect()
 }
 
@@ -63,12 +63,12 @@ fn stop_at(game: &mut Game, car: Entity, at: Vec3) {
 }
 
 /// The banner, once the mission is over (within `s` seconds).
-fn ended(game: &mut Game, s: f32) -> Option<(bool, String)> {
+pub fn ended(game: &mut Game, s: f32) -> Option<(bool, String)> {
     game.until(s, |g| g.res::<Missions>().run.is_none());
     game.res_mut::<Guidance>().banner.take()
 }
 
-fn money(game: &Game) -> u32 {
+pub fn money(game: &Game) -> u32 {
     game.res::<Money>().0
 }
 
@@ -184,7 +184,7 @@ fn a_specific_car_and_a_chauffeur_ride() {
 #[test]
 fn deliveries_and_the_ice_cream_truck() {
     let mut game = game();
-    game.res_mut::<Missions>().done = vec![3, 2];
+    game.res_mut::<Missions>().done[..2].copy_from_slice(&[3, 2]);
 
     // 3: four packages, on foot and by car
     start(&mut game, "lola_3_packages");

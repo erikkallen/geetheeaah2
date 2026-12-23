@@ -6,7 +6,6 @@
 use crate::common::{forward, right};
 use crate::editor::MapRes;
 use crate::map::ParkingSpace;
-#[cfg(test)]
 use crate::map::Map;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -59,7 +58,6 @@ impl ParkingSpace {
 }
 
 /// The bay a car at `pos` stands in, if any.
-#[cfg(test)]
 pub fn bay_at(map: &Map, pos: Vec2) -> Option<&ParkingSpace> {
     map.parking.iter().find(|b| b.covers(pos))
 }

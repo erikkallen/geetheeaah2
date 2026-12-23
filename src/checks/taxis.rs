@@ -8,7 +8,7 @@ use crate::taxis::{DUTY_KEY, Duty, Taxi};
 
 pub fn mission_game(map: Map) -> Game {
     let mut game = Game::build(map, SpawnSettings::none(), |app| {
-        app.init_resource::<crate::character::PlayerLook>().add_plugins((crate::missions::MissionsPlugin, crate::dialog::DialogPlugin, crate::taxis::TaxisPlugin));
+        app.init_resource::<crate::character::PlayerLook>().add_plugins((crate::missions::MissionsPlugin, crate::guards::GuardsPlugin, crate::dialog::DialogPlugin, crate::taxis::TaxisPlugin));
     });
     game.res_mut::<Rng>().0 = 7;
     game

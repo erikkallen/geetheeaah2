@@ -870,6 +870,7 @@ fn missions_ring_at_phones_on_the_map() {
     }
     let places = lolas_places_are_on_the_map();
     missions_take_a_drive(&phones, &places);
+    ramonas_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
@@ -945,5 +946,36 @@ fn missions_take_a_drive(phones: &crate::missions::Phones, places: &[(&str, Vec3
         let given = timers[script]["base"] + timers[script]["per_cell"] * cells as f32;
         println!("{script}: {cells} cells, {} stops: {need:.0} s in a {kind}, given {given:.0} s", stops.len());
         assert!((1.15..1.6).contains(&(given / need)), "{script}: {given:.0} s for a drive of {need:.0} s");
+    }
+}
+
+/// The fixed places in Ramona's missions: a street (`SPOT`) with sidewalk for Nando and his guards
+/// and no junction where his car stands, and a park (`PARK`) with room for Salazar and his guards.
+fn ramonas_places_are_on_the_map() {
+    let map = &*MAP;
+    let place = |script: &str, name: &str| {
+        let text = std::fs::read_to_string(format!("{}/{script}.luau", crate::missions::MISSIONS_DIR)).unwrap();
+        let at = text.split(&format!("local {name} = vec(")).nth(1).unwrap().split(')').next().unwrap();
+        let n: Vec<f32> = at.split(',').map(|v| v.trim().parse().unwrap()).collect();
+        Vec3::new(n[0], n[1], n[2])
+    };
+    let spot = (place("ramona_2_brother", "SPOT") - Vec3::Y).floor().as_ivec3();
+    for dx in -2..=2 {
+        let c = spot + IVec3::X * dx;
+        assert_eq!(map.exits(c).len(), 2, "{c}: no straight street for Nando's car");
+        assert!([IVec3::Z, IVec3::NEG_Z].iter().all(|&d| map.blocks.get(&(c + d).to_array()).is_some_and(|b| b.surface == Surface::Ground)), "{c}: no sidewalk");
+    }
+    let kerbs: Vec<_> = crate::kerbs::kerbs(map).into_iter().filter(|k| k.road == spot).collect();
+    assert!(!kerbs.is_empty());
+    for k in &kerbs {
+        for dx in [-0.5, 0.0, 0.5] {
+            let p = k.at + Vec3::X * dx;
+            assert!(crate::parking::bay_at(map, p.xz()).is_none(), "{p} is in a parking bay");
+        }
+    }
+    let park = place("ramona_3_salazar", "PARK");
+    for (x, z) in [(0.0, 0.0), (0.0, -0.9), (0.8, 0.45), (-0.8, 0.45), (2.5, 0.0), (0.0, -2.0)] {
+        let p = park + Vec3::new(x, 0.0, z);
+        assert!(crate::guards::free_spot(map, p).distance(p) < 0.6, "nobody can stand near {p}");
     }
 }
