@@ -1450,6 +1450,18 @@ for u, v in ((0.5, 0.5), (1.5, 0.5), (2.5, 0.5), (0.5, 1.5), (2.5, 1.5), (0.5, 2
         obj(cx + u, cz + v, "umbrella_pink", 0.42, angle=0.0, lift=0.3, radius=0.02, trunk=0.01, y=y)
 print("the Pink Flamingo's door at", doorway_cell(*CLUB))
 
+# the bank, for heists: a tall stone building downtown with its door on the main street, two parking
+# bays in front and a metal vault floor in the room. No random numbers.
+BANK = (4, 5)
+assert BANK in built and BANK not in garages and BANK not in shops.values() and BANK not in (station, CLUB) and faces_road(BANK)
+cx, cz = BANK[0] * STEP + 2, BANK[1] * STEP + 2
+for (x, lvl, z), (faces, collides) in list(blocks.items()):
+    if lvl and cx <= x < cx + 3 and cz <= z < cz + 3:
+        blocks[(x, lvl, z)] = ([faces[0]] + [tile(IDX["wall_stone"])] * 4, collides)
+ground(*doorway_cell(*BANK), IDX["concrete"])
+ground(cx + 1, cz + 1, IDX["metal_plate"])
+print("the bank's door at", doorway_cell(*BANK))
+
 # roof borders: each roof cell open to the sky gets its roof's _edge or _corner version on the
 # sides with no block beside it (a parapet on flat roofs, an eave on the others), turned or
 # mirrored to fit. Rows of tiles and metal ribs run east-west, so those roofs are only mirrored.
