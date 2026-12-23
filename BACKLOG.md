@@ -14,9 +14,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - The known issues below, all of them, split by files (the list is cleaned up as branches merge):
   - `feat/people-get-in`: people picked up walk to the car and get in; menus (look kept, unsaved-map warning), missions and taxi/ambulance job issues, screen scenario timing, README.
   - `fix/sound-issues`: `audio.rs`: screech rule, traffic engines, panning, pausing, menu clicks.
-  - `fix/traffic-issues`: `traffic.rs`, `vehicles.rs`, `car_lights.rs`, `police.rs`, `ambulance.rs`, `alarms.rs`, `parking.rs`, `damage.rs`, `taxis.rs` (AI taxis).
+  - `fix/traffic-issues`: `traffic.rs`, `vehicles.rs`, `car_lights.rs`, `police.rs`, `ambulance.rs`, `alarms.rs`, `parking.rs`, `damage.rs`.
   - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
   - `fix/look-issues`: textures, 8-bit set, `shapes.rs`, `daynight.rs`, `guidance.rs`, the editor palette.
+
+- `feat/church-saving` (session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
+- After `fix/map-issues` (same session, which then owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
 
 ## Done
 
@@ -118,7 +121,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - The `hud` screen scenario passes as soon as the icons load, so its screenshot sometimes has no map or HUD yet.
 - Instruction counts of tests with many threads (the `sim_area` tests) still vary by thousands of M between runs.
-- Taxis: AI taxis don't pick up fares; for 2 s between fares the phone can ring.
+- Taxis: AI taxis don't pick up fares (the user: not important, leave it if it's hard); for 2 s between fares the phone can ring.
 - 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
 - No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
 - Police switching `CarAi` on and off with the wanted level has no test.
