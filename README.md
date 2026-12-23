@@ -38,7 +38,9 @@ F5 switches between the map you're editing and playing it.
   a crime if a cop comes across it.
   Patrols set out from the police station and return there when it's over; BUSTED, you're let go outside it, and its desk takes
   $500 to drop a star (but the officer there sees you walk in).
-- **Missions:** Jake and Lola each ring their own phone, with an arrow in their colour; missions are Lua scripts
+- **Missions:** Jake, Lola and Ramona each ring their own phone, with an arrow in their colour. Ramona's
+  are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
+  come too close or when they hear a shot. Missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
   Stop beside someone who needs a lift and they walk over and get in.
 - **Big weapons:** a missile launcher, grenades that bounce before they go off, and petrol bombs

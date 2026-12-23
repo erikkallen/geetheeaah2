@@ -14,7 +14,7 @@ pub struct Kerb {
     pub road: IVec3,
 }
 
-/// Every kerb on the map: open ground (no roof over it) beside a road cell, one per side.
+/// Every kerb on the map: open ground (no roof over it) beside a road cell and no parking bay, one per side.
 // ponytail: scans the whole map once per fare (every half minute or so); cache per map
 // generation if it shows up in a profile
 pub fn kerbs(map: &Map) -> Vec<Kerb> {
@@ -29,7 +29,9 @@ pub fn kerbs(map: &Map) -> Vec<Kerb> {
             if map.is_road(road) {
                 let s = d.step().as_vec3();
                 let at = Vec3::new(x as f32 + 0.5 + s.x * 0.3, y as f32 + 1.0, z as f32 + 0.5 + s.z * 0.3);
-                out.push(Kerb { at, heading: heading_of(s.xz()), road });
+                if crate::parking::bay_at(map, at.xz()).is_none() {
+                    out.push(Kerb { at, heading: heading_of(s.xz()), road });
+                }
             }
         }
     }
@@ -88,6 +90,9 @@ mod tests {
         let kerbs = kerbs(&map);
         // every road cell has a kerb on both sides (the island's road on all four)
         assert_eq!(kerbs.len(), 2 * 60 + 4);
+        let mut bays = map.clone();
+        bays.parking.push(crate::map::ParkingSpace { pos: [10.5, 1.0, 1.4], angle: 0.0, size: [0.6, 0.8] });
+        assert_eq!(super::kerbs(&bays).len(), kerbs.len() - 1, "nobody waits in a parking bay");
         let from = IVec3::new(5, 0, 2);
         assert_eq!(road_cell(Vec3::new(5.5, 1.0, 2.5)), from);
         let dist = road_distances(&map, from);
