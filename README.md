@@ -2,16 +2,20 @@
 
 A top-down 2.5D city game in Rust and [Bevy](https://bevyengine.org) 0.20, in the spirit of the
 early top-down crime games, with an 80s Miami look: walk around a group of islands, take cars,
-drive, do jobs and deal with the consequences. It comes with an in-game map editor; F5 switches between
-the map you're editing and playing it.
+drive, do jobs and deal with the consequences. Cars, people, boats and street furniture are
+low-poly 3D models under a camera that looks straight down. It comes with an in-game map editor;
+F5 switches between the map you're editing and playing it.
 
-![The game: a city street with pastel Art Deco fronts, palms, the HUD and a ringing phone](docs/screenshot.png)
+![The game from above: a park with a pond, a hotel roof by the beach, cars, people and two ringing phones](docs/screenshot.png)
 
 ## What's in it
 
 - **A block map with real height.** Boxes with four corner heights for slopes, ramps and hills,
   per-face textures that can be rotated and flipped, and see-through pixels. Rendered in 3D seen
   from above, so buildings lean out as you drive past.
+- **Everything on it is 3D too:** vehicles, people (walking, riding, knocked down), trees, lamp
+  posts, benches, boats: low-poly shapes with their pixel-art sprites laid over them, casting
+  shadows.
 - **An in-game editor** to build and paint the map, place objects (trees, street lights,
   decorations, pickups), set road traffic directions and paint parking bays.
 - **On foot:** walk, run, jump onto cars, punch people, pick up guns and shoot. You slide round
@@ -22,8 +26,8 @@ the map you're editing and playing it.
   collisions, damage, fire and explosions that leave burnt-out wrecks.
 - **An island group:** a city island in the middle, with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
-- **Day and night:** a 12-minute day; at night windows and neon glow, street lights cast pools of
-  light and cars turn their headlights on.
+- **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
+  the road and whatever passes under them, and headlights light up the road ahead.
 - **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
   pedestrians who wander, cross at zebra crossings and flee from danger, and ambulances that
   come for the dead. Only the area around you is simulated, so a bigger map costs no more.
@@ -34,14 +38,18 @@ the map you're editing and playing it.
   $500 to drop a star (but the officer there sees you walk in).
 - **Missions:** Jake and Lola each ring their own phone, with an arrow in their colour; missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
+  Stop beside someone who needs a lift and they walk over and get in.
+- **Churches:** white ones with a neon cross; you'll be able to save your game there.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
-  missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays).
-- **You:** pick your look and name on the title screen; stamina for running; a weapon bar with your
+  missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays;
+  half price once Lola's on your side).
+- **You:** pick your look and name on the title screen (kept for next time); stamina for running; a weapon bar with your
   fists and every gun you carry; first-time hints explain the keys.
 - **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
   mission objective and an arrow to your target.
 - **Sound:** engines, tyres, sirens, alarms, shots, crashes, footsteps and the phone, all generated
-  by `tools/gen_sounds.py`, quieter with distance.
+  by `tools/gen_sounds.py`: quieter with distance, from the side they are on; tyres screech in
+  sharp corners and under hard braking, and passing traffic can be heard.
 - **An 8-bit look** (F8) for every texture.
 
 ![The islands, from above](docs/map.png)
@@ -58,11 +66,20 @@ cargo run
 The game starts on a title screen. To skip it while developing:
 
 ```sh
-cargo run -- --play      # straight into play, with the default player
+cargo run -- --play      # straight into play, with the player you chose last
 cargo run -- --editor    # start in the map editor
 ```
 
 Release build (Bevy linked statically): `cargo build --release --no-default-features`.
+
+### Ready-made builds
+
+The [releases](https://github.com/erikkallen/geetheeaah2/releases) have builds for Linux, Windows
+and macOS (Apple silicon and Intel): unpack and start `geetheeaah2` in the folder. The macOS build
+isn't signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine <folder>` first.
+
+To make a release: `git tag v0.1.0 && git push origin v0.1.0`; GitHub Actions
+(`.github/workflows/release.yml`) builds all three and attaches them.
 
 The first build takes a while: it compiles Bevy, with dependencies fully optimised so the game
 runs smoothly in debug builds. Later builds only recompile the game.
@@ -101,7 +118,7 @@ F8 (here and in the editor, or the editor's "8-bit" checkbox) switches between t
 
 In a garage (drive onto its floor), a shop or the police desk (walk onto its sign): ↑ / ↓ choose, Enter buys, Esc closes the menu.
 
-Hints show once; start with `HINTS_RESET=1` to see them all again. `TIME_OF_DAY=22` starts at 22:00. Sound settings and the seen hints are kept in `~/.local/share/geetheeaah2/`.
+Hints show once; start with `HINTS_RESET=1` to see them all again. `TIME_OF_DAY=22` starts at 22:00. Sound settings, your look and the seen hints are kept in `~/.local/share/geetheeaah2/`.
 
 Editor:
 
@@ -122,7 +139,7 @@ Editor:
 | N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
 | left / right click | use the tool / remove or pick |
 
-The map is saved to and loaded from `assets/map.ron` with the buttons in the editor panel.
+The map is saved to and loaded from `assets/map.ron` with the buttons in the editor panel. Quitting with unsaved edits warns you first.
 
 ## Project layout
 
@@ -144,7 +161,7 @@ The map is saved to and loaded from `assets/map.ron` with the buttons in the edi
 ```sh
 cargo test                  # every check that doesn't need a screen: about 1 s
 tools/scenario.sh smoke     # the real game on a hidden screen, a few seconds
-tools/scenario.sh all       # every screen scenario: about 20 s
+tools/scenario.sh all       # every screen scenario: about half a minute
 tools/test-times.sh         # what each test costs, in CPU instructions (needs perf)
 ```
 

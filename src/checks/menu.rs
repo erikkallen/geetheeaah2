@@ -121,6 +121,13 @@ fn title_play_pause_and_editor() {
     game.tap(KeyCode::F5);
     assert_eq!(state(&game), AppState::Editor);
 
+    // unsaved map edits: Quit warns first
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.res_mut::<crate::editor::MapRes>().generation += 1;
+    game.world().write_message(Item::Quit);
+    game.frame();
+    assert_eq!(game.app.should_exit(), None, "no warning");
     game.world().write_message(Item::Quit);
     game.frame();
     assert_eq!(game.app.should_exit(), Some(AppExit::Success));

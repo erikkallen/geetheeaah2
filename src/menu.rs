@@ -10,7 +10,7 @@
 use crate::AppState;
 use crate::character::{CharacterScreen, CharacterSelect};
 use crate::dialog::Dialog;
-use crate::editor::{Editor, MeshView};
+use crate::editor::{Editor, MapRes, MeshView};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
 use bevy::input::mouse::{AccumulatedMouseScroll, accumulate_mouse_scroll_system, mouse_button_input_system};
@@ -48,6 +48,8 @@ impl Item {
 pub struct Menu {
     items: &'static [Item],
     pub selected: usize,
+    /// Quit was picked with unsaved map edits: it says so, the next time it quits.
+    warned: bool,
 }
 
 /// Line `n` of the menu.
@@ -130,7 +132,9 @@ fn menu_keys(
 fn act(
     mut commands: Commands,
     mut picked: MessageReader<Item>,
-    menus: Query<Entity, With<Menu>>,
+    mut menus: Query<(Entity, &mut Menu)>,
+    (lines, mut texts): (Query<(&Line, &Children)>, Query<&mut Text>),
+    (map, ed): (Option<Res<MapRes>>, Option<Res<Editor>>),
     mut next: ResMut<NextState<AppState>>,
     mut time: ResMut<Time<Virtual>>,
     mut select: ResMut<CharacterSelect>,
@@ -144,10 +148,24 @@ fn act(
             Item::Editor => next.set(AppState::Editor),
             Item::Player => select.pending = true,
             Item::Quit => {
+                let unsaved = map.as_ref().zip(ed.as_ref()).is_some_and(|(m, e)| m.generation != e.saved);
+                if unsaved
+                    && let Ok((_, mut menu)) = menus.single_mut()
+                    && !menu.warned
+                {
+                    menu.warned = true;
+                    let quit = menu.items.iter().position(|i| *i == Item::Quit);
+                    for (_, text) in lines.iter().filter(|(l, _)| Some(l.0) == quit) {
+                        if let Ok(mut t) = texts.get_mut(text[0]) {
+                            t.0 = "Quit, lose map edits".into();
+                        }
+                    }
+                    continue;
+                }
                 exit.write(AppExit::Success);
             }
             Item::Continue => {
-                menus.iter().for_each(|e| commands.entity(e).despawn());
+                menus.iter().for_each(|(e, _)| commands.entity(e).despawn());
                 // a dialog that opened just as you paused goes on waiting
                 if !dialog.as_ref().is_some_and(|d| d.is_open()) {
                     time.unpause();
@@ -196,7 +214,7 @@ const VIOLET: Color = Color::srgb_u8(88, 48, 144);
 /// The whole window, its content in a column in the middle.
 fn screen(items: &'static [Item], z: i32) -> impl Bundle {
     (
-        Menu { items, selected: 0 },
+        Menu { items, selected: 0, warned: false },
         GlobalZIndex(z),
         Node {
             position_type: PositionType::Absolute,
