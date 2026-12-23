@@ -8,11 +8,14 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- **3D cars, people and objects** (after `feat/brake-lights`, `feat/rotating-pickups` and `feat/title-screen`: same files): real low-poly meshes instead of flat sprites; the camera stays straight down as now. **Leave it in its branch for the user to test in play; don't merge until they say so.** Start with the regular car only (`car` in `vehicles.json`), let the user judge it, then the other vehicles, people, objects.
+  - How: a script makes the shapes (Blender 5.3 is installed, headless; glTF loading is already in Bevy's default features) and the existing sprite is laid over the shape from above (planar UVs). That keeps the colours, wrecks, respray and 8-bit look, and `missions.rs` `kind_of` and `taxis.rs`, which recognise a car by its texture. A test render of four car sprites on one shape looked right; people are untried.
+  - Raise what now lies just above the flat car: lamps, dents, flames, taxi sign, bike riders. People: a mesh per walk frame fits `Walk::frames` (no skeleton); lying, dead and riding poses are extra. Objects: 51 kinds, many can share a shape or stay flat (towels, shop signs).
+  - Movement, hitboxes and AI stay as they are. Keep people under about 300 triangles; measure `perf-town` before and after (about 4,100 objects on the map, 1,560 of them fences).
 
 ## In progress
 
 - `feat/brake-lights`: **Visible brake lights**: they exist (`car_lights.rs`, from `feat/car-anatomy`) but don't come across in play. First find out why with a screenshot, by day and at night (size, colour, too little difference from the night tail lights?), then make braking clearly readable. The handbrake doesn't light them at all now (`vehicles.rs` only counts the foot brake); it should.
-- `feat/rotating-pickups`: **Rotating pickups**: pickup items turn round slowly, on top of the bobbing and glow they have (`pickups.rs`).
 - `feat/mission-phones`: **Each mission rings its own phone**: now every phone on the map rings for any waiting mission. A mission script names the phone booth(s) it rings at; only those ring and can be answered. Update `docs/missions.md`; a test that a phone named by a mission exists on the map.
 - `feat/mission-phones`: **A colour per mission giver**: Jake, Lola and later people each get their own colour, set in one place, used for their ringing phone, arrow and name in the dialog. Easy to tell apart, also in the 8-bit look.
 - `feat/mission-phones`: **Arrows to the phones** (after "Each mission rings its own phone" and "A colour per mission giver"): an arrow to each phone that has a mission waiting, in its giver's colour, so with several waiting you can choose. Now there is one yellow arrow to the nearest phone, and chains take turns; let every chain with a mission waiting ring at once.
@@ -22,6 +25,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/rotating-pickups`: every pickup (map items, pills, dropped money) turns clockwise, about 4 s a turn (`TURN_SPEED` in `pickups.rs`), on top of the bob and glow; the map keeps its angle, but the editor no longer shows it.
 - `fix/car-feel`: AI motorbikes show their rider (a pedestrian look; police an officer); crashes count from 1.0 cells/s (was 0.5), small flame at 4-5 hits, big flame and boom at 8 (was 6), police rams from 1.5; quicker and tighter steering (car steer_speed 8 -> 12, max_steer 0.466 -> 0.52; 0.5 s at top speed turns 55 degrees instead of 47).
 - `feat/more-missions`: Lola of the Pink Flamingo, a second chain that takes turns with Jake's on the phone: (1) steal her ex's one white sports car, (2) drive her singer Candy to the club, (3) deliver four packages to marked people, (4) steal Big Sal's ice-cream truck and sell from it; new Lua functions `wait_enter`, `wait_hand_over`, `mark`/`unmark`; a "marked job" hint.
 - `fix/slide-around`: the body is a circle that slides round objects (pushed to the edge of their circle), along walls and round corners, in sub-steps so nothing is passed at speed; one shared `common::slide` for the player, pedestrians and officers; the headless harness seeds `Rng`, which fixes a 1% flaky police test.
