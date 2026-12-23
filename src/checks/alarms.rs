@@ -51,7 +51,7 @@ fn lit(game: &mut Game, car: Entity) -> Vec<(Lamp, Handle<StandardMaterial>)> {
 }
 
 /// Also: the alarm blinks only the headlights and indicators, never the car's own material;
-/// braking lights the brake lights.
+/// the foot brake and the handbrake light the brake lights, for a moment longer than they're held.
 #[test]
 fn an_alarm_no_cop_sees_is_nothing() {
     let (mut game, car) = parked(1.0, false);
@@ -71,12 +71,18 @@ fn an_alarm_no_cop_sees_is_nothing() {
     assert!(seen.iter().all(|l| matches!(l, Lamp::Head | Lamp::Indicator(_))), "{seen:?}");
     assert_eq!(game.get::<MeshMaterial3d<StandardMaterial>>(car).0, material, "the car's material swapped");
     assert_eq!(format!("{:?}", game.res::<Assets<StandardMaterial>>().get(&material)), before, "the car's material changed");
-    // brake while rolling: the brake lights
+    // brake while rolling: the brake lights, out again a moment after
     game.get_mut::<Alarm>(car).0 = 0.0;
-    game.get_mut::<Car>(car).vel = Vec2::new(1.0, 0.0);
-    game.press(KeyCode::KeyS);
-    game.frame();
-    assert!(lit(&mut game, car).iter().any(|l| l.0 == Lamp::Tail), "no brake lights: {:?}", lit(&mut game, car));
+    let braking = |game: &mut Game| lit(game, car).iter().any(|l| l.0 == Lamp::Brake);
+    for key in [KeyCode::KeyS, crate::vehicles::HANDBRAKE_KEY] {
+        game.seconds(0.3);
+        assert!(!braking(&mut game), "brake lights on before {key:?}");
+        game.get_mut::<Car>(car).vel = Vec2::new(1.0, 0.0);
+        game.tap(key);
+        assert!(braking(&mut game), "no brake lights with {key:?}");
+        game.frames(6);
+        assert!(braking(&mut game), "{key:?}: a dab is too short to see");
+    }
 }
 
 /// The alarm a cop sees is one star; out and back in, the car is yours: nothing more.
