@@ -19,11 +19,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `feat/mission-phones`: **A colour per mission giver**: Jake, Lola and later people each get their own colour, set in one place, used for their ringing phone, arrow and name in the dialog. Easy to tell apart, also in the 8-bit look.
 - `feat/mission-phones`: **Arrows to the phones** (after "Each mission rings its own phone" and "A colour per mission giver"): an arrow to each phone that has a mission waiting, in its giver's colour, so with several waiting you can choose. Now there is one yellow arrow to the nearest phone, and chains take turns; let every chain with a mission waiting ring at once.
 - `feat/mission-phones`: **Arrows start at the player**: a guidance arrow sits near the player and points towards the target; once the target is close it moves over to the target and hovers there. Replaces the arrow at the screen edge (`guidance.rs`), for mission targets and phones alike.
-- `feat/churches`: **Churches**: a few church buildings on the map with their own look (`tools/gen_map.py`, textures), with a spot at the door that a later save-game feature can use. No saving yet.
 - `feat/title-screen`: **Title screen and menus**: the game starts on a title screen instead of in the editor. A menu to start playing, choose the player (move the character screen from `character.rs` in here), open the map editor and quit; Escape in play opens a pause menu instead of the editor. An F key still switches to the editor (F5 now). Startup flags for development: one skips the title screen and goes straight into play, one starts in the map editor. Scenarios and tests skip the menu. Update the README's controls.
 
 ## Done
 
+- `feat/churches`: three white churches with a pink gable roof and a neon cross on the tower: a city park (33, 38), the north island (13, -13) and the south island (37, 71); a `church` mat (`assets/defs/churches.json`) in the room behind each door is the spot for saving later, `Map::way_out(mat)` gives the direction out; nothing happens on it yet.
 - `feat/brake-lights`: brake lights are a big soft red glow with a white-hot middle, clear by day and night; the handbrake lights them too; they stay on 0.25 s after braking so an AI driver's dab shows; `brake-lights` screen scenario.
 - `feat/rotating-pickups`: every pickup (map items, pills, dropped money) turns clockwise, about 4 s a turn (`TURN_SPEED` in `pickups.rs`), on top of the bob and glow; the map keeps its angle, but the editor no longer shows it.
 - `fix/car-feel`: AI motorbikes show their rider (a pedestrian look; police an officer); crashes count from 1.0 cells/s (was 0.5), small flame at 4-5 hits, big flame and boom at 8 (was 6), police rams from 1.5; quicker and tighter steering (car steer_speed 8 -> 12, max_steer 0.466 -> 0.52; 0.5 s at top speed turns 55 degrees instead of 47).
@@ -95,6 +95,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Churches: none on the west and east islands (no free plot in the west without removing houses).
 - Brake lights: AI cars standing in a queue show none (no pedal pressed at a standstill), nor does stopping with the gas while rolling backwards.
 - Bike riders use the standing walk frame, not a seated sprite with legs on the footpegs.
 - Lola: nothing reads the `garage:lola` unlock yet; delivery recipients wave like taxi fares; Candy has no look of her own; the club and delivery spots are random kerbs (no club building on the map).
