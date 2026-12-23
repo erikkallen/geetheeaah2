@@ -235,7 +235,7 @@ pub struct Swimming {
     /// Distance swum: the stroke, and a ripple every so often.
     swum: f32,
     /// Seconds in deep water; runs back in shallow water.
-    deep: f32,
+    pub deep: f32,
     /// Being eaten: seconds in.
     pub bite: Option<f32>,
 }

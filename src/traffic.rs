@@ -332,7 +332,7 @@ fn wrap(a: f32) -> f32 {
 }
 
 /// The road cell under a car standing at `pos`.
-fn cell_of(pos: Vec3) -> IVec3 {
+pub(crate) fn cell_of(pos: Vec3) -> IVec3 {
     IVec3::new(pos.x.floor() as i32, (pos.y - 0.5).floor() as i32, pos.z.floor() as i32)
 }
 
@@ -347,7 +347,7 @@ fn in_cell(p: Vec2, cell: IVec3) -> bool {
 
 /// A road cell where cars turn and so may cross each other's way: where roads meet or bend,
 /// and dead ends. One car at a time.
-fn is_junction(map: &Map, cell: IVec3) -> bool {
+pub(crate) fn is_junction(map: &Map, cell: IVec3) -> bool {
     let roads: Vec<Dir> = Dir::ALL.into_iter().filter(|d| map.is_road(cell + d.step())).collect();
     map.is_road(cell) && (roads.len() != 2 || roads[0].rotated(2) != roads[1])
 }
@@ -674,6 +674,7 @@ fn traffic(
     mut cars: Query<(Entity, &mut Car, Option<&mut CarAi>), Without<Sinking>>,
     frozen: Query<(), With<Frozen>>,
     area: Option<Res<SimArea>>,
+    barriers: Query<(Entity, &crate::roadblocks::Barrier)>,
 ) {
     let area = area.as_deref();
     let map = &map.map;
@@ -689,6 +690,7 @@ fn traffic(
     let on_foot = driving.0.is_none().then(|| (player.0, player.1.pos.xz()));
     let people = pedestrians.iter().map(|(e, p)| (e, p.pos.xz())).chain(on_foot);
     list.extend(people.map(|(e, p)| Obstacle { entity: e, circles: vec![p], radius: PERSON_RADIUS, vel: Vec2::ZERO, traffic: false }));
+    list.extend(barriers.iter().map(|(e, b)| Obstacle { entity: e, circles: vec![b.at], radius: crate::roadblocks::KEEP_OFF, vel: Vec2::ZERO, traffic: false }));
     let obstacles = Obstacles::new(list);
     // who holds which junction, and which cars are in one
     let mut held: HashMap<IVec3, Entity> = HashMap::new();
@@ -803,8 +805,8 @@ fn traffic(
             }
         }
 
-        // stopped behind something standing still: pass it before long
-        let behind = blocker.filter(|&(o, v)| v < 0.05 && o.vel.length() < 0.1 && moving < 0.1).map(|(o, _)| o);
+        // stopped behind something standing still: pass it before long (a road block: wait)
+        let behind = blocker.filter(|&(o, v)| !barriers.contains(o.entity) && v < 0.05 && o.vel.length() < 0.1 && moving < 0.1).map(|(o, _)| o);
         ai.blocked = if behind.is_some() { ai.blocked + dt } else { 0.0 };
         if let Some(o) = behind
             && ai.blocked > if o.traffic { PASS_TRAFFIC_AFTER } else { PASS_AFTER }

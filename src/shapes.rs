@@ -407,6 +407,14 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             f.layers(8.0, 10.0, 3);
             f.block([8.5, 119.5], [6.5, 12.5], [10.0, 18.0], None); // back rest, along the north edge
         }
+        "roadblock_barrier" => {
+            image(64.0, 32.0);
+            for x in [4.0, 52.0] {
+                f.block([x, x + 8.0], [0.0, 32.0], [0.0, 3.0], None);
+            }
+            f.block([0.0, 64.0], [6.0, 26.0], [3.0, 20.0], None);
+            f.block([28.0, 36.0], [12.0, 20.0], [20.0, 24.0], None); // the lamp
+        }
         "fence" => {
             image(128.0, 16.0);
             f.layers(0.5, 14.0, 8);

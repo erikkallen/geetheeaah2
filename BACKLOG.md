@@ -8,17 +8,17 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 
 ## In progress
 
-- `feat/roadblocks`: **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
+- `feat/bank-heist`: **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 - `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
 - `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
-- (same session, which now owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
+- `feat/new-york` (ready, waiting for the user's playtest; same session, which owns `tools/gen_map.py`): **New York**, a new area reached by ferry: downtown in the 80s, run-down and gloomy (`assets/newyork.ron`, `tools/newyork.py`). Not merged until the user has played it and says so. When it merges after `feat/swimming`: the water code must skip `common::Ferried` (people on the ferry aren't in the water).
 
 ## Done
 
+- `feat/roadblocks`: road blocks from 3 stars, 12 to 18 road cells ahead (`src/roadblocks.rs`, numbers in `roadblocks.json`); from 4 stars more often and two at once. A mission gets one soon with `RoadBlocks::wait = 0`. AI traffic waits at one until it goes (60 s at most).
 - `feat/harder-missions`: a stolen car goes to a garage at least 24 road cells away (`FAR_GARAGE` in `kerbs.rs`); stars, longer routes, tighter timers (`mission_timers.json`, checked against the map) and higher pay for Jake and Lola; `wanted(level)`, `road_cells` along several places. Hardest: `lola_4` (a slow truck with 2 stars; `wanted(1)` if it's too much).
 - `feat/hit-missions`: Ramona's chain of three hits (yellow phone), armed guards (`src/guards.rs`, numbers in `guards.json`), targets who run or are driven off, guns dropped by guards; `spawn_guard`, `spawn_target`, `flee_in`, `give_gun`, `wait_kill(person)` in `docs/missions.md`. The getaway car drives at traffic speed. Nobody waits in a parking bay any more (`kerbs.rs`).
 - `fix/map-issues`: a church on every big island (5); dead ends 15 to 2 (both lead onto the quay), new coast roads and loops; suburbs with 63 houses, a third farm, sheds and vegetable plots; straighter ring roads (`STRAIGHTEN` in `gen_map.py`); real water within 45 cells of the city; the Pink Flamingo club by the marina and fixed places in Lola's missions; a bank building downtown; the big weapons hidden in 8 places (end of `gen_map.py`).

@@ -38,6 +38,9 @@ F5 switches between the map you're editing and playing it.
   a crime if a cop comes across it.
   Patrols set out from the police station and return there when it's over; BUSTED, you're let go outside it, and its desk takes
   $500 to drop a star (but the officer there sees you walk in).
+- **Road blocks** from three stars, ahead of you while you drive: striped barriers across the road,
+  with police cars and officers behind them. Smashing through costs a good part of your speed (a
+  motorbike most of it, a truck the least); or slow down and go round over the sidewalk.
 - **Missions:** Jake, Lola and Ramona each ring their own phone, with an arrow in their colour. Ramona's
   are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
   come too close or when they hear a shot. Jobs get harder as you go: a stolen car goes to

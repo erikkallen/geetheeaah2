@@ -147,7 +147,7 @@ pub struct ObjectDef {
     pub radius: f32,
     #[serde(default)]
     pub trunk: f32,
-    /// A car knocks it over instead of stopping, leaving this decal (texture name) behind.
+    /// A car knocks it over instead of stopping, leaving this decal (texture name; "" = none) behind.
     #[serde(default)]
     pub knock: Option<String>,
     /// Cars drive through it (lamp posts): people still walk around it, shots still stop at it.
