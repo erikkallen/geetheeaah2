@@ -99,6 +99,11 @@ impl VehicleDamage {
         self.def = def;
     }
 
+    /// Height of the vehicle's roof above its origin.
+    pub fn roof(&self) -> f32 {
+        self.shape.roof()
+    }
+
     /// Crashes so far (0 again after a repair).
     pub fn hits(&self) -> u32 {
         self.hits

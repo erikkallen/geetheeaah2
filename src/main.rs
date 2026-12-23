@@ -47,6 +47,7 @@ mod taxis;
 mod tracks;
 mod traffic;
 mod vehicles;
+mod water;
 mod weapons;
 mod world;
 
@@ -146,6 +147,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
+        .add_plugins(water::WaterPlugin)
         .add_plugins(scenario::ScenarioPlugin);
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));

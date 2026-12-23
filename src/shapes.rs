@@ -187,6 +187,53 @@ pub fn rider(half: f32) -> Mesh {
     f.mesh()
 }
 
+/// Someone swimming a front crawl, in frame `i` of the stroke, for an origin `PERSON_LIFT` above the
+/// water: what is below 0 is under it. Coloured like `walker`, from the same sheet.
+pub fn swimmer(i: usize, half: f32) -> Mesh {
+    let v = Vec2::new;
+    let mut f = Faces::new([32.0 * PX; 2], PERSON_LIFT);
+    f.sheet = v(128.0, 32.0);
+    let shoe = Some(v(32.0 + 19.0, 24.5)); // as in `walker`
+    let (sleeve, skin) = (Some(v(15.0 - half, 18.0)), Some(v(16.0 - half, 11.0)));
+    f.block([17.0 - half, 15.0 + half], [13.0, 26.0], [-3.0, 3.0], sleeve);
+    for (k, sgn) in [(i, -1.0), (i + 2, 1.0)] {
+        let at = |x: f32, h: f32, y: f32| Vec3::new(16.0 + sgn * x, h, y);
+        // the hand: reaching ahead, pulling back beside you, at the hip, swinging over the water
+        let (out, h, y) = [(0.0, 1.5, 0.0), (6.0, 0.0, 12.0), (3.0, 0.5, 24.0), (6.0, 7.0, 13.0)][k % 4];
+        let (shoulder, hand) = (at(half - 1.0, 2.5, 14.5), at(half - 1.0 + out, h, y));
+        let wrist = shoulder.lerp(hand, 0.65);
+        f.limb(shoulder, wrist, 1.8, sleeve);
+        f.limb(wrist, hand, 1.7, skin);
+        // legs kicking, the foot up breaks the surface
+        let kick = [2.0, 0.0, -1.5, 0.0][k % 4];
+        f.limb(at(3.2, 0.0, 25.0), at(3.4, kick, 38.0), 2.0, shoe);
+    }
+    // the head ahead of the body, drawn as in the sheet
+    f.at = v(0.0, 6.0);
+    f.disc(v(16.0, 9.0), v(4.9, 4.9), [-1.0, 7.0], 0.95, 8);
+    f.disc(v(16.0, 9.0), v(4.6, 4.6), [7.0, 9.5], 0.6, 8);
+    f.mesh()
+}
+
+/// A shark's back fin and the tip of its tail, on shark.png (48x112), for an origin at the water:
+/// swept back, and leaning over so you see it from above.
+pub fn fin() -> Mesh {
+    let v = Vec3::new;
+    let mut f = Faces::new([48.0 * PX, 112.0 * PX], 0.0);
+    let (light, dark) = (Some(Vec2::new(24.0, 36.0)), Some(Vec2::new(24.0, 52.0)));
+    let top = 20.0;
+    for (front, back, h, lean) in [(38.0, 60.0, top, 7.0), (92.0, 104.0, top * 0.5, 4.0)] {
+        let (nose, tail, tip) = (v(24.0, 0.0, front), v(24.0, 0.0, back), v(24.0 + lean, h, back + 3.0));
+        let (l, r) = (v(21.5, 0.0, (front + back) / 2.0), v(26.5, 0.0, (front + back) / 2.0));
+        let inside = (nose + tail + tip) / 3.0;
+        for (side, ink) in [(l, light), (r, dark)] {
+            f.face(inside, [nose, side, tip, tip], ink);
+            f.face(inside, [side, tail, tip, tip], ink);
+        }
+    }
+    f.mesh()
+}
+
 /// Someone on the ground; the poses of the 48x48 sprites in people.py and melee.py.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lying {

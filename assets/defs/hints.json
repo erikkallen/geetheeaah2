@@ -65,6 +65,16 @@
       "text": "A pink ring marks the car or the person this job is about: only that one counts. To hand something over, walk up to the person or stop beside them in a car.",
       "keys": ""
     },
+    "swim": {
+      "title": "Swimming",
+      "text": "You swim the way you walk, only slower; hold {run} to go faster on stamina. No fighting in the water. Stay near land, in the light water: there are sharks out in the dark.",
+      "keys": "{run} faster"
+    },
+    "shark": {
+      "title": "Shark!",
+      "text": "You're in deep water. Swim back to land now, it only gets closer.",
+      "keys": "{run} faster"
+    },
     "night": {
       "title": "Night falls",
       "text": "Street lights and windows come on and cars drive with their lights. The time is under your name; {time} jumps an hour ahead.",
