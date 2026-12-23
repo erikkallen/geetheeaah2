@@ -101,6 +101,11 @@ impl Game {
             // that passes passes every time
             .insert_resource(crate::common::Rng(0x9E37_79B9_7F4A_7C15));
         setup(&mut app);
+        // one thread: the tests run side by side already, and handing tiny systems to threads costs
+        // more than running them
+        for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        }
         app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Play);
         app.update();
         app.update();

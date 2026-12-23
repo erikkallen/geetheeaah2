@@ -29,7 +29,7 @@ pub const CALLS: &[&str] = &[
     "dialog", "wait_frame", "wait_goto", "wait_steal", "wait_deliver", "wait_kill", "wait_wanted", "wait_stop", "wait_pick_up", "wait_enter", "wait_hand_over",
     // the rest return at once
     "objective", "target", "timer", "time_left", "reward", "unlock", "fail", "passed", "stay_in_car", "let_out", "drop_off", "crash_costs",
-    "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
+    "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "road_cells", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
     "mark", "unmark", "rings_at",
 ];
 
