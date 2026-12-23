@@ -351,13 +351,7 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
         }
         "boat_motor" | "boat_motor_blue" | "boat_sail" => {
             image(40.0, 96.0);
-            f.layers(1.0, 11.0, 8);
-            if sprite == "boat_sail" {
-                f.block([18.8, 21.2], [34.8, 37.2], [11.0, 70.0], None); // mast
-            } else {
-                f.block([11.5, 28.5], [48.0, 59.5], [11.0, 21.0], None); // cabin
-                f.block([11.5, 28.5], [40.5, 48.0], [11.0, 17.0], None); // its windscreen
-            }
+            f.boat(sprite == "boat_sail");
         }
         "surfboard" => {
             image(16.0, 64.0);
@@ -395,7 +389,7 @@ impl Faces {
 
     /// Half the sprite's width in pixels: the middle line.
     fn mid(&self) -> f32 {
-        self.size.x / PX / 2.0
+        self.sheet.x / 2.0
     }
 
     /// A four-cornered face (x, height, y) of a part around `middle`, facing away from it;
@@ -404,11 +398,17 @@ impl Faces {
         if (c[2] - c[0]).cross(c[3] - c[1]).dot((c[0] + c[1] + c[2] + c[3]) / 4.0 - middle) < 0.0 {
             c.reverse();
         }
-        for i in [0, 1, 2, 0, 2, 3] {
-            let p = c[i];
+        for t in [[0, 1, 2], [0, 2, 3]].map(|t| t.map(|i| c[i])) {
+            // a corner given twice makes one triangle
+            if (t[1] - t[0]).cross(t[2] - t[0]).length_squared() > 1e-6 {
+                t.into_iter().for_each(|p| self.corner(p, ink));
+            }
+        }
+    }
+
+    fn corner(&mut self, p: Vec3, ink: Option<Vec2>) {
             self.pos.push([p.x * self.cell.x - self.size.x / 2.0, p.y * PX - self.lift, p.z * self.cell.y - self.size.y / 2.0]);
             self.uv.push((ink.unwrap_or(p.xz() + self.at) / self.sheet).to_array());
-        }
     }
 
     /// A body with bevelled top edges along the middle line, from height `sill` up: its
@@ -503,6 +503,74 @@ impl Faces {
         self.face(inside, q, ink);
     }
 
+    /// A boat of vehicles.py's `boat` (40x96, bow up): a flared hull rising to the bow, a deck
+    /// below its gunwale; a cabin and an outboard motor, or a mast with two sails.
+    fn boat(&mut self, sail: bool) {
+        let v = Vec3::new;
+        // the hull's edge and the deck's as drawn, corner by corner
+        const EDGE: [(f32, f32); 9] = [(20.0, 2.5), (31.5, 22.0), (34.5, 40.0), (34.5, 88.0), (30.8, 93.5), (9.2, 93.5), (5.5, 88.0), (5.5, 40.0), (8.5, 22.0)];
+        const DECK: [(f32, f32); 9] = [(20.0, 8.0), (29.0, 24.0), (31.0, 40.0), (31.0, 84.0), (29.0, 86.0), (11.0, 86.0), (9.0, 84.0), (9.0, 40.0), (11.0, 24.0)];
+        // the gunwale rises towards the bow
+        let rail = |y: f32| 19.0 + 9.0 * ((44.0 - y) / 42.0).max(0.0).powi(2);
+        // deck colours from places without a cabin or sail drawn on them
+        let plank = Some(Vec2::new(11.5, 64.0));
+        let floor = 9.0;
+        let inside = v(20.0, 12.0, 50.0);
+        for i in 0..9 {
+            let j = (i + 1) % 9;
+            let [(ax, ay), (bx, by)] = [EDGE[i], EDGE[j]];
+            let [(cx, cy), (dx, dy)] = [DECK[i], DECK[j]];
+            // narrower at the waterline
+            let keel = |x: f32, y: f32| v(20.0 + (x - 20.0) * 0.72, 0.0, 52.0 + (y - 52.0) * 0.9);
+            self.face(inside, [keel(ax, ay), keel(bx, by), v(bx, rail(by), by), v(ax, rail(ay), ay)], None);
+            self.face(inside, [v(ax, rail(ay), ay), v(bx, rail(by), by), v(dx, rail(dy), dy), v(cx, rail(cy), cy)], None);
+            // the inner side, facing in
+            let out = v(20.0 + (cx + dx - 40.0) * 5.0, floor, 50.0 + (cy + dy - 100.0) * 5.0);
+            self.face(out, [v(cx, rail(cy), cy), v(dx, rail(dy), dy), v(dx, floor, dy), v(cx, floor, cy)], plank);
+            self.face(v(20.0, 0.0, 50.0), [v(20.0, floor, 50.0), v(cx, floor, cy), v(dx, floor, dy), v(dx, floor, dy)], plank);
+        }
+        let below = v(20.0, -500.0, 50.0);
+        // the foredeck, closed and a little crowned
+        let ridge = [v(20.0, rail(8.0), 8.0), v(20.0, rail(24.0) + 2.5, 24.0), v(20.0, rail(40.0) + 3.0, 40.0)];
+        for side in [-1.0, 1.0] {
+            let edge = [v(20.0, rail(8.0), 8.0), v(20.0 + side * 9.0, rail(24.0), 24.0), v(20.0 + side * 11.0, rail(40.0), 40.0)];
+            for i in 0..2 {
+                self.face(below, [ridge[i], edge[i], edge[i + 1], ridge[i + 1]], if sail { plank } else { None });
+            }
+        }
+        if !sail {
+            let white = Some(Vec2::new(20.0, 54.0));
+            self.cabin([40.0, 48.0, 58.5, 60.0], [18.0, 34.0], [9.5, 7.8], Vec2::new(20.0, 45.0));
+            self.block([11.0, 29.0], [57.0, 60.0], [floor, 20.0], white); // its back wall
+            self.block([11.0, 29.0], [77.0, 84.0], [floor, 15.0], white); // the bench at the stern
+            self.block([15.0, 25.0], [87.0, 94.5], [8.0, 27.0], Some(Vec2::new(20.0, 92.0))); // outboard motor
+            return;
+        }
+        let steel = Some(Vec2::new(20.0, 36.0));
+        self.block([12.5, 27.5], [40.0, 56.0], [floor, 24.0], plank); // the low cabin
+        const MAST: f32 = 36.0;
+        self.block([19.0, 21.0], [MAST - 1.0, MAST + 1.0], [floor, 98.0], steel);
+        // the mainsail: rows up the mast, each shorter and swung further out, bellied in the middle
+        let cloth = Some(Vec2::new(22.5, 60.0));
+        let row = |t: f32| {
+            let (sin, cos) = (0.3 + 0.55 * t).sin_cos();
+            let long = 44.0 * (1.0 - t);
+            [(0.0, 0.0), (0.5, 0.16), (1.0, 0.0)].map(|(along, belly)| {
+                v(20.0 + long * (along * sin + belly * cos), 34.0 + 60.0 * t, MAST + long * (along * cos - belly * sin))
+            })
+        };
+        for k in 0..4 {
+            let (a, b) = (row(k as f32 / 4.0), row((k + 1) as f32 / 4.0));
+            for i in 0..2 {
+                self.face(below, [a[i], a[i + 1], b[i + 1], b[i]], cloth);
+            }
+        }
+        self.limb(v(20.0, 33.0, MAST), row(0.0)[2], 0.8, steel); // the boom
+        // the jib, from the bow up the mast
+        let (bow, head, clew) = (v(20.0, rail(4.0) + 1.0, 4.0), v(20.0, 82.0, MAST - 1.0), v(29.5, 31.0, 38.0));
+        self.face(below, [bow, clew, head, head], Some(Vec2::new(6.8, 60.0)));
+    }
+
     /// Wheels on both sides at each axle `y`, their outsides `edge` px from the sprite's edge.
     fn wheels(&mut self, axles: &[f32], edge: f32, tyre: Vec2) {
         let w = self.size.x / PX;
@@ -539,7 +607,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vehicles_stand_on_the_road_under_their_sprites() {
+    fn shapes_stand_on_the_ground_under_their_sprites() {
         let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
         for (name, def) in &defs.vehicles {
             let (shape, size) = (def.shape, def.size);
@@ -564,7 +632,7 @@ mod tests {
             let lift = o.lift + OBJECT_LIFT;
             let mesh = object(&o.sprite, [o.size, o.size], lift);
             let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            assert!(pos.len() / 3 <= 130, "{name}: {} triangles", pos.len() / 3);
+            assert!(pos.len() / 3 <= 140, "{name}: {} triangles", pos.len() / 3);
             assert!(pos.iter().all(|p| p[1] + lift > -1e-5), "{name}: under the ground");
         }
         // people (in this test: each test costs a start-up)
