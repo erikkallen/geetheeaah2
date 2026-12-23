@@ -20,10 +20,12 @@ F5 switches between the map you're editing and playing it.
   decorations, pickups), set road traffic directions and paint parking bays.
 - **On foot:** walk, run, jump onto cars, punch people, pick up guns and shoot. You slide round
   posts, bins and corners instead of getting stuck. The building you're in turns see-through.
-  Water drowns you.
+  Swim near land (Shift is faster, on stamina), but stay out of the dark, deep water: a shark
+  circles you there and eats you if you don't turn back.
 - **Cars, trucks and motorbikes,** always faster than a runner, each with its own handling:
   rear-axle steering, handbrake skids that leave tyre marks, brake lights and indicators,
-  collisions, damage, fire and explosions that leave burnt-out wrecks.
+  collisions, damage, fire and explosions that leave burnt-out wrecks. In the water a car
+  sinks in 3 seconds: get out in time, or drown.
 - **An island group:** a city island in the middle (with a bank and a
   nightclub by the marina), with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
