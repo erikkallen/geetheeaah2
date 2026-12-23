@@ -1,0 +1,82 @@
+# Playable builds for Linux, Windows and macOS. A pushed tag `v*` makes a GitHub release with
+# them; "Run workflow" on the Actions page only builds them (downloads on the run's page).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # .cargo/config.toml uses sccache, for development
+  RUSTC_WRAPPER: ""
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest Ubuntu there is: its glibc decides which systems can run the game
+          - { name: linux-x86_64, os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu }
+          - { name: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
+          # one binary for Apple silicon and Intel
+          - { name: macos-universal, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      TARGETS: ${{ matrix.targets }}
+      DIR: geetheeaah2-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Bevy's libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lld libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add $TARGETS
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: for t in $TARGETS; do cargo build --release --locked --no-default-features --target "$t"; done
+      - name: Pack
+        run: |
+          mkdir "$DIR"
+          cp -r assets README.md "$DIR"
+          rm -r "$DIR/assets/maps/test"
+          case "$RUNNER_OS" in
+            macOS) lipo -create -output "$DIR/geetheeaah2" target/*-apple-darwin/release/geetheeaah2 && codesign --force --sign - "$DIR/geetheeaah2" ;;
+            Windows) cp "target/$TARGETS/release/geetheeaah2.exe" "$DIR" ;;
+            *) cp "target/$TARGETS/release/geetheeaah2" "$DIR" ;;
+          esac
+          # started from another folder: it has to find its assets
+          (cd / && "$OLDPWD/$DIR/geetheeaah2" --help)
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$DIR.zip" "$DIR"; else tar czf "$DIR.tar.gz" "$DIR"; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: geetheeaah2-*.*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --verify-tag --generate-notes geetheeaah2-*

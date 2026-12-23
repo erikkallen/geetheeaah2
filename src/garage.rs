@@ -18,6 +18,7 @@ use crate::defs::{Damage as DamageDef, Defs, GarageItem, Handling};
 use crate::editor::MapRes;
 use crate::hud::{PANEL, money_text};
 use crate::map::Surface;
+use crate::missions::Missions;
 use crate::schedule::Stage;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
@@ -89,13 +90,21 @@ impl Item {
     }
 }
 
-/// Price of the next `item` for a car at upgrade `level` (`None`: no levels), or why it can't
-/// be bought.
-pub fn price(item: &GarageItem, level: Option<u8>) -> Result<u32, &'static str> {
-    match level {
+/// In `Missions::unlocked` once Lola's friend at the garage knows you: half price.
+const FRIEND: &str = "garage:lola";
+
+fn friend(missions: &Option<Res<Missions>>) -> bool {
+    missions.as_ref().is_some_and(|m| m.unlocked.contains(FRIEND))
+}
+
+/// Price of the next `item` for a car at upgrade `level` (`None`: no levels), half of it for a
+/// `friend`, or why it can't be bought.
+pub fn price(item: &GarageItem, level: Option<u8>, friend: bool) -> Result<u32, &'static str> {
+    let full = match level {
         None => item.prices.first().copied().ok_or("not for sale"),
         Some(l) => item.prices.get(l as usize).copied().ok_or("top level"),
-    }
+    };
+    full.map(|p| if friend { p / 2 } else { p })
 }
 
 /// The one place a car's numbers are worked out: its own plus, per upgrade, the garage.json
@@ -146,6 +155,7 @@ fn garage(
     mut menu: ResMut<GarageMenu>,
     mut money: ResMut<Money>,
     mut wanted: ResMut<Wanted>,
+    missions: Option<Res<Missions>>,
     mut cars: Query<(&mut Car, &mut Health, &mut VehicleDamage, Option<&mut CarUpgrades>, Has<Burning>), Without<Wreck>>,
 ) {
     // keys that went down since last frame; not just_pressed, which misses keys a scenario
@@ -194,7 +204,7 @@ fn garage(
             menu.message = format!("{} is not sold here", item.label());
             return;
         };
-        let cost = match price(g, item.level(&mut up.to_owned()).copied()) {
+        let cost = match price(g, item.level(&mut up.to_owned()).copied(), friend(&missions)) {
             Ok(cost) if cost > money.0 => {
                 menu.message = "Not enough money".into();
                 return;
@@ -299,6 +309,7 @@ fn show_menu(
     menu: Res<GarageMenu>,
     money: Res<Money>,
     defs: Res<Defs>,
+    missions: Option<Res<Missions>>,
     cars: Query<(&Health, Option<&CarUpgrades>)>,
     mut panel: Query<&mut Visibility, With<GarageMenuPanel>>,
     mut texts: Query<(&mut Text, &mut TextColor, Option<&MenuCell>, Has<GarageMenuText>), Or<(With<MenuCell>, With<GarageMenuText>, With<MenuFooter>)>>,
@@ -322,10 +333,10 @@ fn show_menu(
                     (1, Item::Repair, _) => format!("health {:.0}/{:.0}", health.hp.max(0.0), health.max),
                     (1, Item::Respray, _) => format!("wanted -{}", g.map_or(0, |g| g.wanted)),
                     (1, _, Some(l)) => format!("level {l}/{}", g.map_or(0, |g| g.prices.len())),
-                    _ => g.map_or("not sold here".into(), |g| price(g, level).map_or_else(|why| why.to_string(), money_text)),
+                    _ => g.map_or("not sold here".into(), |g| price(g, level, friend(&missions)).map_or_else(|why| why.to_string(), money_text)),
                 }
             }
-            None if header => format!("GARAGE   {}", money_text(money.0)),
+            None if header => format!("GARAGE   {}{}", money_text(money.0), if friend(&missions) { "   half price for Lola's friends" } else { "" }),
             None => format!("{}\nUp/Down choose   Enter buy   Esc close", menu.message),
         };
         if text.0 != new {
@@ -363,11 +374,12 @@ mod tests {
     fn prices_per_level_up_to_the_top() {
         let defs = Defs::load(DEFS_DIR).unwrap();
         let engine = &defs.garage["engine"];
-        assert_eq!(price(engine, Some(0)), Ok(engine.prices[0]));
-        assert_eq!(price(engine, Some(1)), Ok(engine.prices[1]));
-        assert_eq!(price(engine, Some(engine.prices.len() as u8)), Err("top level"));
+        assert_eq!(price(engine, Some(0), false), Ok(engine.prices[0]));
+        assert_eq!(price(engine, Some(1), false), Ok(engine.prices[1]));
+        assert_eq!(price(engine, Some(1), true), Ok(engine.prices[1] / 2), "Lola's friends pay half");
+        assert_eq!(price(engine, Some(engine.prices.len() as u8), true), Err("top level"));
         let repair = &defs.garage["repair"];
-        assert_eq!(price(repair, None), Ok(repair.prices[0]), "repairs never run out");
+        assert_eq!(price(repair, None, false), Ok(repair.prices[0]), "repairs never run out");
         assert!(defs.garage["respray"].wanted > 0 && defs.garage["respray"].colours.len() > 1);
     }
 }

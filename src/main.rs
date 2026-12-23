@@ -1,6 +1,9 @@
 //! Shared files (common.rs, events.rs, schedule.rs, this one): only small additions, see
 //! AGENTS.md. A feature is a plugin in its own file, added with one line below.
 
+// a released game opens no console window beside it on Windows
+#![cfg_attr(not(feature = "dev"), windows_subsystem = "windows")]
+
 mod alarms;
 mod ambulance;
 mod audio;
@@ -21,6 +24,7 @@ mod graphics;
 mod guidance;
 mod hints;
 mod hud;
+mod kerbs;
 mod map;
 mod melee;
 mod menu;
@@ -68,6 +72,13 @@ fn fast_scenarios() -> bool {
 
 /// Exits with the app's exit code (scenarios: 1 on FAIL).
 fn main() -> AppExit {
+    // a downloaded build may be started from anywhere: its assets lie next to it
+    if !std::path::Path::new("assets").is_dir()
+        && let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()))
+        && dir.join("assets").is_dir()
+    {
+        let _ = std::env::set_current_dir(dir);
+    }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
         return AppExit::Success;
@@ -144,7 +155,7 @@ fn main() -> AppExit {
 
 const USAGE: &str = "usage: geetheeaah2 [--play | --editor]
   (nothing)  start on the title screen
-  --play     skip it: straight into play, with the default player
+  --play     skip it: straight into play, with the player you chose last
   --editor   start in the map editor
   --help     this text";
 
