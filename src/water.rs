@@ -214,7 +214,7 @@ fn survey(mut commands: Commands, map: Res<MapRes>, defs: Res<WaterDefs>, assets
     commands.spawn((InPlay, Mesh3d(meshes.add(shore.deep_mesh(defs.shallow))), MeshMaterial3d(materials.add(clear.clone())), Transform::default(), NotShadowCaster, NotShadowReceiver));
     let mut look = |name: &str, size: f32, n: usize| (sheet(&mut meshes, size, size, n), materials.add(sprite::material(assets.load(format!("textures/{name}.png")))));
     let (ripple, splash, bubbles) = (look("ripple", 0.6, 4), look("splash", 1.0, 4), look("bubbles", 0.5, 4));
-    let (blood, jaws) = (look("blood_1", 0.9, 1), look("shark_jaws", 0.8, 4));
+    let (blood, jaws) = (look("blood_1", 1.5, 1), look("shark_jaws", 0.8, 4));
     let shark = assets.load("textures/shark.png");
     let fin = (vec![meshes.add(shapes::fin())], materials.add(sprite::material(shark.clone())));
     let shadow = StandardMaterial { base_color: Color::srgba(0.1, 0.15, 0.3, 0.6), base_color_texture: Some(shark), ..clear };
@@ -347,8 +347,8 @@ fn sink(
     for (e, mut s, mut c, mut t, looks) in &mut cars {
         if s.0 == 0.0 {
             play(&mut commands, &art.splash, 8.0, 1, c.pos + Vec3::Y * SPLASH_Y);
-            // over the car once its roof is under
-            play(&mut commands, &art.bubbles, 6.0, (defs.sink * 6.0 / 4.0) as usize + 1, c.pos + Vec3::Y * JAWS_Y);
+            // where it glides to, over it once its roof is under
+            play(&mut commands, &art.bubbles, 6.0, (defs.sink * 6.0 / 4.0) as usize + 1, c.pos + Vec3::new(c.vel.x, 0.0, c.vel.y) / WATER_DRAG + Vec3::Y * JAWS_Y);
         }
         s.0 += dt;
         let next = c.pos + Vec3::new(c.vel.x, 0.0, c.vel.y) * dt;
@@ -435,7 +435,7 @@ fn shark(
                 play(&mut commands, &art.blood, 0.1, 1, p.pos + Vec3::Y * BLOOD_Y);
             }
             if now(DIVES) {
-                play(&mut commands, &art.ripple, 5.0, 1, p.pos + Vec3::Y * SPLASH_Y);
+                play(&mut commands, &art.splash, 8.0, 1, p.pos + Vec3::Y * JAWS_Y);
             }
             if t >= EATEN {
                 health.hp = 0.0; // player.rs: WASTED

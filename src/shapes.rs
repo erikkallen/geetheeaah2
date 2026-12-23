@@ -193,8 +193,8 @@ pub fn swimmer(i: usize, half: f32) -> Mesh {
     let v = Vec2::new;
     let mut f = Faces::new([32.0 * PX; 2], PERSON_LIFT);
     f.sheet = v(128.0, 32.0);
-    let shoe = Some(v(32.0 + 19.0, 24.5)); // as in `walker`
-    let (sleeve, skin) = (Some(v(15.0 - half, 18.0)), Some(v(16.0 - half, 11.0)));
+    // places that are solid in the 8-bit sheet too
+    let (shoe, sleeve, skin) = (Some(v(32.0 + 19.0, 23.0)), Some(v(10.0, 17.0)), Some(v(16.0 - half, 11.0)));
     f.block([17.0 - half, 15.0 + half], [13.0, 26.0], [-3.0, 3.0], sleeve);
     for (k, sgn) in [(i, -1.0), (i + 2, 1.0)] {
         let at = |x: f32, h: f32, y: f32| Vec3::new(16.0 + sgn * x, h, y);
@@ -203,6 +203,8 @@ pub fn swimmer(i: usize, half: f32) -> Mesh {
         let (shoulder, hand) = (at(half - 1.0, 2.5, 14.5), at(half - 1.0 + out, h, y));
         let wrist = shoulder.lerp(hand, 0.65);
         f.limb(shoulder, wrist, 1.8, sleeve);
+        // the 8-bit sheet has no hands for every body: a sleeve all the way inside the skin
+        f.limb(wrist, hand, 1.4, sleeve);
         f.limb(wrist, hand, 1.7, skin);
         // legs kicking, the foot up breaks the surface
         let kick = [2.0, 0.0, -1.5, 0.0][k % 4];
