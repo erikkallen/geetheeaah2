@@ -2,8 +2,8 @@
 //! under the mouse, with rotate/flip. Save/load to RON.
 
 use crate::AppState;
-use crate::map::{ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, changed_cells, chunk_cells, chunk_of, chunks_touched, raycast};
-use crate::daynight::{EditorClock, TIME_KEY, TimeOfDay, clock_text};
+use crate::map::{ATLAS_GUTTER, ATLAS_TILE_PX, ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, changed_cells, chunk_cells, chunk_of, chunks_touched, raycast};
+use crate::daynight::{EditorClock, TimeOfDay, clock_text};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -209,8 +209,9 @@ struct MapMesh;
 #[derive(Resource)]
 pub struct MapMaterial(pub Handle<StandardMaterial>);
 
+/// The see-through building's mesh.
 #[derive(Component)]
-struct MapGlass;
+pub struct MapGlass;
 
 fn setup(
     mut commands: Commands,
@@ -312,9 +313,7 @@ fn setup(
 }
 
 fn keys(input: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut ed: ResMut<Editor>, mut map: ResMut<MapRes>, mut tod: ResMut<TimeOfDay>) {
-    if input.just_pressed(TIME_KEY) {
-        tod.hours = (tod.hours + tod.step).rem_euclid(24.0);
-    }
+    tod.jump(&input);
     let mut pan = Vec3::ZERO;
     for (k, d) in [
         (KeyCode::KeyW, Vec3::NEG_Z),
@@ -884,6 +883,7 @@ fn ui(
     defs: Res<crate::defs::Defs>,
     mut graphics: ResMut<crate::graphics::Graphics>,
     (mut tod, mut clock): (ResMut<TimeOfDay>, ResMut<EditorClock>),
+    images: Res<Assets<Image>>,
 ) -> Result {
     if ed.atlas_tex.is_none() {
         let handle = ed.atlas.clone();
@@ -1115,8 +1115,9 @@ fn ui(
                     }
                     ui.checkbox(&mut ed.tile.flip, "Flip (F)");
                 });
+                let pixels = images.get(&ed.atlas).and_then(|i| i.data.as_deref()).unwrap_or_default();
                 egui::Grid::new("tiles").spacing([2.0, 2.0]).show(ui, |ui| {
-                    for i in 0..(ATLAS_TILES * ATLAS_TILES) as u16 {
+                    for i in (0..(ATLAS_TILES * ATLAS_TILES) as u16).filter(|&i| slot_used(pixels, i as u32)) {
                         let img = egui::Image::new(egui::load::SizedTexture::new(atlas, [28.0, 28.0])).uv(tile_rect(i));
                         if ui.add(egui::Button::image(img).selected(ed.tile.index == i)).clicked() {
                             ed.tile.index = i;
@@ -1165,6 +1166,15 @@ fn ui(
         ui.small("WASD pan · scroll zoom");
     });
     Ok(())
+}
+
+/// Whether slot `i` of the atlas has a tile: tools/gen_map.py leaves the others magenta.
+/// `rgba`: the atlas's pixels (or its first rows).
+pub fn slot_used(rgba: &[u8], i: u32) -> bool {
+    let slot = (ATLAS_TILE_PX + 2 * ATLAS_GUTTER) as usize;
+    let (x, y) = ((i % ATLAS_TILES) as usize * slot, (i / ATLAS_TILES) as usize * slot);
+    let k = (y * slot * ATLAS_TILES as usize + x) * 4;
+    rgba.get(k..k + 3).is_some_and(|p| p != [255, 0, 255])
 }
 
 fn tile_rect(index: u16) -> egui::Rect {

@@ -5,20 +5,23 @@
 //!
 //! World sounds get quieter with distance from the player (`falloff`, silent past `RANGE`, well
 //! inside the simulated area, so nothing `Frozen` is heard); at most `MAX_LOOPS` loops and
-//! `MAX_VOICES` sounds in all play at once, the loudest first.
+//! `MAX_VOICES` sounds in all play at once, the loudest first; traffic's engines only get what the
+//! other loops leave. They come from the side they are on (`pan`, `place`). While the game is
+//! paused (a dialog, the pause menu) they hold (`Requests::holds`); clicks are still heard.
 //!
 //! Volume (master, effects, mute) is kept in `$XDG_DATA_HOME/geetheeaah2/sound.json`, next to
 //! the hints' seen list. Off in scenarios and tests (no audio device on the headless screen):
 //! the requests are still made, so tests check them, but nothing is loaded or played. (Without
 //! an audio device bevy_audio plays nothing and warns once; `Voice` still clears the one-shots.)
 
-use crate::AppState;
 use crate::ambulance::{Ambulance, Job};
-use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Walk, Wanted, right};
+use crate::character::Action;
+use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Walk, Wanted};
 use crate::events::{BrokeIn, Busted, Died, Exploded, Knocked, Punched, ShotFired};
+use crate::menu::{Item, Menu};
 use crate::schedule::Stage;
 use crate::sim_area::Frozen;
-use bevy::audio::{AudioPlayer, AudioSink, AudioSinkPlayback, AudioSource, PlaybackSettings, Volume};
+use bevy::audio::{AudioPlayer, AudioSinkPlayback, AudioSource, PlaybackSettings, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -34,10 +37,15 @@ pub const VOLUME_KEYS: [KeyCode; 2] = [KeyCode::Minus, KeyCode::Equal];
 const RANGE: f32 = 14.0;
 pub const MAX_VOICES: usize = 12;
 pub const MAX_LOOPS: usize = 6;
+/// Of those, at most this many are traffic's engines, this loud next to the player's own.
+const MAX_TRAFFIC: usize = 3;
+const TRAFFIC_VOLUME: f32 = 0.35;
+/// Slower than this (cells/s) an AI car's engine isn't heard.
+const TRAFFIC_SPEED: f32 = 0.2;
+/// Cells to the left or right from where a sound comes from that side as much as it can.
+const SIDE: f32 = 6.0;
 /// A crash this hard (closing speed, as `Car::impact`) is heard: damage.rs's `min_crash_speed`.
 const CRASH_SPEED: f32 = 1.0;
-/// Sideways speed (cells/s) at which the tyres squeal.
-const DRIFT_SPEED: f32 = 1.2;
 /// A footstep every two strides of the walk cycle (player.rs `STRIDE`).
 const STEP: f32 = 0.24;
 /// A one-shot's entity goes after this long even if it never played (no audio device).
@@ -51,11 +59,16 @@ impl Plugin for SoundPlugin {
         let settings = out.file.as_ref().map(|f| SoundSettings::load(f)).unwrap_or_default();
         app.insert_resource(settings)
             .init_resource::<Requests>()
-            .add_systems(Update, (clear, keys).chain().in_set(Stage::Input))
+            // (menu.rs and character.rs add them too; not every test has those)
+            .add_message::<Item>()
+            .add_message::<Action>()
+            // the title screen clicks too, so these two (and `play`) run outside play as well
+            .add_systems(Update, (clear.before(Stage::Input), ui_clicks.after(clear)))
+            .add_systems(Update, keys.in_set(Stage::Input))
             .add_systems(Update, crashes.in_set(Stage::Combat))
             .add_systems(Update, (events, steps, loops, mission_sounds, menu_clicks).in_set(Stage::Presentation));
         if out.on {
-            app.add_systems(Startup, load_clips).add_systems(Update, play.after(Stage::Presentation).run_if(in_state(AppState::Play)));
+            app.add_systems(Startup, load_clips).add_systems(Update, play.after(Stage::Presentation).after(ui_clicks));
         }
         app.insert_resource(out);
     }
@@ -64,6 +77,8 @@ impl Plugin for SoundPlugin {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sfx {
     Engine,
+    /// An AI car's engine: the same sound, quieter.
+    Traffic,
     Tyres,
     Horn,
     Alarm,
@@ -91,8 +106,14 @@ impl Sfx {
         if self == Sfx::Phone { 3.0 } else { 1.0 }
     }
 
-    const ALL: [Sfx; 19] = [
+    /// The screen's own sounds, not the world's.
+    fn screen(self) -> bool {
+        matches!(self, Sfx::Click | Sfx::Passed | Sfx::Failed | Sfx::Wasted | Sfx::Busted)
+    }
+
+    const ALL: [Sfx; 20] = [
         Sfx::Engine,
+        Sfx::Traffic,
         Sfx::Tyres,
         Sfx::Horn,
         Sfx::Alarm,
@@ -115,7 +136,7 @@ impl Sfx {
 
     fn file(self) -> &'static str {
         match self {
-            Sfx::Engine => "engine",
+            Sfx::Engine | Sfx::Traffic => "engine",
             Sfx::Tyres => "tyres",
             Sfx::Horn => "horn",
             Sfx::Alarm => "alarm",
@@ -147,6 +168,17 @@ pub struct Requests {
     pub once: Vec<(Sfx, Option<Vec3>)>,
     /// Loops going on now: whose, which, where, playback speed (the engine's pitch).
     pub loops: Vec<Loop>,
+    /// The game is paused; with a menu (the pause menu, the title) up.
+    paused: bool,
+    menu: bool,
+}
+
+impl Requests {
+    /// Whether `sfx` waits for the game to go on: the world's sounds in any pause, a banner's
+    /// only in a menu (MISSION PASSED plays on under a dialog), clicks never.
+    pub fn holds(&self, sfx: Sfx) -> bool {
+        self.paused && sfx != Sfx::Click && (self.menu || !sfx.screen())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -166,27 +198,44 @@ fn loudness(at: Option<Vec3>, ear: Vec3) -> f32 {
     at.map_or(1.0, |p| falloff(p.xz().distance(ear.xz())))
 }
 
-/// The one-shots to start, with their volume: audible ones, one per kind (the loudest), the
+/// How far to the side `at` is heard: -1 left .. 1 right (the camera always looks north).
+fn pan(at: Option<Vec3>, ear: Vec3) -> f32 {
+    at.map_or(0.0, |p| ((p.x - ear.x) / SIDE).clamp(-1.0, 1.0))
+}
+
+/// Where to put a sound for bevy's spatial audio, and what to multiply its volume by. Bevy
+/// (rodio) only pans by its own falloff: a sound `x` right of the middle, between the default
+/// ears at -2 and 2, is (3/4 - x/8) / (2 - x)² loud in the right ear. Dividing by that keeps the
+/// nearer ear at our own `falloff`; the other one gets down to about a quarter.
+fn place(pan: f32) -> (Transform, f32) {
+    let x = pan * 0.8;
+    (Transform::from_xyz(x, 0.0, 0.0), (2.0 - x.abs()).powi(2) / (0.75 - x.abs() / 8.0))
+}
+
+/// The one-shots to start, with their volume and `pan`: audible ones, one per kind (the loudest), the
 /// loudest first, as many as fit next to the `playing` ones.
-pub fn choose_once(once: &[(Sfx, Option<Vec3>)], ear: Vec3, playing: usize) -> Vec<(Sfx, f32)> {
-    let mut best: HashMap<Sfx, f32> = HashMap::new();
+pub fn choose_once(once: &[(Sfx, Option<Vec3>)], ear: Vec3, playing: usize) -> Vec<(Sfx, f32, f32)> {
+    let mut best: HashMap<Sfx, (f32, f32)> = HashMap::new();
     for &(s, at) in once {
         let v = loudness(at, ear);
-        if v > 0.0 && best.get(&s).is_none_or(|&b| v > b) {
-            best.insert(s, v);
+        if v > 0.0 && best.get(&s).is_none_or(|b| v > b.0) {
+            best.insert(s, (v, pan(at, ear)));
         }
     }
-    let mut out: Vec<(Sfx, f32)> = best.into_iter().collect();
+    let mut out: Vec<(Sfx, f32, f32)> = best.into_iter().map(|(s, (v, p))| (s, v, p)).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then((a.0 as u8).cmp(&(b.0 as u8))));
     out.truncate(MAX_VOICES.saturating_sub(playing));
     out
 }
 
-/// The loops to keep going, with their volume: the `MAX_LOOPS` loudest audible ones.
+/// The loops to keep going, with their volume: the `MAX_LOOPS` loudest audible ones,
+/// traffic's engines (the nearest `MAX_TRAFFIC`) after all others.
 pub fn choose_loops(loops: &[Loop], ear: Vec3) -> Vec<(Loop, f32)> {
     let mut out: Vec<(Loop, f32)> = loops.iter().map(|l| (*l, loudness(Some(ear + (l.at - ear) * l.sfx.spread()), ear))).filter(|(_, v)| *v > 0.0).collect();
-    out.sort_by(|a, b| b.1.total_cmp(&a.1));
-    out.truncate(MAX_LOOPS);
+    let traffic = |l: &Loop| l.sfx == Sfx::Traffic;
+    out.sort_by(|a, b| traffic(&a.0).cmp(&traffic(&b.0)).then(b.1.total_cmp(&a.1)));
+    let others = out.iter().filter(|(l, _)| !traffic(l)).count();
+    out.truncate(MAX_LOOPS.min(others + MAX_TRAFFIC));
     out
 }
 
@@ -224,8 +273,8 @@ impl SoundSettings {
 
     /// The volume of a sound of `loudness` (from `falloff`; screen sounds 1).
     fn gain(&self, sfx: Sfx, loudness: f32) -> f32 {
-        let screen = matches!(sfx, Sfx::Click | Sfx::Passed | Sfx::Failed | Sfx::Wasted | Sfx::Busted);
-        if self.muted { 0.0 } else { self.master * if screen { 1.0 } else { self.effects } * loudness }
+        let kind = if sfx.screen() { 1.0 } else { self.effects } * if sfx == Sfx::Traffic { TRAFFIC_VOLUME } else { 1.0 };
+        if self.muted { 0.0 } else { self.master * kind * loudness }
     }
 }
 
@@ -249,9 +298,9 @@ impl Default for SoundOutput {
     }
 }
 
-fn clear(mut req: ResMut<Requests>, driving: Res<Driving>, cars: Query<&Car>, player: Single<&Player>) {
-    let ear = driving.0.and_then(|c| cars.get(c).ok()).map_or(player.pos, |c| c.pos);
-    *req = Requests { ear, ..default() };
+fn clear(mut req: ResMut<Requests>, driving: Res<Driving>, cars: Query<&Car>, player: Option<Single<&Player>>, time: Res<Time<Virtual>>, menus: Query<(), With<Menu>>) {
+    let ear = driving.0.and_then(|c| cars.get(c).ok()).map(|c| c.pos).or(player.map(|p| p.pos)).unwrap_or_default();
+    *req = Requests { ear, paused: time.is_paused(), menu: !menus.is_empty(), ..default() };
 }
 
 /// Mute and the master volume, saved at once.
@@ -319,7 +368,13 @@ fn steps(mut req: ResMut<Requests>, driving: Res<Driving>, player: Single<(&Play
     *last = w.walked;
 }
 
-/// What goes on while it lasts: the player's engine, tyres and horn, alarms, sirens, the phone.
+/// An engine's playback speed: higher the faster the car goes.
+fn pitch(c: &Car) -> f32 {
+    0.7 + 1.1 * (c.vel.length() / c.handling.max_speed.max(0.1)).min(1.5)
+}
+
+/// What goes on while it lasts: the player's engine, tyres and horn, traffic's engines,
+/// alarms, sirens, the phone.
 #[allow(clippy::too_many_arguments)]
 fn loops(
     mut req: ResMut<Requests>,
@@ -328,20 +383,26 @@ fn loops(
     wanted: Res<Wanted>,
     missions: Option<Res<crate::missions::Missions>>,
     guidance: Option<Res<crate::missions::Guidance>>,
+    marks: Res<crate::tracks::Marks>,
     cars: Query<&Car>,
+    traffic: Query<(Entity, &Car), (With<crate::traffic::CarAi>, Without<Frozen>)>,
     alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>)>,
     police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
     ambulances: Query<(Entity, &Car, &Ambulance), Without<Frozen>>,
 ) {
     let mut add = |owner, sfx, at, speed| req.loops.push(Loop { owner, sfx, at, speed });
     if let Some((e, c)) = driving.0.and_then(|e| Some((e, cars.get(e).ok()?))) {
-        let pace = (c.vel.length() / c.handling.max_speed.max(0.1)).min(1.5);
-        add(e, Sfx::Engine, c.pos, 0.7 + 1.1 * pace);
-        if c.vel.dot(right(c.heading)).abs() > DRIFT_SPEED {
+        add(e, Sfx::Engine, c.pos, pitch(c));
+        if marks.laying(e) {
             add(e, Sfx::Tyres, c.pos, 1.0);
         }
         if keys.pressed(HORN_KEY) {
             add(e, Sfx::Horn, c.pos, 1.0);
+        }
+    }
+    for (e, c) in &traffic {
+        if driving.0 != Some(e) && c.vel.length() > TRAFFIC_SPEED {
+            add(e, Sfx::Traffic, c.pos, pitch(c));
         }
     }
     for (e, c) in &alarms {
@@ -402,12 +463,24 @@ fn menu_clicks(
     }
 }
 
+/// A click when the title's or pause menu's selection moves, and when anything on them or on
+/// the character screen is picked.
+fn ui_clicks(mut req: ResMut<Requests>, menus: Query<(Entity, &Menu)>, mut items: MessageReader<Item>, mut actions: MessageReader<Action>, mut last: Local<Option<(Entity, usize)>>) {
+    let now = menus.iter().next().map(|(e, m)| (e, m.selected));
+    // (a menu opening isn't a move)
+    let moved = now.zip(*last).is_some_and(|(n, l)| n.0 == l.0 && n.1 != l.1);
+    *last = now;
+    if items.read().count() + actions.read().count() > 0 || moved {
+        req.once.push((Sfx::Click, None));
+    }
+}
+
 #[derive(Resource)]
 struct Clips(HashMap<Sfx, Handle<AudioSource>>);
 
-/// A one-shot playing: seconds until it goes anyway.
+/// A one-shot playing: which, seconds until it goes anyway.
 #[derive(Component)]
-struct Voice(f32);
+struct Voice(Sfx, f32);
 
 /// A loop playing: whose, which.
 #[derive(Component)]
@@ -426,33 +499,51 @@ fn play(
     settings: Res<SoundSettings>,
     clips: Res<Clips>,
     time: Res<Time<Real>>,
-    mut voices: Query<(Entity, &mut Voice)>,
-    mut playing: Query<(Entity, &LoopVoice, Option<&mut AudioSink>)>,
+    mut voices: Query<(Entity, &mut Voice, Option<&SpatialAudioSink>), Without<LoopVoice>>,
+    mut playing: Query<(Entity, &LoopVoice, &mut Transform, Option<&mut SpatialAudioSink>)>,
 ) {
-    let mut wanted: HashMap<(Entity, Sfx), (f32, f32)> =
-        choose_loops(&req.loops, req.ear).into_iter().map(|(l, v)| ((l.owner, l.sfx), (settings.gain(l.sfx, v), l.speed))).collect();
+    let hold = |sfx, sink: &SpatialAudioSink| if req.holds(sfx) { sink.pause() } else { sink.play() };
+    let mut wanted: HashMap<(Entity, Sfx), (f32, f32, Transform)> = choose_loops(&req.loops, req.ear)
+        .into_iter()
+        .map(|(l, v)| {
+            let (at, boost) = place(pan(Some(l.at), req.ear));
+            ((l.owner, l.sfx), (settings.gain(l.sfx, v) * boost, l.speed, at))
+        })
+        .collect();
     if settings.muted {
         wanted.clear();
     }
-    for (e, l, sink) in &mut playing {
+    // one-shots get no less room for traffic's engines
+    let mut n = 0;
+    for (e, l, mut t, sink) in &mut playing {
+        n += (l.1 != Sfx::Traffic) as usize;
         match wanted.remove(&(l.0, l.1)) {
-            Some((v, speed)) => {
+            Some((v, speed, at)) => {
+                t.set_if_neq(at);
                 if let Some(mut s) = sink {
                     s.set_volume(Volume::Linear(v));
                     s.set_speed(speed);
+                    hold(l.1, &s);
                 }
             }
             None => commands.entity(e).despawn(),
         }
     }
-    for ((owner, sfx), (v, speed)) in wanted {
-        let settings = PlaybackSettings::LOOP.with_volume(Volume::Linear(v)).with_speed(speed);
-        commands.spawn((InPlay, AudioPlayer(clips.0[&sfx].clone()), settings, LoopVoice(owner, sfx)));
+    for ((owner, sfx), (v, speed, at)) in wanted {
+        if !req.holds(sfx) {
+            let settings = PlaybackSettings::LOOP.with_spatial(true).with_volume(Volume::Linear(v)).with_speed(speed);
+            commands.spawn((InPlay, AudioPlayer(clips.0[&sfx].clone()), settings, at, LoopVoice(owner, sfx)));
+        }
     }
-    let mut n = playing.iter().count();
-    for (e, mut v) in &mut voices {
-        v.0 -= time.delta_secs();
-        if v.0 <= 0.0 {
+    for (e, mut v, sink) in &mut voices {
+        if let Some(s) = sink {
+            hold(v.0, s);
+        }
+        if req.holds(v.0) {
+            continue; // its time stands still too, and it leaves the clicks their room
+        }
+        v.1 -= time.delta_secs();
+        if v.1 <= 0.0 {
             commands.entity(e).despawn();
         } else {
             n += 1;
@@ -461,9 +552,17 @@ fn play(
     if settings.muted {
         return;
     }
-    for (sfx, v) in choose_once(&req.once, req.ear, n) {
-        let settings = PlaybackSettings::DESPAWN.with_volume(Volume::Linear(settings.gain(sfx, v)));
-        commands.spawn((InPlay, AudioPlayer(clips.0[&sfx].clone()), settings, Voice(VOICE_SECS)));
+    for (sfx, v, pan) in choose_once(&req.once, req.ear, n) {
+        if req.holds(sfx) {
+            continue;
+        }
+        let (at, boost) = place(pan);
+        let settings = PlaybackSettings::DESPAWN.with_spatial(true).with_volume(Volume::Linear(settings.gain(sfx, v) * boost));
+        let mut voice = commands.spawn((AudioPlayer(clips.0[&sfx].clone()), settings, at, Voice(sfx, VOICE_SECS)));
+        // the click that leaves the game is still heard
+        if sfx != Sfx::Click {
+            voice.insert(InPlay);
+        }
     }
 }
 
@@ -481,6 +580,20 @@ mod tests {
         assert_eq!(loudness(None, ear), 1.0, "screen sounds are never quieter");
         assert_eq!(loudness(Some(Vec3::new(3.0, 5.0, 4.0)), ear), falloff(5.0), "height doesn't count");
         assert!(RANGE / Sfx::Phone.spread() < 5.0, "the phone only carries a few cells");
+
+        // left and right, as rodio's `Spatial` works it out for ears at -2 and 2
+        let ears = |x: f32| {
+            let (t, boost) = place(pan(Some(Vec3::new(x, 0.0, -3.0)), ear));
+            let (l, r) = (t.translation.x + 2.0, 2.0 - t.translation.x);
+            [(l, r), (r, l)].map(|(near, far)| (((near - far) / 4.0 + 1.0) / 4.0 + 0.5) * (1.0 / near.powi(2)).min(1.0) * boost)
+        };
+        let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-4;
+        assert!(close(ears(0.0), [1.0, 1.0]), "in the middle: as loud as without panning");
+        let [left, right] = ears(SIDE);
+        assert!((right - 1.0).abs() < 1e-4 && left > 0.15 && left < 0.35, "on the right: {left} {right}");
+        assert!(close(ears(-SIDE * 2.0), [right, left]), "on the left: mirrored");
+        assert!(ears(1.0)[0] > ears(3.0)[0] && ears(3.0)[0] > left, "bit by bit");
+        assert_eq!(pan(None, ear), 0.0, "screen sounds: in the middle");
     }
 
     #[test]
@@ -499,6 +612,13 @@ mod tests {
         let kept = choose_loops(&loops, ear);
         assert_eq!(kept.len(), MAX_LOOPS);
         assert!(kept.iter().all(|(l, _)| l.at.x < MAX_LOOPS as f32), "the nearest ones");
+
+        // traffic's engines: the nearest few, and only where the others leave room
+        let traffic: Vec<Loop> = loops.iter().map(|l| Loop { sfx: Sfx::Traffic, ..*l }).collect();
+        let kept = choose_loops(&traffic, ear);
+        assert!(kept.len() == MAX_TRAFFIC && kept.iter().all(|(l, _)| l.at.x < MAX_TRAFFIC as f32), "{kept:?}");
+        let crowded = |n: usize| choose_loops(&[&traffic[..], &loops[10 - n..]].concat(), ear).iter().filter(|(l, _)| l.sfx == Sfx::Traffic).count();
+        assert_eq!([crowded(MAX_LOOPS), crowded(MAX_LOOPS - 1)], [0, 1], "far alarms before near traffic");
     }
 
     #[test]

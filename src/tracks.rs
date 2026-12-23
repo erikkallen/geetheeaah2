@@ -80,6 +80,11 @@ pub struct Marks {
 }
 
 impl Marks {
+    /// Whether `car`'s wheels are laying marks right now (`marking`, on hard ground): it screeches.
+    pub fn laying(&self, car: Entity) -> bool {
+        self.last.contains_key(&car)
+    }
+
     /// Adds a mark, dropping the oldest beyond `max`.
     pub fn push(&mut self, m: Mark, max: usize) {
         self.marks.push_back(m);

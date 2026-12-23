@@ -4,18 +4,18 @@
 //! street lights glow and building windows light up.
 //!
 //! - Windows: an emissive mask over the tile atlas, made from `tiles.png` when it loads (the
-//!   window-glass pixels of the wall tiles), so the map's one material lights them without a
-//!   second set of tiles. The 8-bit look keeps the same window places, so the mask fits it too.
+//!   pixels in the window-glass and neon colours), so the map's material and the see-through
+//!   building's light them without a second set of tiles. The 8-bit look keeps the same window places, so the mask fits it too.
 //! - Street lights: a real light under each lamp head, shining down on the road and whatever
 //!   passes under it (no shadows, short range: cheap), and a soft glow on the head itself.
 //!
-//! `TIME_KEY` jumps an hour ahead; the editor panel sets the time and runs or stops the clock
+//! `TIME_KEY` jumps an hour ahead, with Shift an hour back; the editor panel sets the time and runs or stops the clock
 //! there (`EditorClock`); one `TimeOfDay` for both, so the time carries over with F5. `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
 //! screenshots. Without it the day starts late in the morning, which looks as the game did
 //! before day and night.
 
 use crate::car_lights::LightsOn;
-use crate::editor::{MapMaterial, MapRes, ObjectSprite};
+use crate::editor::{MapGlass, MapMaterial, MapRes, ObjectSprite, slot_used};
 use crate::map::{ATLAS_TILE_PX, ATLAS_TILES};
 use crate::AppState;
 use crate::schedule::Stage;
@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-/// Jumps the clock `step` hours ahead (in play and in the editor).
+/// Jumps the clock `step` hours ahead, with Shift back (in play and in the editor).
 pub const TIME_KEY: KeyCode = KeyCode::KeyN;
 /// The sun's place at late morning (and its shadows): what the map's object lifts are tuned to.
 const SUN: Vec3 = Vec3::new(6.0, 6.0, 3.0);
@@ -55,7 +55,7 @@ struct DayNightDefs {
     day_minutes: f32,
     /// The hour play starts at.
     start: f32,
-    /// Hours `TIME_KEY` jumps ahead.
+    /// Hours `TIME_KEY` jumps.
     step: f32,
 }
 
@@ -72,6 +72,14 @@ impl TimeOfDay {
     /// `secs` real seconds on.
     pub fn advance(&mut self, secs: f32) {
         self.hours = (self.hours + secs * 24.0 / (self.day_minutes * 60.0)).rem_euclid(24.0);
+    }
+
+    /// `TIME_KEY`: `step` hours ahead, with Shift back.
+    pub fn jump(&mut self, keys: &ButtonInput<KeyCode>) {
+        if keys.just_pressed(TIME_KEY) {
+            let back = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+            self.hours = (self.hours + if back { -self.step } else { self.step }).rem_euclid(24.0);
+        }
     }
 }
 
@@ -168,9 +176,7 @@ pub fn sun_turn(hours: f32) -> f32 {
 }
 
 fn keys(keys: Res<ButtonInput<KeyCode>>, mut time: ResMut<TimeOfDay>) {
-    if keys.just_pressed(TIME_KEY) {
-        time.hours = (time.hours + time.step).rem_euclid(24.0);
-    }
+    time.jump(&keys);
 }
 
 fn tick(time: Res<Time>, mut tod: ResMut<TimeOfDay>, hint_settings: Option<Res<crate::hints::HintSettings>>, hints: Option<ResMut<crate::hints::Hints>>) {
@@ -232,12 +238,9 @@ struct Windows {
     glow: Option<f32>,
 }
 
-/// Atlas slots (tools/gen_map.py `ATLAS`) of the wall tiles with windows.
-// ponytail: indices copied from gen_map.py; a "windows" list in the map file if the atlas grows often
-const WINDOW_TILES: [u16; 32] = [11, 12, 13, 14, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 82];
-/// The glass colours of those tiles: PANE and PANE_LOW in tools/textures/_palette.py.
+/// The colours of window glass, which nothing else has: PANE and PANE_LOW in tools/textures/_palette.py.
 const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
-/// The neon tubes on them (TUBE_* there): these glow in their own colour.
+/// The neon tubes (TUBE_* there; the yellow one last): these glow in their own colour.
 const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
 
 /// Whether an atlas pixel has one of these colours (each channel within 8).
@@ -254,17 +257,26 @@ fn mask_pixels(rgba: &[u8], width: usize) -> Vec<u8> {
         i[3] = 255;
     }
     let slot = (ATLAS_TILE_PX + 2 * crate::map::ATLAS_GUTTER) as usize;
-    for tile in WINDOW_TILES {
-        let (x0, y0) = ((tile as u32 % ATLAS_TILES) as usize * slot, (tile as u32 / ATLAS_TILES) as usize * slot);
+    for tile in (0..ATLAS_TILES * ATLAS_TILES).filter(|&i| slot_used(rgba, i)) {
+        let (x0, y0) = ((tile % ATLAS_TILES) as usize * slot, (tile / ATLAS_TILES) as usize * slot);
+        // ripe wheat is as yellow as the yellow tube: that colour alone doesn't make a tile glow
+        let mut sure = false;
         for y in y0..(y0 + slot).min(rgba.len() / 4 / width) {
             for x in x0..x0 + slot {
                 let k = (y * width + x) * 4;
                 let p = &rgba[k..k + 3];
                 if is_one_of(p, &GLASS) {
                     out[k..k + 3].copy_from_slice(&lamplight);
+                    sure = true;
                 } else if is_one_of(p, &NEON) {
                     out[k..k + 3].copy_from_slice(p);
+                    sure |= !is_one_of(p, &NEON[2..]);
                 }
+            }
+        }
+        if !sure {
+            for y in y0..(y0 + slot).min(rgba.len() / 4 / width) {
+                out[(y * width + x0) * 4..][..slot * 4].chunks_mut(4).for_each(|p| p[..3].fill(0));
             }
         }
     }
@@ -277,8 +289,6 @@ fn window_mask(
     mut windows: ResMut<Windows>,
     mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
-    map_material: Option<Res<MapMaterial>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let atlas = windows.atlas.get_or_insert_with(|| assets.load("tiles.png")).id();
     let loaded = events.read().any(|e| matches!(e, AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } if *id == atlas));
@@ -290,21 +300,30 @@ fn window_mask(
     let size = image.texture_descriptor.size;
     let mask = Image::new(size, bevy::render::render_resource::TextureDimension::D2, mask_pixels(data, size.width as usize), image.texture_descriptor.format, RenderAssetUsages::RENDER_WORLD);
     let mask = images.add(mask);
-    if let Some(mut m) = map_material.and_then(|m| materials.get_mut(&m.0)) {
-        m.emissive_texture = Some(mask.clone());
-    }
     windows.mask = Some(mask);
     windows.glow = None;
 }
 
-/// Windows glow with the night, in 16 steps so the material changes only now and then.
-fn window_glow(tod: Res<TimeOfDay>, mut windows: ResMut<Windows>, map_material: Option<Res<MapMaterial>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+/// Windows glow with the night, in 16 steps so the materials change only now and then: the
+/// map's, and the building's you see through.
+fn window_glow(
+    tod: Res<TimeOfDay>,
+    mut windows: ResMut<Windows>,
+    map_material: Option<Res<MapMaterial>>,
+    glass: Query<&MeshMaterial3d<StandardMaterial>, With<MapGlass>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
     let glow = (light_at(tod.hours).night * 16.0).round() / 16.0;
     if windows.mask.is_none() || windows.glow == Some(glow) {
         return;
     }
-    let Some(mut m) = map_material.and_then(|m| materials.get_mut(&m.0)) else { return };
-    m.emissive = LinearRgba::rgb(glow, glow, glow);
+    let Some(map_material) = map_material else { return };
+    for handle in glass.iter().map(|m| &m.0).chain([&map_material.0]) {
+        if let Some(mut m) = materials.get_mut(handle) {
+            m.emissive_texture.clone_from(&windows.mask);
+            m.emissive = LinearRgba::rgb(glow, glow, glow);
+        }
+    }
     windows.glow = Some(glow);
 }
 
@@ -431,18 +450,30 @@ mod tests {
     }
 
     fn only_window_glass_glows() {
-        // a 2-slot-wide atlas row is enough: slot 11 is a wall tile, slot 3 (water) is not
+        // the atlas's first row is enough: a wall in slot 11, wheat in slot 3
         let slot = (ATLAS_TILE_PX + 2 * crate::map::ATLAS_GUTTER) as usize;
         let width = slot * ATLAS_TILES as usize;
         let mut rgba = vec![0u8; width * slot * 4];
         let mut put = |x: usize, c: [u8; 3]| rgba[x * 4..x * 4 + 3].copy_from_slice(&c);
         put(11 * slot + 5, [46, 154, 211]); // glass in a wall
         put(11 * slot + 6, [20, 170, 184]); // a turquoise wall
-        put(3 * slot + 5, [44, 156, 210]); // glass colour in water
+        put(3 * slot + 5, [255, 231, 81]); // as yellow as a tube, but no wall
+        put(11 * slot + 8, [255, 232, 84]); // a yellow tube
         put(11 * slot + 7, [88, 244, 255]); // a neon tube
         let m = mask_pixels(&rgba, width);
         let lit = |x: usize| m[x * 4] > 0;
         assert!(lit(11 * slot + 5) && !lit(11 * slot + 6) && !lit(3 * slot + 5));
         assert_eq!(m[(11 * slot + 7) * 4..][..3], [88, 244, 255], "neon glows in its own colour");
+        assert!(lit(11 * slot + 8));
+        // the lamps shine where their sprites have them: lamp glass is light (props.py)
+        for (sprite, heads) in LAMPS {
+            let png = std::fs::read(format!("assets/textures/{sprite}.png")).unwrap();
+            let img = Image::from_buffer(&png, bevy::image::ImageType::Extension("png"), default(), true, default(), RenderAssetUsages::default()).unwrap();
+            assert_eq!(img.width(), 128, "{sprite}: LAMPS are in its pixels");
+            for &[x, y] in heads {
+                let c = img.get_color_at(x as u32, y as u32).unwrap().to_srgba();
+                assert!(c.red > 0.9 && c.green > 0.85 && c.alpha == 1.0, "{sprite}: no lamp at {x}, {y}: {c:?}");
+            }
+        }
     }
 }
