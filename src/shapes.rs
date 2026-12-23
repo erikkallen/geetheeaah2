@@ -378,7 +378,7 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             f.layers(1.5, 3.5, 3);
         }
         // items to pick up: they float, as thick as their outline
-        "gun_pistol" | "gun_shotgun" | "gun_smg" | "ammo" | "armor_vest" | "health_pack" | "cash" | "pill" => {
+        "gun_pistol" | "gun_shotgun" | "gun_smg" | "gun_launcher" | "gun_grenade" | "gun_molotov" | "ammo" | "armor_vest" | "health_pack" | "cash" | "pill" => {
             image(64.0, 64.0);
             f.layers(top - 1.0, top + 5.0, 7);
         }

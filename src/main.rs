@@ -17,6 +17,7 @@ mod defs;
 mod dialog;
 mod editor;
 mod events;
+mod explosives;
 mod garage;
 mod grid;
 mod graphics;
@@ -129,6 +130,7 @@ fn main() -> AppExit {
         ))
         // (the tuple above is full)
         .add_plugins((
+            explosives::ExplosivesPlugin,
             missions::MissionsPlugin,
             dialog::DialogPlugin,
             guidance::GuidancePlugin,

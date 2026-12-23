@@ -8,23 +8,24 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/roadblocks`: **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
+- **Hide the big weapons** (after `fix/map-issues`, in `tools/gen_map.py`; recheck each spot; its 2-cell spacing rule only knows `pickups.json`; then drop the `ponytail:` line in `pickups_of_every_kind_stand_where_they_should` and add them to the README). `gun_launcher`: (67.5, 3, 40.5) top of the industry platforms, on foot; (13.5, 3, -14.5) church roof, from a car's roof. `gun_grenade`: (82.25, 2, 48.75) low roof in the east, car; (59.5, 2, 73.5) roof in the south-east, car; (-8.5, 1, 64.5) far from any road, on foot. `gun_molotov`: (-15.5, 2, -4.5) roof in the north-west, car; (22.5, 1, -35.5) northern beach tip; (46.5, 1, 27.5) end of the northernmost pier.
 - `feat/harder-missions` (after `feat/people-get-in` and `fix/map-issues`): **harder missions**: the garage to bring a car to is never on the same block but a good drive away; tighter times and more trouble on the way in Jake's and Lola's missions.
 - `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. Needs a bank on the map.
-- `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
 
 ## In progress
 
 - The known issues below, all of them, split by files (the list is cleaned up as branches merge):
   - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
 
+- `feat/roadblocks`: **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
+- `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
 - `feat/hit-missions`: **missions to kill someone**, with armed guards around the target who shoot back.
-- `feat/big-weapons`: **missile launcher, molotov cocktail and grenades**, hidden in places that are hard to reach (placed on the map after `fix/map-issues`).
 - `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
 - After `fix/map-issues` (same session, which then owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
 
 ## Done
 
+- `feat/big-weapons`: missile launcher, grenades and petrol bombs (`src/explosives.rs`, numbers in `weapons.json`); in the editor's presets, not on the map yet. Ammo boxes don't refill them.
 - `fix/traffic-issues`: AI cars indicate before they turn and hold their brake lights on while waiting; police cars that turn up have lights, and drive back to the station when it's over; an officer stands at its desk; ambulances fetch dead officers too; a cop who comes across an alarm still going gives a star; deaths from a car you rammed until it blew up count as yours.
 - `fix/look-issues`: riders sit on their bike; the phone ring is a HUD ring in the arrow's colour, centred on the phone; Shift+N goes an hour back; see-through buildings glow at night; the editor shows only used tiles; darker tyre marks; Candy has her own look, and the people you let out are the ones who got in. 8-bit only for new images: `tools/pixelate.py --new` or `<names>`, never the whole set.
 - `fix/sound-issues`: tyres screech exactly while they lay marks; the 3 nearest AI cars have engines; sounds come from left or right; world sounds hold in a dialog and the pause menu; menus and the character screen click. Not listened to by the agent: `TRAFFIC_VOLUME` and `SIDE` in `audio.rs` are the knobs.
