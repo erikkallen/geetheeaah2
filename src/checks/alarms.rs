@@ -50,7 +50,7 @@ fn lit(game: &mut Game, car: Entity) -> Vec<(Lamp, Handle<StandardMaterial>)> {
     children.into_iter().filter(|&c| *game.get::<Visibility>(c) != Visibility::Hidden).map(|c| (*game.get::<Lamp>(c), game.get::<MeshMaterial3d<StandardMaterial>>(c).0.clone())).collect()
 }
 
-/// Also: the alarm blinks only the headlights and indicators, never the car's own material;
+/// ...until one comes by while it still goes on, once. Also: the alarm blinks only the headlights and indicators, never the car's own material;
 /// the foot brake and the handbrake light the brake lights, for a moment longer than they're held.
 #[test]
 fn an_alarm_no_cop_sees_is_nothing() {
@@ -71,6 +71,14 @@ fn an_alarm_no_cop_sees_is_nothing() {
     assert!(seen.iter().all(|l| matches!(l, Lamp::Head | Lamp::Indicator(_))), "{seen:?}");
     assert_eq!(game.get::<MeshMaterial3d<StandardMaterial>>(car).0, material, "the car's material swapped");
     assert_eq!(format!("{:?}", game.res::<Assets<StandardMaterial>>().get(&material)), before, "the car's material changed");
+    let cop = game.car("police_car", CAR_AT - Vec3::X * 4.0, EAST, true);
+    game.world().entity_mut(cop).insert((Police::default(), Driver));
+    game.frames(2);
+    assert_eq!(game.wanted(), 1, "a cop at a car with its alarm going");
+    game.res_mut::<Wanted>().level = 0;
+    game.frames(2);
+    assert!(game.has::<Alarm>(car) && game.wanted() == 0, "the same alarm counted twice");
+    game.world().despawn(cop);
     // brake while rolling: the brake lights, out again a moment after
     game.get_mut::<Alarm>(car).0 = 0.0;
     let braking = |game: &mut Game| lit(game, car).iter().any(|l| l.0 == Lamp::Brake);

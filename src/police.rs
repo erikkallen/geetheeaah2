@@ -30,6 +30,7 @@
 //! sprites back where pedestrians.rs gives them a pedestrian's (`officer_sprites`).
 
 use crate::AppState;
+use crate::alarms::Unseen;
 use crate::common::{
     Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedals, Pedestrian, Player, RespawnPoint, Rng, Sinking,
     WALK_SPEED, Walk, Wanted, Weapon, blocking_cars, focus, forward, person_outline, right, settle, walk_frames,
@@ -504,6 +505,7 @@ fn pursue(car: &Car, target: Vec2, stop: bool, top: f32) -> Pedals {
 /// where the police last saw you.
 #[allow(clippy::too_many_arguments)]
 fn wanted_level(
+    mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut crimes: MessageReader<Crime>,
@@ -518,6 +520,7 @@ fn wanted_level(
     cars: Query<&Car>,
     police: Query<(&Car, &Police), (Without<Wreck>, Without<Sinking>)>,
     officers: Query<&Pedestrian, (With<Officer>, Without<Dead>, Without<Down>)>,
+    alarms: Query<(Entity, &Car, &Unseen)>,
 ) {
     let (pe, p) = *player;
     let (at, vel) = driving.0.and_then(|e| cars.get(e).ok()).map_or((p.pos, Vec2::ZERO), |c| (c.pos, c.vel));
@@ -539,6 +542,12 @@ fn wanted_level(
         } else if wanted.level == 0 {
             heat.scene = Some((c.at, investigate.secs));
         }
+    }
+    // a cop comes across a car whose alarm still goes on
+    for (e, c, _) in alarms.iter().filter(|(_, c, by)| by.0 == pe && witnessed(&map.map, &cops, c.pos)) {
+        wanted.level = after_crime(wanted.level, CrimeKind::CarAlarm);
+        reported = Some(c.pos);
+        commands.entity(e).remove::<Unseen>();
     }
     let seen = witnessed(&map.map, &cops, at).then_some((at, vel));
     wanted.level = heat.track(wanted.level, seen, reported, time.delta_secs());
