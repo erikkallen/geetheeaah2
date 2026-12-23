@@ -68,7 +68,7 @@
     "night": {
       "title": "Night falls",
       "text": "Street lights and windows come on and cars drive with their lights. The time is under your name; {time} jumps an hour ahead.",
-      "keys": "{time} an hour later"
+      "keys": "{time} an hour later   {run}+{time} an hour back"
     }
   }
 }

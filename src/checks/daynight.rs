@@ -27,6 +27,10 @@ fn lights_follow_the_clock_and_the_hud_shows_it() {
     game.tap(TIME_KEY);
     assert_eq!(game.get::<Text>(clock).0, "07:54");
     assert!(!game.res::<LightsOn>().0, "morning: lights off");
+    game.press(KeyCode::ShiftLeft);
+    game.tap(TIME_KEY);
+    game.release(KeyCode::ShiftLeft);
+    assert_eq!(game.get::<Text>(clock).0, "06:54", "Shift: an hour back");
     // (the editor in the same test: a second game costs its start-up again; AGENTS.md budget)
     the_editor_sets_the_time_and_it_carries_into_play(&mut game);
 }
