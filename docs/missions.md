@@ -164,7 +164,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from the road nearest `from` (within 4 cells): `{ at, road, heading, cells }`, or nil. `at` is where a person stands, `road` the road cell's centre, `heading` faces the road. A car parked at the side of that road: `spawn_car(sprite, k.road + vector.normalize(k.at - k.road) * 0.25, k.heading + math.pi / 2)`. |
 | `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
-| `spawn_person(pos, heading, waving)` | a pedestrian; `waving = true` keeps them standing and waving (a fare). Returns its handle. |
+| `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: `"candy"`, or nil for a random one. Returns its handle. |
 | `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
 

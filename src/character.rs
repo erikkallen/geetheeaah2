@@ -28,7 +28,7 @@ pub type Rgb = [u8; 3];
 
 pub const BODIES: [&str; 3] = ["slim", "regular", "broad"];
 /// Half their width in sprite px (tools/textures/character.py).
-const BODY_HALVES: [f32; 3] = [6.0, 8.0, 10.0];
+pub const BODY_HALVES: [f32; 3] = [6.0, 8.0, 10.0];
 pub const SKINS: [(&str, Rgb); 5] =
     [("light", [230, 190, 150]), ("pale", [245, 210, 180]), ("tan", [200, 150, 110]), ("brown", [150, 100, 70]), ("dark", [95, 60, 40])];
 pub const HAIRS: [(&str, Rgb); 6] =

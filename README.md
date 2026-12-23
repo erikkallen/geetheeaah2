@@ -48,7 +48,8 @@ F5 switches between the map you're editing and playing it.
 - **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
   mission objective and an arrow to your target.
 - **Sound:** engines, tyres, sirens, alarms, shots, crashes, footsteps and the phone, all generated
-  by `tools/gen_sounds.py`, quieter with distance.
+  by `tools/gen_sounds.py`: quieter with distance, from the side they are on; tyres screech in
+  sharp corners and under hard braking, and passing traffic can be heard.
 - **An 8-bit look** (F8) for every texture.
 
 ![The islands, from above](docs/map.png)
@@ -106,7 +107,7 @@ Play mode:
 | C | | start or stop taxi duty (in a taxi) or an ambulance shift (in an ambulance) |
 | Q | | horn |
 | H | close a hint | close a hint |
-| N | skip an hour | skip an hour |
+| N, Shift+N | an hour ahead, an hour back | an hour ahead, an hour back |
 | M, - / = | mute, volume down / up | mute, volume down / up |
 
 Let go of the steering on a road and the car lines up with it again by itself.
@@ -135,7 +136,7 @@ Editor:
 | G | change the surface of the block under the mouse (ground, road, crossing, water) |
 | X | textures on / off |
 | F8 | normal / 8-bit look |
-| N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
+| N, Shift+N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
 | left / right click | use the tool / remove or pick |
 
 The map is saved to and loaded from `assets/map.ron` with the buttons in the editor panel. Quitting with unsaved edits warns you first.

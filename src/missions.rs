@@ -4,7 +4,7 @@
 //!
 //! Every chain with a mission waiting rings at the same time, each at its own phone: the script
 //! names it with `rings_at("harbour")`, a name from assets/defs/missions.json (`Phones::find`).
-//! Walk up to a ringing phone (a pulsing ring above it) and that mission starts; only one runs at
+//! Walk up to a ringing phone (a pulsing ring around it) and that mission starts; only one runs at
 //! a time, and no phone rings meanwhile. Completing it makes a phone ring for the chain's next
 //! one; failing it rings for the same one again. Progress is kept for the session
 //! (`Missions::done`).
@@ -178,6 +178,8 @@ pub struct Run {
     pub stay_in_car: Option<String>,
     /// People in the mission's car (`wait_pick_up`); they get out when it ends or at `let_out`.
     pub passengers: u32,
+    /// Their looks, so the same people get out.
+    pub looks: Vec<usize>,
     /// Kills counted for the kill wait on.
     pub kills: u32,
     /// `crash_costs`: seconds off the timer per crash of the mission's car...
@@ -376,9 +378,13 @@ pub struct Guidance {
     pub banner: Option<(bool, String)>,
 }
 
-/// The ringing sign above a phone (its index in `Phones::at`).
+/// The ringing sign around a phone: its index in `Phones::at`, and how high its middle is. On the
+/// HUD, like the arrows: in the world the camera's tone mapping would dull its colour.
 #[derive(Component)]
-pub struct Ring(pub usize);
+pub struct Ring(pub usize, f32);
+
+/// A ring's outside radius and thickness, in cells.
+const RING: [f32; 2] = [0.22, 0.05];
 
 /// The people who give missions and their colours (sRGB 0-255), from assets/defs/missions.json: on
 /// their ringing phone, the arrows of their missions and their name in the dialog.
@@ -509,7 +515,9 @@ impl Plugin for MissionsPlugin {
             })
             .add_systems(Update, (hold_waiting, release_patients).in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
-            .add_systems(Update, (ring, follow_marks).in_set(Stage::Presentation));
+            .add_systems(Update, follow_marks.in_set(Stage::Presentation))
+            // after the camera has moved this frame
+            .add_systems(Update, ring.after(Stage::Presentation).run_if(in_state(AppState::Play)));
     }
 }
 
@@ -524,45 +532,42 @@ pub fn spawn_rings(
     mark.mesh = meshes.add(Annulus::new(0.36, 0.42));
     mark.material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.7), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
     *phones = Phones::find(&map.map, &Phones::spots());
-    let mesh = meshes.add(Annulus::new(0.17, 0.22));
-    for (i, p) in phones.at.iter().enumerate() {
-        commands.spawn((
-            InPlay,
-            Ring(i),
-            Mesh3d(mesh.clone()),
-            // its own: `ring` gives it the caller's colour
-            MeshMaterial3d(materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..default() })),
-            // flat, round the phone, just above the sprite of a pole (0.35 up)
-            Transform::from_translation(*p + Vec3::Y * 0.37).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-            Visibility::Hidden,
-            NotShadowCaster,
-        ));
+    // the same objects, in the same order, as `phones.at`
+    for (i, o) in map.map.objects.iter().filter(|o| PHONES.contains(&o.sprite.as_str())).enumerate() {
+        // a phone on a pole hangs up there; a booth is a box of 0.28 on the ground
+        let up = if o.trunk > 0.0 { o.lift } else { 0.14 };
+        let node = Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
+        // under the arrows and the rest of the HUD
+        commands.spawn((InPlay, Ring(i, up), node, BorderColor::all(Color::NONE), GlobalZIndex(-1), Visibility::Hidden));
     }
 }
 
-/// Rings pulse above the phones that ring, in the caller's colour.
+/// Rings pulse around the phones that ring, in the caller's colour.
 fn ring(
     time: Res<Time<Real>>,
     guidance: Res<Guidance>,
     missions: Res<Missions>,
     callers: Res<Callers>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut rings: Query<(&Ring, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility)>,
+    // none in the headless tests
+    camera: Option<Single<(&Camera, &Transform), With<Camera3d>>>,
+    mut rings: Query<(&Ring, &mut Node, &mut BorderColor, &mut Visibility)>,
 ) {
     let pulse = 0.8 + 0.6 * (time.elapsed_secs() * 3.0).fract();
-    for (r, look, mut t, mut v) in &mut rings {
-        let call = guidance.calls.iter().find(|c| c.phone == r.0);
-        *v = if call.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-        if let Some(c) = call {
-            let (_, colour) = callers.get(&missions.chains[c.chain].name);
-            // only touched when it changes: a changed material is uploaded again
-            if materials.get(&look.0).is_some_and(|m| m.base_color != colour)
-                && let Some(mut m) = materials.get_mut(&look.0)
-            {
-                m.base_color = colour;
-            }
-        }
-        t.scale = Vec3::splat(pulse);
+    for (r, mut node, mut look, mut v) in &mut rings {
+        let Some(c) = guidance.calls.iter().find(|c| c.phone == r.0) else {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        v.set_if_neq(Visibility::Inherited);
+        look.set_if_neq(BorderColor::all(callers.get(&missions.chains[c.chain].name).1));
+        let Some((cam, eye)) = camera.as_deref() else { continue };
+        // the camera's place this frame (its GlobalTransform is still the last one's)
+        let eye = GlobalTransform::from(**eye);
+        let on_screen = |at: Vec3| cam.world_to_viewport(&eye, at + Vec3::Y * r.1);
+        let (Ok(at), Ok(side)) = (on_screen(c.at), on_screen(c.at + Vec3::X)) else { continue };
+        let [radius, thick] = RING.map(|r| r * pulse * at.distance(side));
+        (node.left, node.top) = (px(at.x - radius), px(at.y - radius));
+        (node.width, node.height, node.border) = (px(2.0 * radius), px(2.0 * radius), UiRect::all(px(thick)));
     }
 }
 
@@ -759,6 +764,9 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
             }
             Some((Progress::Failed(why), _)) => Some(End::Failed(why)),
             Some((Progress::Done(reply), w)) => {
+                if let (Wait::PickUp { people, .. }, Reply::Aboard(Some(i))) = (&w, &reply) {
+                    run.looks.extend(cx.people.get(people[*i]).map(|p| p.0.look));
+                }
                 let args = std::iter::once(Value::Boolean(true)).chain(cx.reply(scripts.lua(), &w, reply)).collect();
                 cx.resume(&scripts, &mut missions.unlocked, &mut run, &thread, args)
             }
@@ -1092,7 +1100,10 @@ impl Ctx<'_, '_> {
                 self.let_out(run);
                 none()
             }
-            "drop_off" => ret(std::mem::take(&mut run.passengers).into_lua(lua)?),
+            "drop_off" => {
+                run.looks.clear();
+                ret(std::mem::take(&mut run.passengers).into_lua(lua)?)
+            }
             "crash_costs" => {
                 if run.car.is_none() {
                     return Err(mlua::Error::runtime("no mission car to crash"));
@@ -1143,9 +1154,13 @@ impl Ctx<'_, '_> {
                 ret(Ent(e).into_lua(lua)?)
             }
             "spawn_person" => {
-                let (at, heading, waving): (mlua::Vector, Option<f32>, Option<bool>) = lua.unpack_multi(args)?;
+                let (at, heading, waving, look): (mlua::Vector, Option<f32>, Option<bool>, Option<String>) = lua.unpack_multi(args)?;
+                let look = look.map(|n| crate::pedestrians::look(&n).ok_or_else(|| mlua::Error::runtime(format!("no look \"{n}\"")))).transpose()?;
                 let (at, heading) = (v3(at), heading.unwrap_or(0.0));
                 let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, at, heading);
+                if let Some(look) = look {
+                    crate::pedestrians::set_look(&mut self.commands, e, look);
+                }
                 if waving == Some(true) {
                     let wave = self.commands.spawn((InPlay, sprite::transform(at, 0.0, 0.5))).id();
                     self.commands.queue(move |world: &mut World| {
@@ -1193,8 +1208,12 @@ impl Ctx<'_, '_> {
         for i in 0..std::mem::take(&mut run.passengers) {
             // one after another along the car
             let at = side - ahead * 0.3 * i as f32;
-            crate::pedestrians::spawn_pedestrian(&mut self.commands, pos + Vec3::new(at.x, 0.0, at.y), heading);
+            let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, pos + Vec3::new(at.x, 0.0, at.y), heading);
+            if let Some(&look) = run.looks.get(i as usize) {
+                crate::pedestrians::set_look(&mut self.commands, e, look);
+            }
         }
+        run.looks.clear();
     }
 
     /// The objective line and the arrow, for the wait on.
@@ -1579,10 +1598,10 @@ mod app_tests {
         // the one phone on this map is everyone's; a phone rings for one mission at a time
         assert_eq!(game.guidance().calls, [Call { chain: 0, phone: 0, at: Vec3::new(5.5, 1.0, 5.5) }]);
         let shown = |g: &mut Game| g.world().query::<(&Ring, &Visibility)>().iter(g.app.world()).filter(|r| *r.1 != Visibility::Hidden).count();
-        assert_eq!(shown(&mut game), 1, "the ring over it");
+        assert_eq!(shown(&mut game), 1, "the ring around it");
         let jake = game.app.world().resource::<Callers>().get("jake").1;
-        let ring = game.world().query_filtered::<&MeshMaterial3d<StandardMaterial>, With<Ring>>().single(game.app.world()).unwrap().0.clone();
-        assert_eq!(game.app.world().resource::<Assets<StandardMaterial>>().get(&ring).unwrap().base_color, jake, "in Jake's colour");
+        let ring = *game.world().query_filtered::<&BorderColor, With<Ring>>().single(game.app.world()).unwrap();
+        assert_eq!(ring, BorderColor::all(jake), "in Jake's colour");
         let (who, said) = game.answer(KeyCode::KeyE);
         let name = *game.world().query_filtered::<&TextColor, With<crate::dialog::DialogSpeaker>>().single(game.app.world()).unwrap();
         assert_eq!(name.0, jake, "and so is Jake's name (the last line is Jake's)");

@@ -120,8 +120,7 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
 pub struct Rider(pub Entity);
 
 /// Riders on and off motorbikes: one sits on every bike with a `Driver` (not a wreck), in a
-/// pedestrian's look (an officer's on a police bike). The standing walk frame from above
-/// already holds the handlebars, so it is drawn a bit smaller, a little forward of the middle.
+/// pedestrian's look (an officer's on a police bike), in the seated shape.
 #[allow(clippy::type_complexity)]
 fn seat_riders(
     mut commands: Commands,
@@ -138,11 +137,11 @@ fn seat_riders(
                 let (mesh, mats) = looks.get_or_insert_with(|| {
                     let names = crate::pedestrians::PEDESTRIAN_SPRITES.iter().chain(&["officer"]);
                     let mats = names.map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png"))))).collect();
-                    (meshes.add(shapes::walker(0, shapes::BODY_HALF)), mats)
+                    (meshes.add(shapes::rider(shapes::BODY_HALF)), mats)
                 });
                 let n = mats.len() - 1;
                 let look = if police { n } else { e.index_u32() as usize % n };
-                let seat = Transform::from_xyz(0.0, shapes::saddle(), -0.03).with_scale(Vec3::splat(shapes::RIDER_SCALE));
+                let seat = Transform::from_xyz(0.0, shapes::saddle(), 0.0).with_scale(Vec3::splat(shapes::RIDER_SCALE));
                 let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats[look].clone()), seat, ChildOf(e))).id();
                 commands.entity(e).insert(Rider(child));
             }
