@@ -27,7 +27,7 @@ fn start(game: &mut Game, script: &str) {
 
 /// Waits for a dialog and reads it to the end.
 fn read(game: &mut Game) {
-    assert!(game.until(0.5, |g| g.res::<Dialog>().is_open()), "no dialog");
+    assert!(game.until(1.0, |g| g.res::<Dialog>().is_open()), "no dialog"); // Candy walks to the car first
     for _ in 0..20 {
         if !game.res::<Dialog>().is_open() {
             break;
