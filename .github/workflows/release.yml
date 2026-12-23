@@ -24,8 +24,8 @@ jobs:
           # the oldest Ubuntu there is: its glibc decides which systems can run the game
           - { name: linux-x86_64, os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu }
           - { name: windows-x86_64, os: windows-latest, targets: x86_64-pc-windows-msvc }
-          # one binary for Apple silicon and Intel
-          - { name: macos-universal, os: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          # one binary for Apple silicon and Intel; on an Intel machine, as GitHub often has no other free
+          - { name: macos-universal, os: macos-15-intel, targets: aarch64-apple-darwin x86_64-apple-darwin }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -67,7 +67,8 @@ jobs:
 
   release:
     needs: build
-    if: github.ref_type == 'tag'
+    # with the builds that worked: "Re-run failed jobs" adds the others to the release later
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,4 +80,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --generate-notes geetheeaah2-*
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+          gh release upload "$TAG" --clobber geetheeaah2-*
