@@ -10,7 +10,7 @@ until the player has done it, and then the next line runs.
 | What you want | What to do |
 |---|---|
 | A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, the phone it names with `rings_at` rings for it (see [Which phone rings](#which-phone-rings)). |
-| A new story chain | Use a new chain name: `<chain>_1_<name>.luau`. Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`) and Lola's (`lola_*`) chains run side by side. |
+| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`) and Lola's (`lola_*`) chains run side by side. |
 | A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
 | A new game function | See [Adding a game function](#adding-a-game-function). |
 
@@ -35,6 +35,22 @@ chains use the same one.
   phone nearest the player, wherever they go.
 - **Two missions want the same phone:** it rings for one at a time, by chain name; the other rings
   once that one is out of the way. Missions with a `rings_at` go before those without.
+
+## The callers' colours
+
+Everyone who gives missions has a colour, in the `"callers"` section of
+`assets/defs/missions.json`: `"Jake": [72, 232, 232]`. The key is their name as `dialog` shows it,
+and their chain has the same name in lower case (`jake_1_intro`). The colour is used for the ring
+round their ringing phone, the arrow to it (with their name), the arrow to their missions'
+targets, and their name in the dialog. Pick one from `tools/textures/_palette.py`, so it fits both
+looks; `cargo test` checks that, and that it is easy to tell from the others. Without an entry it's
+yellow. People who only speak in a dialog don't need one.
+
+## The arrows
+
+An arrow stands beside the player and points towards the mission's target (the wait's own place,
+or `target(...)`), or to each ringing phone when no mission is on. Once the target is close, the
+arrow moves over to it and hovers above. Side jobs have a green arrow.
 
 ## The chains so far
 
@@ -128,7 +144,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 |---|---|
 | `rings_at(name, ...)` | names the phone(s) a story mission rings at, see [Which phone rings](#which-phone-rings). Must be the script's first game function: it is read before the mission starts. |
 | `objective(text)` | the objective line at the bottom of the screen (`""` clears it). For a counter, format it in: `objective(string.format("Deliver the packages: %d of %d", done, total))`; with a `timer` the time left follows it. |
-| `target(pos or handle or nil)` | where the arrow points: a place, a car or person it follows, or nothing |
+| `target(pos or handle or nil)` | where the [arrow](#the-arrows) points: a place, a car or person it follows, or nothing |
 | `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
 | `time_left()` | seconds left on the timer, or nil |
 | `reward(money)` | pays the player |
