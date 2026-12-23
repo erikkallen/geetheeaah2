@@ -10,7 +10,7 @@ until the player has done it, and then the next line runs.
 | What you want | What to do |
 |---|---|
 | A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, the phone it names with `rings_at` rings for it (see [Which phone rings](#which-phone-rings)). |
-| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`) and Lola's (`lola_*`) chains run side by side. |
+| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`) and Ramona's (`ramona_*`) chains run side by side. |
 | A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
 | A new game function | See [Adding a game function](#adding-a-game-function). |
 
@@ -56,8 +56,9 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 
 | Chain | Missions |
 |---|---|
-| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it), `jake_3_cop` (kill a cop, lose the police; unlocks the shotgun) |
-| Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car, $800), `lola_2_singer` (get in her marked pink car, drive Candy to the club, $600 + time bonus), `lola_3_packages` (four packages to four people, on foot or by car, $150 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it, deliver it; $3,100, unlocks `"garage:lola"`) |
+| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun) |
+| Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
+| Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
 
 ## An example
 
@@ -69,9 +70,10 @@ dialog("Jake", {
     { by = "{name}", text = "Fine." },          -- a line said by someone else
 })
 objective("Steal an expensive car")
-local car, worth = wait_steal({ cars = { sports = 1500 }, upgraded = 1000, per_upgrade = 40 })
+local car, worth = wait_steal({ cars = { sports = 2000 }, upgraded = 1300, per_upgrade = 40 })
 objective("Deliver the car to the garage")
-reward(wait_deliver())                          -- pays what the car was worth
+local worth, crashes = wait_deliver()           -- a garage a drive away
+reward(math.round(worth * math.max(0, 1 - 0.1 * crashes)))
 ```
 
 One particular car, then a ride (`assets/missions/lola_2_singer.luau`, shortened):
@@ -96,6 +98,18 @@ while #people > 0 do
     if not i then fail("One of Lola's regulars is dead") end
     table.remove(people, i)
 end
+```
+
+A hit, with guards (`assets/missions/ramona_2_brother.luau`, shortened). Numbers: `assets/defs/guards.json`:
+
+```lua
+give_gun("smg", 120)
+local man = spawn_target(k.at, k.heading)       -- white suit; runs when the alarm goes
+flee_in(man, spawn_car("car_black", at, angle)) -- to this car; without it: on foot
+spawn_guard(k.at + vec(0.8, 0, 0), k.heading, man)
+mark(man)
+objective("Kill Nando Salazar before he drives off")
+if not wait_kill(man) then fail("Nando got away") end
 ```
 
 A side job that loops, like `assets/missions/taxi.luau`:
@@ -127,8 +141,9 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `dialog(speaker, lines)` | the player has read every line (Enter/E). Each line is a string said by `speaker`, or `{ by = "...", text = "..." }`. `{name}` becomes the player's name. Play is paused while it's open. | |
 | `wait_goto(pos, radius)` | the player (on foot or driving) is within `radius` (default 1) of `pos` | |
 | `wait_steal{ cars = { kind = value }, upgraded = v, per_upgrade = n }` | the player drives a car of one of those kinds (vehicle kinds from `assets/defs`), or any car with garage upgrades if `upgraded` is given (worth `upgraded` + `per_upgrade` per upgrade level). It becomes the **mission car**. | `car, worth` |
-| `wait_deliver(garage)` | the mission car stops in that garage (a position; leave it out for a random garage). The garage takes the car and the player gets out. | what the car was worth |
+| `wait_deliver(garage)` | the mission car stops in that garage (a position). Leave it out for a random garage a drive away: at least `FAR_GARAGE` (`src/kerbs.rs`, 24) road cells from the player, or the farthest one if none is. The garage takes the car and the player gets out. | `worth, crashes`: what the car was worth, and the crashes it has had (0 again after a repair) |
 | `wait_kill(kind, count)` | the **player** has killed `count` (default 1) of `kind`: `"cop"`, `"pedestrian"` or `"anyone"`. Kills by others don't count. | |
+| `wait_kill(person, escape)` | that one person (a handle) is dead, whoever or whatever did it, or got away: on the run (`spawn_target`) and further than `escape` cells from the player (default and at most 15) | `true`: dead, `false`: got away |
 | `wait_wanted(level)` | the wanted level is at most `level` (`wait_wanted(0)`: lose the police) | |
 | `wait_stop(pos, radius)` | the mission car has stopped within `radius` (default 1) of `pos` | |
 | `wait_enter(car)` | the player drives this car (a handle from `spawn_car`), and no other. It becomes the **mission car** at once: wrecked before you get there fails the mission. Call `stay_in_car` after it, not before. | |
@@ -149,6 +164,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `time_left()` | seconds left on the timer, or nil |
 | `reward(money)` | pays the player |
 | `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). |
+| `wanted(level)` | raises the wanted level to `level` (if it's lower), as if the police were told where the player is. At 2 stars or less a respray at any garage loses them; from 3 on the police shoot. |
 | `mark(handle)` | a pulsing pink ring on the ground round a car or person, until `unmark`, until it's gone or dead, or until the mission ends. Mark the one that counts when others look the same. The first mark shows the "A marked job" hint. |
 | `unmark(handle or nil)` | takes the marks off that car or person; `nil`: every mark |
 | `fail(reason)` | MISSION FAILED with `reason`; the script ends |
@@ -160,16 +176,40 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `hospital()` | the road cell centre by the hospital sign (where an ambulance stops), or nil on a map without a hospital |
 | `player_name()` | the name from the character screen (default "Sam") |
 | `player_pos()` | where the player (or their car) is |
-| `nearest_garage()`, `nearest_phone()` | the nearest one's position, or nil |
+| `nearest_garage()`, `nearest_phone()` | the nearest one's position, or nil. Don't have a car delivered to the nearest garage: it may be on the same block. |
 | `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from the road nearest `from` (within 4 cells): `{ at, road, heading, cells }`, or nil. `at` is where a person stands, `road` the road cell's centre, `heading` faces the road. A car parked at the side of that road: `spawn_car(sprite, k.road + vector.normalize(k.at - k.road) * 0.25, k.heading + math.pi / 2)`. |
-| `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil |
+| `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil. `to` can be a list of places: the length of a route past all of them, each time to the nearest one left. For timers, see [Timers](#timers). |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
 | `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: `"candy"`, or nil for a random one. Returns its handle. |
+| `spawn_guard(pos, heading, boss)` | an armed guard (dark suit) at the free spot nearest `pos`. With a `boss` (a person's handle) they stay with them, else at that spot. The alarm goes when they see the player with a gun in hand, or very close, hear the player shoot or an explosion, or when one of them or the boss is hurt; it reaches everyone with the same boss and guards nearby. Then they shoot, and come after the player a little. Dead, they drop their gun. Returns their handle. They stop, and go once out of view, when the mission ends. See `src/guards.rs`. |
+| `spawn_target(pos, heading, armed)` | someone to kill (white suit and hat), who stands there until the alarm goes: then they run from the player, or with `armed = true` they stay and shoot, and take more bullets. Returns their handle. |
+| `flee_in(target, car)` | when the alarm goes, that (unarmed) target runs to `car` (from `spawn_car`), whose driver takes them away over the roads. Arrow and mark go along. With the car on fire or its driver pulled out they get out and run; a car that blows up kills them; if they can't get to it they run off on foot. |
+| `give_gun(kind, ammo)` | gives the player a gun (`assets/defs/weapons.json`), or its ammo if they have it; `ammo` default: that of a pickup |
 | `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
 
 A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise
 the banner shows the money earned.
+
+### Timers
+
+Work the time out from the route, not from a guess. The numbers are in
+`assets/defs/mission_timers.json` (`base` seconds + `per_cell` for each road cell):
+
+```lua
+local clock = defs("mission_timers").mission_timers.lola_2_singer
+timer(clock.base + clock.per_cell * road_cells(player_pos(), { club }))
+```
+
+Corners included, a decent driver averages about 0.7 of a vehicle's top speed: 1.2 cells/s in a car,
+1.9 in a sports car, 0.8 in a truck. Add about 3 s per stop, and give 1.15 to 1.6 times the total for
+the slowest vehicle meant for it. `cargo test each_island` checks that on the real map:
+
+| Mission | From, to | Road cells | Needed | Given |
+|---|---|---|---|---|
+| `lola_2_singer` | the west side to the club | 30 | 27 s | 40 s |
+| `lola_3_packages` | the hospital, past all four | 60 | 76 s (15 s to find a car) | 95 s |
+| `lola_4_icecream` | the gun shop, past all three | 46 | 66 s (truck) | 84 s |
 
 ## When a mission fails
 

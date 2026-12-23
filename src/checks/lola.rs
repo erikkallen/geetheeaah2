@@ -4,7 +4,7 @@
 //! `wait_enter`, `wait_hand_over`, `mark`, `unmark`.
 
 use super::*;
-use crate::common::{Car, Dead, Driving, Money, Pedestrian};
+use crate::common::{Car, Dead, Driving, Money, Pedestrian, Wanted};
 use crate::damage::Wreck;
 use crate::dialog::Dialog;
 use crate::missions::{Guidance, Mark, Missions, Run, Wait, Waiting};
@@ -16,17 +16,17 @@ fn game() -> Game {
     super::taxis::mission_game(map)
 }
 
-/// Starts Lola's mission `script` as if the phone was answered, and reads the call.
-fn start(game: &mut Game, script: &str) {
+/// Starts story mission `script` as if the phone was answered, and reads the call.
+pub fn start(game: &mut Game, script: &str) {
     game.frames(2); // the last mission's people stop waiting
     let mut m = game.res_mut::<Missions>();
-    let chain = m.chains.iter().position(|c| c.name == "lola");
+    let chain = m.chains.iter().position(|c| script.starts_with(&c.name));
     m.run = Some(Run::new(script, chain));
     read(game);
 }
 
 /// Waits for a dialog and reads it to the end.
-fn read(game: &mut Game) {
+pub fn read(game: &mut Game) {
     assert!(game.until(1.0, |g| g.res::<Dialog>().is_open()), "no dialog"); // Candy walks to the car first
     for _ in 0..20 {
         if !game.res::<Dialog>().is_open() {
@@ -38,7 +38,7 @@ fn read(game: &mut Game) {
     game.frames(2);
 }
 
-fn objective(game: &Game) -> String {
+pub fn objective(game: &Game) -> String {
     game.res::<Guidance>().objective.clone()
 }
 
@@ -47,7 +47,7 @@ fn waits(game: &Game) -> Option<&Wait> {
 }
 
 /// What is marked now.
-fn marked(game: &mut Game) -> Vec<Entity> {
+pub fn marked(game: &mut Game) -> Vec<Entity> {
     game.world().query::<&Mark>().iter(game.app.world()).map(|m| m.0).collect()
 }
 
@@ -63,12 +63,12 @@ fn stop_at(game: &mut Game, car: Entity, at: Vec3) {
 }
 
 /// The banner, once the mission is over (within `s` seconds).
-fn ended(game: &mut Game, s: f32) -> Option<(bool, String)> {
+pub fn ended(game: &mut Game, s: f32) -> Option<(bool, String)> {
     game.until(s, |g| g.res::<Missions>().run.is_none());
     game.res_mut::<Guidance>().banner.take()
 }
 
-fn money(game: &Game) -> u32 {
+pub fn money(game: &Game) -> u32 {
     game.res::<Money>().0
 }
 
@@ -103,15 +103,16 @@ fn a_specific_car_and_a_chauffeur_ride() {
     assert_eq!(waits(&game), Some(&Wait::Enter), "any other white sports car is just a car");
     game.drive(Some(rico));
     game.frames(2);
-    assert_eq!(objective(&game), "Take Rico's car to the garage");
+    assert_eq!(objective(&game), "Rico called the cops: take his car to the garage");
+    assert_eq!(game.wanted(), 1, "Rico called the cops");
     assert!(marked(&mut game).is_empty(), "unmarked once in it");
     let garage = game.res::<Guidance>().target.expect("an arrow to the garage");
     assert!(garage.x > 56.0 && garage.z > 3.0, "{garage}");
     let before = money(&game);
     game.get_mut::<Car>(rico).pos = garage;
     read(&mut game);
-    assert_eq!(ended(&mut game, 0.2), Some((true, "$ 800".into())));
-    assert_eq!((done(&game), money(&game) - before), (1, 800));
+    assert_eq!(ended(&mut game, 0.2), Some((true, "$ 1,200".into())));
+    assert_eq!((done(&game), money(&game) - before), (1, 1200));
 
     // ...failed: the car burns before you get to it
     start(&mut game, "lola_1_convertible");
@@ -120,6 +121,23 @@ fn a_specific_car_and_a_chauffeur_ride() {
     assert_eq!(ended(&mut game, 0.2), Some((false, "The car was destroyed".into())));
     assert!(game.until(0.1, |g| g.all::<Mark>().is_empty()), "the mark goes with the mission");
     assert_eq!(done(&game), 1);
+
+    // Jake's sports car, crashed twice on the way: a tenth of the pay off for each
+    game.res_mut::<Wanted>().level = 0;
+    game.drive(None);
+    start(&mut game, "jake_2_cars");
+    let car = game.car("car_sport", Vec3::new(20.5, 1.0, 2.5), 0.0, true);
+    game.drive(Some(car));
+    game.frames(2);
+    for _ in 0..2 {
+        game.get_mut::<Car>(car).impact = 2.0;
+        game.seconds(0.5);
+    }
+    let garage = game.res::<Guidance>().target.expect("an arrow to the garage");
+    let before = money(&game);
+    game.get_mut::<Car>(car).pos = garage;
+    assert_eq!(ended(&mut game, 0.2), Some((true, "$ 1,600".into())));
+    assert_eq!(money(&game) - before, 1600);
 
     // 2: Lola's pink car, then Candy
     game.drive(None);
@@ -142,7 +160,7 @@ fn a_specific_car_and_a_chauffeur_ride() {
     read(&mut game); // she gets out and says goodbye
     assert!(game.all::<Pedestrian>().len() == 1, "Candy is out");
     assert!(matches!(ended(&mut game, 0.2), Some((true, _))));
-    assert!(money(&game) - before > 600, "paid with a bonus for the time left");
+    assert!(money(&game) - before > 900, "paid with a bonus for the time left");
     assert_eq!(done(&game), 2);
 
     // ...failed: getting out, and Candy dying before the pick-up
@@ -166,7 +184,7 @@ fn a_specific_car_and_a_chauffeur_ride() {
 #[test]
 fn deliveries_and_the_ice_cream_truck() {
     let mut game = game();
-    game.res_mut::<Missions>().done = vec![3, 2];
+    game.res_mut::<Missions>().done[..2].copy_from_slice(&[3, 2]);
 
     // 3: four packages, on foot and by car
     start(&mut game, "lola_3_packages");
@@ -199,14 +217,17 @@ fn deliveries_and_the_ice_cream_truck() {
             game.frames(2);
         }
         assert!(!game.has::<Waiting>(p) && !marked(&mut game).contains(&p), "{n}: still waiting");
+        assert_eq!(game.wanted(), (n == 3) as u32, "a star for the one by the police station");
         if n < 3 {
             assert!(objective(&game).starts_with(&format!("Deliver the packages: {} of 4 ", n + 1)), "{}", objective(&game));
         }
     }
     read(&mut game);
     assert!(matches!(ended(&mut game, 0.2), Some((true, _))));
-    assert!(money(&game) - before > 4 * 150, "150 a package and the time left");
+    assert!(money(&game) - before > 4 * 250, "250 a package and the time left");
     assert_eq!(done(&game), 3);
+
+    game.res_mut::<Wanted>().level = 0;
 
     // ...failed: one of them dies
     start(&mut game, "lola_3_packages");
@@ -233,12 +254,16 @@ fn deliveries_and_the_ice_cream_truck() {
         stop_at(&mut game, truck, at);
         game.frames(2);
     }
+    read(&mut game); // Sal, on the radio
+    assert_eq!((game.wanted(), objective(&game).as_str()), (2, "Lose the police, or get the truck painted at a garage"));
+    game.res_mut::<Wanted>().level = 0;
+    game.frames(2);
     assert_eq!(objective(&game), "Take the truck to the garage");
     let garage = game.res::<Guidance>().target.expect("an arrow to the garage");
     game.get_mut::<Car>(truck).pos = garage;
     read(&mut game);
     assert_eq!(ended(&mut game, 0.2), Some((true, "Lola's on your side".into())));
-    assert_eq!((done(&game), money(&game) - before), (4, 3 * 200 + 2500));
+    assert_eq!((done(&game), money(&game) - before), (4, 3 * 250 + 3500));
     assert!(game.res::<Missions>().unlocked.contains("garage:lola"));
     assert_eq!(game.res::<Driving>().0, None, "the garage keeps the truck");
 

@@ -868,7 +868,9 @@ fn missions_ring_at_phones_on_the_map() {
             panic!("{name:?} and {other:?} are the same phone, at {}", phones.at[i]);
         }
     }
-    lolas_places_are_on_the_map();
+    let places = lolas_places_are_on_the_map();
+    missions_take_a_drive(&phones, &places);
+    ramonas_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
@@ -886,7 +888,7 @@ fn missions_ring_at_phones_on_the_map() {
 
 /// The fixed places in Lola's missions (`vec(x, 1, z)`: the club's door, where people wait): someone
 /// can stand there, beside a road and off the parking bays; and the club is the building behind its door.
-fn lolas_places_are_on_the_map() {
+fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
     use crate::missions::MISSIONS_DIR;
     let map = &*MAP;
     let mut places = Vec::new();
@@ -912,5 +914,68 @@ fn lolas_places_are_on_the_map() {
     assert!(front(door).is_none(), "the club's door is open");
     for side in [IVec3::Z, IVec3::NEG_Z] {
         assert_eq!(front(door + side), Some(tiles::MURAL), "the club's front");
+    }
+    places
+}
+
+/// From phones all over the city the garage for a stolen car is a drive
+/// away; and the timers (assets/defs/mission_timers.json) suit the routes: a decent driver in the
+/// slowest car meant for it makes it with some time to spare, but not by dawdling. Shows the
+/// numbers with `cargo test each_island -- --nocapture`.
+fn missions_take_a_drive(phones: &crate::missions::Phones, places: &[(&str, Vec3)]) {
+    use crate::kerbs::{FAR_GARAGE, far_garage, route_cells};
+    let map = &*MAP;
+    let garages: Vec<Vec3> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::from(IVec3::from(*k).as_vec3()) + Vec3::new(0.5, 1.0, 0.5)).collect();
+    let mut rng = crate::common::Rng(7);
+    // a few corners of the city: each costs two searches of the whole map's roads
+    for from in ["city centre", "west side", "pond", "harbour"].map(|n| phones.at[phones.names[n]]) {
+        let to = far_garage(map, from, &garages, &mut rng).unwrap();
+        let cells = route_cells(map, from, &[to]);
+        assert!(cells >= FAR_GARAGE, "from {from} the garage at {to} is only {cells} cells away");
+    }
+
+    let timers: BTreeMap<String, BTreeMap<String, f32>> = crate::defs::settings(crate::defs::DEFS_DIR, "mission_timers.json", "mission_timers").unwrap();
+    let phone = |name: &str| phones.at[phones.names[name]];
+    let stops = |script: &str| places.iter().filter(|p| p.0 == script).map(|p| p.1).collect::<Vec<_>>();
+    // seconds before the first metre: a car to find
+    for (script, from, kind, extra) in [("lola_2_singer", "west side", "car", 0.0), ("lola_3_packages", "hospital", "car", 15.0), ("lola_4_icecream", "gun shop", "truck", 0.0)] {
+        let stops = stops(script);
+        let cells = route_cells(map, phone(from), &stops);
+        // corners and traffic leave 0.7 of the top speed on average; 3 s to brake, stop and pull up
+        let need = cells as f32 / (0.7 * DEFS.vehicles[kind].handling.max_speed) + 3.0 * stops.len() as f32 + extra;
+        let given = timers[script]["base"] + timers[script]["per_cell"] * cells as f32;
+        println!("{script}: {cells} cells, {} stops: {need:.0} s in a {kind}, given {given:.0} s", stops.len());
+        assert!((1.15..1.6).contains(&(given / need)), "{script}: {given:.0} s for a drive of {need:.0} s");
+    }
+}
+
+/// The fixed places in Ramona's missions: a street (`SPOT`) with sidewalk for Nando and his guards
+/// and no junction where his car stands, and a park (`PARK`) with room for Salazar and his guards.
+fn ramonas_places_are_on_the_map() {
+    let map = &*MAP;
+    let place = |script: &str, name: &str| {
+        let text = std::fs::read_to_string(format!("{}/{script}.luau", crate::missions::MISSIONS_DIR)).unwrap();
+        let at = text.split(&format!("local {name} = vec(")).nth(1).unwrap().split(')').next().unwrap();
+        let n: Vec<f32> = at.split(',').map(|v| v.trim().parse().unwrap()).collect();
+        Vec3::new(n[0], n[1], n[2])
+    };
+    let spot = (place("ramona_2_brother", "SPOT") - Vec3::Y).floor().as_ivec3();
+    for dx in -2..=2 {
+        let c = spot + IVec3::X * dx;
+        assert_eq!(map.exits(c).len(), 2, "{c}: no straight street for Nando's car");
+        assert!([IVec3::Z, IVec3::NEG_Z].iter().all(|&d| map.blocks.get(&(c + d).to_array()).is_some_and(|b| b.surface == Surface::Ground)), "{c}: no sidewalk");
+    }
+    let kerbs: Vec<_> = crate::kerbs::kerbs(map).into_iter().filter(|k| k.road == spot).collect();
+    assert!(!kerbs.is_empty());
+    for k in &kerbs {
+        for dx in [-0.5, 0.0, 0.5] {
+            let p = k.at + Vec3::X * dx;
+            assert!(crate::parking::bay_at(map, p.xz()).is_none(), "{p} is in a parking bay");
+        }
+    }
+    let park = place("ramona_3_salazar", "PARK");
+    for (x, z) in [(0.0, 0.0), (0.0, -0.9), (0.8, 0.45), (-0.8, 0.45), (2.5, 0.0), (0.0, -2.0)] {
+        let p = park + Vec3::new(x, 0.0, z);
+        assert!(crate::guards::free_spot(map, p).distance(p) < 0.6, "nobody can stand near {p}");
     }
 }

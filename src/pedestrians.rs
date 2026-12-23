@@ -96,7 +96,7 @@ pub const PEDESTRIAN_SPRITES: [&str; 9] =
     ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
 /// People of the missions, never in the random crowd; their looks come after those.
-const CAST: [&str; 1] = ["candy"];
+const CAST: [&str; 3] = ["candy", "guard", "mobster"];
 
 fn look_names() -> impl Iterator<Item = &'static str> {
     PEDESTRIAN_SPRITES.into_iter().chain(CAST)
@@ -144,7 +144,7 @@ fn spawn_pedestrians(
     commands.insert_resource(Sidewalks { cells, filled: false });
 }
 
-/// Keeps `CrowdDefs::target` living pedestrians (not officers) in the simulated area, or as many
+/// Keeps `CrowdDefs::target` living pedestrians (not officers or a mission's guards) in the simulated area, or as many
 /// as `SpawnSettings` says: when there are too few, frozen ones out of view move to sidewalk in
 /// the outer chunks of the area, out of view; only when none are left are new ones made. The
 /// first time anywhere in the area. Dead and knocked-down people stay where they are.
@@ -160,7 +160,7 @@ fn keep_crowd(
     player: Single<&crate::common::Player>,
     driving: Res<Driving>,
     cars: Query<&Car>,
-    mut people: Query<(Entity, &mut Pedestrian, &mut Transform, Has<Frozen>, Has<Down>, Has<Tumble>), (Without<Dead>, Without<crate::police::Officer>)>,
+    mut people: Query<(Entity, &mut Pedestrian, &mut Transform, Has<Frozen>, Has<Down>, Has<Tumble>), (Without<Dead>, Without<crate::police::Officer>, Without<crate::guards::Guard>)>,
 ) {
     let target = settings.pedestrians.unwrap_or(defs.target);
     let (Some(area), Some(mut walks)) = (area, walks) else { return };
