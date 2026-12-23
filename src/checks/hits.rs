@@ -129,6 +129,7 @@ fn a_getaway_by_car() {
     let start_at = game.get::<Car>(car).pos;
     assert!(game.until(4.0, |g| g.get::<Car>(car).pos.distance(start_at) > 1.5), "the car doesn't leave");
     assert!(game.res::<Guidance>().target.is_some_and(|t| t.distance(game.get::<Car>(car).pos) < 0.1), "the arrow at the car");
+    assert!(guards.iter().all(|&g| alarmed(&game, g)), "they heard it too");
     // on fire: out he gets, and runs
     game.world().entity_mut(car).insert(crate::damage::Burning);
     game.frames(2);
@@ -146,7 +147,8 @@ fn a_getaway_by_car() {
     game.place(Vec3::new(30.5, 1.0, 2.5));
     let (man, _) = hit(&mut game, "ramona_2_brother");
     let from = near(at(&game, man).x);
-    scare(&mut game, from);
+    game.place(from);
+    game.world().write_message(crate::events::Exploded { at: from, radius: 1.0 }); // a blast does it too
     assert!(game.until(4.0, |g| g.has::<Aboard>(man)));
     let car = game.get::<Aboard>(man).0;
     game.world().entity_mut(car).insert(Wreck);

@@ -2,7 +2,7 @@
 -- When the alarm goes he runs to it and is driven off. Stop the car, or lose him.
 rings_at("north side")
 
-local SPOT = vec(13.5, 1, 18.5) -- a street on the west side
+local SPOT = vec(15.5, 1, 18.5) -- a street on the west side
 
 dialog("Ramona", {
     "{name}. The next one is Salazar's little brother. Nando drove the car the night they shot Hector.",
@@ -12,7 +12,7 @@ dialog("Ramona", {
 })
 give_gun("smg", 120)
 
-local k = kerb_near(SPOT, 0, 2)
+local k = kerb_near(SPOT, 0, 0)
 while not k do -- a map without that street: any kerb
     k = kerb_near(player_pos(), 10, 18)
     if not k then
@@ -24,8 +24,8 @@ local back = vector.normalize(k.at - k.road)
 local car = spawn_car("car_black", k.road + back * 0.25 + along * 0.9, k.heading + math.pi / 2)
 local man = spawn_target(k.at, k.heading)
 flee_in(man, car)
-spawn_guard(k.at + along * 0.8, k.heading, man)
-spawn_guard(k.at - along * 0.8, k.heading, man)
+spawn_guard(k.at + along * 0.5, k.heading, man)
+spawn_guard(k.at - along * 0.5, k.heading, man)
 spawn_guard(k.at + back * 0.5, k.heading, man)
 mark(man)
 

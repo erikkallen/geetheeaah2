@@ -2,7 +2,7 @@
 //! (`spawn_guard`, `spawn_target`, missions.rs; docs/missions.md). Numbers: assets/defs/guards.json.
 //!
 //! A guard strolls round a post, or round their boss. The alarm goes when one of them sees the
-//! player with a gun in hand, or right next to them (on foot or in a car), hears the player shoot,
+//! player with a gun in hand, or right next to them (on foot or in a car), hears the player shoot or an explosion,
 //! or when one of them or the boss gets hurt by the player; it spreads to everyone with the same
 //! boss and to who stands close. Then they shoot at the player or the player's car (police.rs
 //! `Gunfire`), keep a few cells away, and come after the player, but not far from their post.
@@ -23,7 +23,7 @@ use crate::common::{
 use crate::damage::{Burning, HurtBy, Wreck};
 use crate::defs::Defs;
 use crate::editor::MapRes;
-use crate::events::{Damage, Died, ShotFired};
+use crate::events::{Damage, Died, Exploded, ShotFired};
 use crate::kerbs;
 use crate::map::{Map, Surface};
 use crate::missions::Missions;
@@ -160,7 +160,7 @@ pub struct Aboard(pub Entity);
 
 /// The nearest place to `at` where someone can stand off the road (and its crossings: cars), at most 2 cells away; `at`
 /// itself when there is none.
-fn free_spot(map: &Map, at: Vec3) -> Vec3 {
+pub(crate) fn free_spot(map: &Map, at: Vec3) -> Vec3 {
     let free = |p: &Vec3| {
         floor_for(map, *p, &person_outline(), PERSON_HEIGHT, PERSON_STEP).is_some() && map.surface_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground)
     };
@@ -236,11 +236,13 @@ fn raise_alarm(
     prey: Prey,
     mut rng: ResMut<Rng>,
     mut shots: MessageReader<ShotFired>,
+    mut blasts: MessageReader<Exploded>,
     mut damage: MessageReader<Damage>,
     mut guards: Query<(Entity, &mut Guard, &Pedestrian, Has<Dead>)>,
 ) {
     let (pe, at, car) = (prey.player.0, prey.at(), prey.car());
-    let shots: Vec<Vec2> = shots.read().filter(|s| s.shooter == pe).map(|s| s.from.xz()).collect();
+    // an explosion is as good as a shot, whoever's it is
+    let shots: Vec<Vec2> = shots.read().filter(|s| s.shooter == pe).map(|s| s.from.xz()).chain(blasts.read().map(|b| b.at.xz())).collect();
     let hurt: Vec<Entity> = damage.read().filter(|d| d.source.is_some_and(|s| s == pe || Some(s) == prey.driving.0)).map(|d| d.target).collect();
     let sight = if car.is_none() && prey.player.2.is_some() { n.notice } else { n.close };
     // whose party they are of (the boss's), and where
