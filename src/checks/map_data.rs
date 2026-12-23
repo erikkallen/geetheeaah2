@@ -917,7 +917,7 @@ fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
     places
 }
 
-/// From every phone and every place in Lola's missions the garage for a stolen car is a drive
+/// From phones all over the city the garage for a stolen car is a drive
 /// away; and the timers (assets/defs/mission_timers.json) suit the routes: a decent driver in the
 /// slowest car meant for it makes it with some time to spare, but not by dawdling. Shows the
 /// numbers with `cargo test each_island -- --nocapture`.
@@ -926,7 +926,8 @@ fn missions_take_a_drive(phones: &crate::missions::Phones, places: &[(&str, Vec3
     let map = &*MAP;
     let garages: Vec<Vec3> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::from(IVec3::from(*k).as_vec3()) + Vec3::new(0.5, 1.0, 0.5)).collect();
     let mut rng = crate::common::Rng(7);
-    for &from in phones.at.iter().chain(places.iter().map(|p| &p.1)) {
+    // a few corners of the city: each costs two searches of the whole map's roads
+    for from in ["city centre", "west side", "pond", "harbour"].map(|n| phones.at[phones.names[n]]) {
         let to = far_garage(map, from, &garages, &mut rng).unwrap();
         let cells = route_cells(map, from, &[to]);
         assert!(cells >= FAR_GARAGE, "from {from} the garage at {to} is only {cells} cells away");

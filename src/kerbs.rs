@@ -5,7 +5,8 @@ use crate::common::Rng;
 use crate::map::{Dir, FULL, Map, Surface};
 use crate::missions::{GARAGE_RANGE, road_near};
 use bevy::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use bevy::platform::collections::HashMap;
+use std::collections::VecDeque;
 
 /// A stolen car goes to a garage at least this many road cells away (`wait_deliver`). A city block
 /// is 6: with 24 most of the city has two or three garages to pick from.
@@ -48,7 +49,7 @@ fn heading_of(v: Vec2) -> f32 {
 /// Road cells reachable from `from` the way traffic may drive (`Map::exits`), and how many cells
 /// away.
 pub fn road_distances(map: &Map, from: IVec3) -> HashMap<IVec3, u32> {
-    let mut dist = HashMap::from([(from, 0)]);
+    let mut dist: HashMap<IVec3, u32> = [(from, 0)].into_iter().collect();
     let mut queue = VecDeque::from([from]);
     while let Some(c) = queue.pop_front() {
         let d = dist[&c];

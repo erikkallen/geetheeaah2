@@ -170,6 +170,9 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
 
+A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise
+the banner shows the money earned.
+
 ### Timers
 
 Work the time out from the route, not from a guess. The numbers are in
@@ -189,9 +192,6 @@ the slowest vehicle meant for it. `cargo test each_island` checks that on the re
 | `lola_2_singer` | the west side to the club | 30 | 27 s | 40 s |
 | `lola_3_packages` | the hospital, past all four | 60 | 76 s (15 s to find a car) | 95 s |
 | `lola_4_icecream` | the gun shop, past all three | 46 | 66 s (truck) | 84 s |
-
-A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise
-the banner shows the money earned.
 
 ## When a mission fails
 
