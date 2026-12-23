@@ -26,11 +26,13 @@ use crate::dialog::Dialog;
 use crate::editor::MapRes;
 use crate::events::{Busted, Died};
 use crate::garage::CarUpgrades;
+use crate::guards::{self, Aboard, Guard, Role};
 use crate::map::{CarSpawn, Surface};
 use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::script::{Resumed, Scripts};
 use crate::sprite::{self, PX};
+use crate::weapons::WeaponBar;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -49,6 +51,8 @@ const GARAGE_RANGE: f32 = 3.0;
 /// A car stopped next to a person or a place (`wait_stop`, `wait_pick_up`): slower than this
 /// (cells per second).
 pub const STOP_SPEED: f32 = 0.3;
+/// A target on the run gets away this far from the player (cells), at most: `wait_kill`.
+const ESCAPE: f32 = 15.0;
 /// How fast someone picked up walks to the car (cells per second).
 const GET_IN_SPEED: f32 = 0.8;
 /// Seconds a crash's cost shows by the timer.
@@ -129,6 +133,9 @@ pub enum Wait {
     Deliver { at: Option<Vec3> },
     /// `count` deaths of `target` by the player's hand.
     Kill { target: Victim, count: u32 },
+    /// `who` dead, whoever did it. On the run (guards.rs) and further than `escape` cells from the
+    /// player, they got away.
+    KillOne { who: Entity, escape: f32 },
     /// The wanted level at most this.
     Wanted(u32),
     /// Stop the mission's car within `radius` of `at`.
@@ -218,6 +225,8 @@ pub struct Seen {
     /// The mission's car's crashes so far (damage.rs).
     pub crashes: u32,
     pub kills: u32,
+    /// The one to kill: `Some(true)` dead, `Some(false)` got away.
+    pub killed: Option<bool>,
     pub wanted: u32,
     /// Driving the mission's car.
     pub in_car: bool,
@@ -233,6 +242,8 @@ pub enum Reply {
     Value(u32),
     /// Which one was picked up or handed to (`None`: one of them died first).
     Aboard(Option<usize>),
+    /// Killed (or got away).
+    Killed(bool),
     /// The frame's seconds.
     Seconds(f32),
 }
@@ -279,6 +290,7 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
             Reply::Value(value)
         }),
         Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Nothing),
+        Wait::KillOne { .. } => seen.killed.map(Reply::Killed),
         Wait::Wanted(level) => (seen.wanted <= *level).then_some(Reply::Nothing),
         Wait::Enter => seen.in_car.then_some(Reply::Nothing),
         Wait::PickUp { .. } | Wait::HandOver { .. } if seen.person_lost => Some(Reply::Aboard(None)),
@@ -575,10 +587,13 @@ fn follow_marks(
     mut marks: Query<(Entity, &Mark, &mut Transform)>,
     cars: Query<&Car, Without<Wreck>>,
     people: Query<&Pedestrian, Without<Dead>>,
+    aboard: Query<&Aboard>,
 ) {
     let pulse = 1.0 + 0.15 * (time.elapsed_secs() * 4.0).sin();
     for (e, m, mut t) in &mut marks {
-        let at = cars.get(m.0).map(|c| c.pos).or_else(|_| people.get(m.0).map(|p| p.pos));
+        // in a getaway car: the car
+        let on = aboard.get(m.0).map_or(m.0, |a| a.0);
+        let at = cars.get(on).map(|c| c.pos).or_else(|_| people.get(on).map(|p| p.pos));
         match at {
             Ok(at) if missions.run.is_some() => {
                 *t = Transform::from_translation(at + Vec3::Y * 0.02).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(pulse));
@@ -727,6 +742,7 @@ struct Ctx<'w, 's> {
     player: Single<'w, 's, (Entity, &'static mut Player, Option<&'static mut Visibility>)>,
     cars: Query<'w, 's, (Entity, &'static Car, &'static MeshMaterial3d<StandardMaterial>, Option<&'static CarUpgrades>, Has<Police>), Without<Wreck>>,
     people: Query<'w, 's, (&'static Pedestrian, Has<Officer>, Has<Dead>, Option<&'static Waiting>)>,
+    guards: Query<'w, 's, (&'static mut Guard, Option<&'static Aboard>)>,
     damage: Query<'w, 's, &'static crate::damage::VehicleDamage>,
     shops: Option<Res<'w, crate::shops::ShopDefs>>,
     died: MessageReader<'w, 's, Died>,
@@ -817,6 +833,12 @@ impl Ctx<'_, '_> {
         self.mission_car(run).is_some_and(|c| stopped_by(c, at, radius))
     }
 
+    /// Where a car or a living person is; for someone in a getaway car, that car.
+    fn place(&self, e: Entity) -> Option<Vec3> {
+        let e = self.guards.get(e).ok().and_then(|g| g.1).map_or(e, |a| a.0);
+        self.cars.get(e).map(|c| c.1.pos).ok().or_else(|| self.people.get(e).ok().filter(|p| !p.2).map(|p| p.0.pos))
+    }
+
     /// On foot within `radius` of `at`, or stopped there in any car.
     fn beside(&self, at: Vec3, radius: f32) -> bool {
         match self.driving.0.and_then(|e| self.cars.get(e).ok()) {
@@ -865,6 +887,13 @@ impl Ctx<'_, '_> {
             Wait::Kill { target, .. } => deaths.iter().filter(|&&(e, by)| by == Some(pe) && self.people.get(e).is_ok_and(|p| target.matches(p.1))).count() as u32,
             _ => 0,
         };
+        let killed = match *wait {
+            Wait::KillOne { who, escape } => match self.place(who) {
+                None => Some(true),
+                Some(p) => (self.guards.get(who).is_ok_and(|g| g.0.fleeing()) && p.xz().distance(at.xz()) > escape).then_some(false),
+            },
+            _ => None,
+        };
         Seen {
             dt: self.time.delta_secs(),
             player_lost: if deaths.iter().any(|d| d.0 == pe) {
@@ -882,6 +911,7 @@ impl Ctx<'_, '_> {
             picked,
             crashes: self.crashes(run),
             kills,
+            killed,
             wanted: self.wanted.level,
             in_car: self.driving.0.is_some() && self.driving.0 == run.car.map(|c| c.0),
         }
@@ -926,6 +956,7 @@ impl Ctx<'_, '_> {
                 }
                 picked.map(|i| i + 1).into_lua_multi(lua)
             }
+            (_, Reply::Killed(dead)) => dead.into_lua_multi(lua),
             (_, Reply::Seconds(dt)) => dt.into_lua_multi(lua),
             _ => Ok(MultiValue::new()),
         }
@@ -1004,6 +1035,11 @@ impl Ctx<'_, '_> {
                     }
                 };
                 wait(Wait::Deliver { at })
+            }
+            "wait_kill" if matches!(args.front(), Some(Value::UserData(_))) => {
+                let (Ent(who), escape): (Ent, Option<f32>) = lua.unpack_multi(args)?;
+                // further off they may stand still, out of the simulated area (sim_area.rs)
+                wait(Wait::KillOne { who, escape: escape.unwrap_or(ESCAPE).min(ESCAPE) })
             }
             "wait_kill" => {
                 let (kind, count): (String, Option<u32>) = lua.unpack_multi(args)?;
@@ -1142,6 +1178,37 @@ impl Ctx<'_, '_> {
                 let e = crate::vehicles::spawn_car(&mut self.commands, CarSpawn { pos: v3(at).into(), angle: angle.unwrap_or(0.0), sprite, parked: true, driver: false });
                 ret(Ent(e).into_lua(lua)?)
             }
+            "spawn_guard" => {
+                let (at, heading, boss): (mlua::Vector, Option<f32>, Option<Ent>) = lua.unpack_multi(args)?;
+                let e = guards::spawn(&mut self.commands, v3(at), heading.unwrap_or(0.0), Role::Guard, boss.map(|b| b.0));
+                ret(Ent(e).into_lua(lua)?)
+            }
+            "spawn_target" => {
+                let (at, heading, armed): (mlua::Vector, Option<f32>, Option<bool>) = lua.unpack_multi(args)?;
+                let role = if armed == Some(true) { Role::ArmedTarget } else { Role::Target };
+                let e = guards::spawn(&mut self.commands, v3(at), heading.unwrap_or(0.0), role, None);
+                ret(Ent(e).into_lua(lua)?)
+            }
+            "flee_in" => {
+                let (Ent(who), Ent(car)): (Ent, Ent) = lua.unpack_multi(args)?;
+                // queued: they may have been spawned just now
+                self.commands.entity(car).insert(crate::common::Driver);
+                self.commands.entity(who).queue_silenced(move |mut who: EntityWorldMut| {
+                    if let Some(mut g) = who.get_mut::<Guard>() {
+                        g.flee_in(car);
+                    }
+                });
+                none()
+            }
+            "give_gun" => {
+                let (kind, ammo): (String, Option<u32>) = lua.unpack_multi(args)?;
+                let Some(def) = self.defs.weapons.get(&kind) else { return Err(mlua::Error::runtime(format!("no gun {kind:?}"))) };
+                let ammo = ammo.unwrap_or(def.ammo);
+                self.commands.entity(self.player.0).queue(move |mut player: EntityWorldMut| {
+                    player.entry::<WeaponBar>().or_default().get_mut().add(&kind, ammo);
+                });
+                none()
+            }
             "spawn_person" => {
                 let (at, heading, waving): (mlua::Vector, Option<f32>, Option<bool>) = lua.unpack_multi(args)?;
                 let (at, heading) = (v3(at), heading.unwrap_or(0.0));
@@ -1208,7 +1275,7 @@ impl Ctx<'_, '_> {
             _ => run.objective.clone(),
         };
         self.guidance.calls.clear();
-        let follow = |e: Entity| self.cars.get(e).map(|c| c.1.pos).or_else(|_| self.people.get(e).map(|p| p.0.pos)).ok();
+        let follow = |e: Entity| self.place(e);
         self.guidance.target = match &run.wait {
             Some(w @ Wait::Steal { .. }) => {
                 let worth = |(_, c, mat, up, police): (Entity, &Car, &MeshMaterial3d<StandardMaterial>, Option<&CarUpgrades>, bool)| {
@@ -1221,6 +1288,7 @@ impl Ctx<'_, '_> {
                 // no cop on foot: their cars, to make them come out
                 person.or_else(|| if *target == Victim::Cop { nearest(at, self.cars.iter().filter(|c| c.4).map(|c| c.1.pos)) } else { None })
             }
+            Some(Wait::KillOne { who, .. }) => follow(*who),
             Some(Wait::Deliver { .. }) if self.driving.0 != run.car.map(|c| c.0) => run.car.and_then(|(e, _)| follow(e)),
             Some(Wait::Deliver { at }) => *at,
             Some(Wait::Goto { at, .. } | Wait::Stop { at, .. }) => Some(*at),
@@ -1594,7 +1662,7 @@ mod app_tests {
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
         assert_eq!((game.missions().done[0], game.on()), (1, None));
         // the phone rings for the next one, but not while you're still standing at it
-        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0)]);
+        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0), (2, 0)]);
         game.frames(30);
         assert_eq!(game.on(), None);
         game.walk_to(AWAY);
@@ -1678,7 +1746,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting(), [(1, 0)], "Jake's chain is done, Lola's rings");
+        assert_eq!(game.missions().waiting(), [(1, 0), (2, 0)], "Jake's chain is done, the others ring");
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod crowds;
 mod daynight;
 mod garage;
 mod hints;
+mod hits;
 mod hud;
 mod lola;
 mod map_data;

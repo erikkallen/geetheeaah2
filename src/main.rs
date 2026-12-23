@@ -20,6 +20,7 @@ mod events;
 mod garage;
 mod grid;
 mod graphics;
+mod guards;
 mod guidance;
 mod hints;
 mod hud;
@@ -130,6 +131,7 @@ fn main() -> AppExit {
         // (the tuple above is full)
         .add_plugins((
             missions::MissionsPlugin,
+            guards::GuardsPlugin,
             dialog::DialogPlugin,
             guidance::GuidancePlugin,
             shops::ShopsPlugin,

@@ -123,7 +123,7 @@ fn spawn_pedestrians(
     commands.insert_resource(Sidewalks { cells, filled: false });
 }
 
-/// Keeps `CrowdDefs::target` living pedestrians (not officers) in the simulated area, or as many
+/// Keeps `CrowdDefs::target` living pedestrians (not officers or a mission's guards) in the simulated area, or as many
 /// as `SpawnSettings` says: when there are too few, frozen ones out of view move to sidewalk in
 /// the outer chunks of the area, out of view; only when none are left are new ones made. The
 /// first time anywhere in the area. Dead and knocked-down people stay where they are.
@@ -139,7 +139,7 @@ fn keep_crowd(
     player: Single<&crate::common::Player>,
     driving: Res<Driving>,
     cars: Query<&Car>,
-    mut people: Query<(Entity, &mut Pedestrian, &mut Transform, Has<Frozen>, Has<Down>, Has<Tumble>), (Without<Dead>, Without<crate::police::Officer>)>,
+    mut people: Query<(Entity, &mut Pedestrian, &mut Transform, Has<Frozen>, Has<Down>, Has<Tumble>), (Without<Dead>, Without<crate::police::Officer>, Without<crate::guards::Guard>)>,
 ) {
     let target = settings.pedestrians.unwrap_or(defs.target);
     let (Some(area), Some(mut walks)) = (area, walks) else { return };
