@@ -86,13 +86,15 @@ fn officers_shoot_from_four_stars() {
 }
 
 /// was `witness`: a crime no cop sees leaves you unwanted, also while wanted; in front of a
-/// patrol car it counts.
+/// patrol car it counts. The patrol's traffic AI goes off with the first star and on again after
+/// the last.
 #[test]
 fn only_crimes_the_police_see_count() {
     let mut game = Game::new(maps::strip(80));
     game.place(Vec3::new(12.5, 1.0, 1.5));
     let car = police_car(&mut game, Vec3::new(10.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
     game.frame();
+    assert!(game.has::<CarAi>(car), "not patrolling");
     let by = game.player;
     let far = Vec3::new(70.5, 1.0, 1.5);
     game.world().write_message(Crime { by, kind: CrimeKind::Assault, at: far });
@@ -102,9 +104,14 @@ fn only_crimes_the_police_see_count() {
     game.world().write_message(Crime { by, kind: CrimeKind::Assault, at });
     game.frames(5);
     assert_eq!(game.wanted(), 1, "a crime in front of a patrol car didn't count");
+    assert!(!game.has::<CarAi>(car), "wanted: still patrolling");
     game.world().write_message(Crime { by, kind: CrimeKind::Shooting, at: far });
     game.frames(5);
     assert_eq!(game.wanted(), 1, "an unseen crime counted while wanted");
+    game.res_mut::<SpawnSettings>().police_patrols = true;
+    game.res_mut::<Wanted>().level = 0;
+    game.until(1.0, |g| g.has::<CarAi>(car));
+    assert!(game.has::<CarAi>(car), "not wanted any more: not patrolling");
 }
 
 /// An unseen crime doesn't make you wanted, but the nearest patrol drives to the scene and sees
