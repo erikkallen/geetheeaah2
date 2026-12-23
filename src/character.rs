@@ -9,6 +9,9 @@
 //! the texture of the player's material. The 8-bit look (graphics.rs) swaps the parts' pixels,
 //! which composes the sheet again.
 //!
+//! The look is kept between runs in `$XDG_DATA_HOME/geetheeaah2/player.json` (next to the seen
+//! hints; not in scenarios and tests).
+//!
 //! Only the walk sheet: the player has no lying sprites (on death they respawn at once).
 
 use crate::AppState;
@@ -18,6 +21,8 @@ use bevy::input::{ButtonState, InputSystems};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 pub type Rgb = [u8; 3];
 
@@ -59,7 +64,8 @@ pub enum Field {
 const FIELDS: [Field; 5] = [Field::Body, Field::Skin, Field::Hair, Field::Shirt, Field::Cap];
 
 /// The player's look and name: indices into the lists above. The default is the old player.
-#[derive(Resource, Clone, PartialEq, Eq, Debug)]
+#[derive(Resource, Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(default)]
 pub struct PlayerLook {
     pub body: usize,
     pub skin: usize,
@@ -75,7 +81,42 @@ impl Default for PlayerLook {
     }
 }
 
+/// Where the look is kept (`None`: nowhere).
+#[derive(Resource)]
+struct LookFile(Option<PathBuf>);
+
+impl Default for LookFile {
+    fn default() -> Self {
+        let off = cfg!(test) || std::env::var("SCENARIO").is_ok();
+        LookFile(if off { None } else { crate::hints::data_file(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"), "player.json") })
+    }
+}
+
+/// Writes the look when it changed and nobody is still choosing.
+fn keep(file: Res<LookFile>, look: Res<PlayerLook>, screen: Query<(), With<CharacterScreen>>, mut kept: Local<Option<PlayerLook>>) {
+    let first = kept.is_none();
+    if !screen.is_empty() || kept.as_ref() == Some(&*look) {
+        return;
+    }
+    *kept = Some(look.clone());
+    let Some(f) = file.0.as_ref().filter(|_| !first) else { return };
+    let _ = f.parent().map(std::fs::create_dir_all);
+    if let Err(e) = std::fs::write(f, serde_json::to_string(&*look).unwrap()) {
+        warn!("{}: {e}", f.display());
+    }
+}
+
 impl PlayerLook {
+    /// The look kept as `text`; the default if it can't be read or names choices there aren't.
+    fn read(text: &str) -> PlayerLook {
+        let mut look: PlayerLook = serde_json::from_str(text).unwrap_or_default();
+        if FIELDS.into_iter().any(|f| { let (i, n) = look.slot(f); *i >= n }) || look.name.trim().is_empty() {
+            return PlayerLook::default();
+        }
+        look.name = look.name.chars().take(MAX_NAME).collect();
+        look
+    }
+
     fn slot(&mut self, f: Field) -> (&mut usize, usize) {
         match f {
             Field::Body => (&mut self.body, BODIES.len()),
@@ -182,7 +223,11 @@ pub struct CharacterPlugin;
 
 impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PlayerLook>()
+        let file = LookFile::default();
+        let kept = file.0.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        app.insert_resource(kept.map_or_else(PlayerLook::default, |t| PlayerLook::read(&t)))
+            .insert_resource(file)
+            .add_systems(Last, keep)
             .init_resource::<CharacterSelect>()
             .init_resource::<PlayerSprite>()
             .add_message::<Action>()
@@ -404,5 +449,11 @@ mod tests {
         look.step(Field::Body, 2);
         assert_eq!(look.body, 0);
         assert_eq!(look.tints()[6], CAPS[CAPS.len() - 1].1);
+        // kept between runs
+        look.name = "Alex".into();
+        assert_eq!(PlayerLook::read(&serde_json::to_string(&look).unwrap()), look);
+        for broken in ["", r#"{"cap": 99}"#, r#"{"name": " "}"#] {
+            assert_eq!(PlayerLook::read(broken), PlayerLook::default(), "{broken}");
+        }
     }
 }

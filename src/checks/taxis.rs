@@ -2,7 +2,7 @@
 //! marker and pays; then the next one.
 
 use super::*;
-use crate::common::{Car, Money, Pedestrian, Rng};
+use crate::common::{Car, Money, Pedestrian, Rng, Walk};
 use crate::missions::{Guidance, Missions, Waiting};
 use crate::taxis::{DUTY_KEY, Duty, Taxi};
 
@@ -58,8 +58,15 @@ fn a_whole_fare() {
     // they wait where they are while you drive up and stop beside them
     game.frames(10);
     assert_eq!(game.get::<Pedestrian>(fare).pos, at);
+    // stopped beside them they walk over; driven off, they go back to the kerb
     stop_at(&mut game, taxi, at);
-    assert!(game.until(0.5, |g| aboard(g) == 1), "they don't get in");
+    game.frames(12);
+    let there = |g: &Game| g.get::<Pedestrian>(fare).pos.xz().distance(at.xz());
+    assert!(there(&game) > 0.1 && aboard(&game) == 0 && game.get::<Walk>(fare).moving, "they don't walk to the taxi");
+    stop_at(&mut game, taxi, at + Vec3::X * 5.0);
+    assert!(game.until(0.5, |g| there(g) == 0.0) && aboard(&game) == 0, "they don't go back");
+    stop_at(&mut game, taxi, at);
+    assert!(game.until(1.0, |g| aboard(g) == 1), "they don't get in");
     game.frames(1);
     assert!(game.world().get_entity(fare).is_err(), "still on the sidewalk");
     assert!(game.res::<Guidance>().objective.starts_with("Take the fare to the marker"), "{}", game.res::<Guidance>().objective);
@@ -106,7 +113,7 @@ fn a_dead_fare_fails_the_next_waves_and_getting_out_ends_duty() {
     // picked up, then out of the taxi: failed, off duty, and the fare gets out too
     let (_, at) = waving(&mut game).unwrap();
     stop_at(&mut game, taxi, at);
-    assert!(game.until(0.5, |g| aboard(g) == 1));
+    assert!(game.until(1.0, |g| aboard(g) == 1));
     let people = game.all::<Pedestrian>().len();
     game.drive(None);
     game.frames(3);

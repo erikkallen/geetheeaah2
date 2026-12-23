@@ -40,7 +40,7 @@ while true do
     local patients, far = {}, 0
     for _, k in spots do
         table.insert(patients, spawn_patient(k.at, k.heading))
-        far = math.max(far, vector.magnitude(k.at - hosp))
+        far = math.max(far, road_cells(k.at, hosp) or vector.magnitude(k.at - hosp))
     end
 
     timer(d.time_base + d.seconds_per_patient * level + d.seconds_per_cell * far)
