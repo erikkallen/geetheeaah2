@@ -1,4 +1,4 @@
-//! 3D shapes for vehicles: a low-poly body with the vehicle's own sprite laid over it from
+//! 3D shapes for vehicles and people: a low-poly body with its own sprite laid over it from
 //! above, so every colour, wreck and the 8-bit look fit without textures of their own. A
 //! vehicle def names its shape (`"shape": "saloon"`); without one it is a flat sprite. The
 //! numbers follow where tools/textures/*.py draws the parts.
@@ -68,7 +68,7 @@ impl Shape {
     }
 
     fn faces(self, size: [f32; 2]) -> Faces {
-        let mut f = Faces { size: Vec2::from(size), pos: vec![], uv: vec![] };
+        let mut f = Faces::new(size, CAR_LIFT);
         let v = Vec2::new;
         match self {
             Shape::Flat => {}
@@ -126,29 +126,114 @@ impl Shape {
     }
 }
 
+/// How far above the ground a person's origin is (their `sprite::transform` lift).
+pub const PERSON_LIFT: f32 = 0.03;
+/// Height of a standing person's hips.
+const HIPS: f32 = 12.0;
+/// Riders are drawn a bit smaller, so the bike shows around them.
+pub const RIDER_SCALE: f32 = 0.8;
+
+/// Where the origin of a person on a motorbike is above the bike's: their hips on the seat, the
+/// legs of the standing pose inside the bike.
+pub fn saddle() -> f32 {
+    12.0 * PX - CAR_LIFT - (HIPS * PX - PERSON_LIFT) * RIDER_SCALE
+}
+
+/// Half the width of a person's body as drawn (people.py); the player's can be 6 to 10
+/// (character.py).
+pub const BODY_HALF: f32 = 8.0;
+
+/// Someone standing or walking, in frame `i` of the walk cycle (people.py: 4 frames of 32x32
+/// side by side), the body `half` px wide each side.
+pub fn walker(i: usize, half: f32) -> Mesh {
+    let v = Vec2::new;
+    let mut f = Faces::new([32.0 * PX; 2], PERSON_LIFT);
+    (f.at, f.sheet) = (v(32.0 * i as f32, 0.0), v(128.0, 32.0));
+    let step = [0.0, 1.0, 0.0, -1.0][i];
+    // the sheet shows a shoe only in the second frame, behind the body
+    let shoe = Some(v(32.0 + 19.0, 24.5));
+    for (x, sgn) in [(13.0, -1.0), (19.0, 1.0)] {
+        let y = 15.0 + sgn * step * 5.0;
+        f.block([x - 2.0, x + 2.0], [y, y + 6.0], [0.0, 3.0], shoe);
+        f.limb(Vec3::new(x, HIPS, 17.0), Vec3::new(x, 2.0, y + 3.5), 2.0, shoe);
+        // the arm on this side swings the other way: from the shoulder down to the hand in front
+        let (x, y) = (16.0 + sgn * half, -sgn * step * 2.0);
+        f.limb(Vec3::new(x, 19.5, 20.5 + y), Vec3::new(x, 14.5, 9.5 + y), 2.0, None);
+    }
+    f.disc(v(16.0, 17.0), v(half, 5.0), [HIPS - 1.0, 22.0], 0.8, 10); // body
+    f.disc(v(16.0, 15.0), v(4.9, 4.9), [21.0, 27.0], 0.95, 8); // head: hair or cap behind, face in front
+    f.disc(v(16.0, 15.0), v(4.6, 4.6), [27.0, 30.0], 0.6, 8);
+    f.block([13.2, 18.8], [7.2, 11.0], [25.5, 27.0], None); // a cap's visor; without one it's see-through there
+    f.mesh()
+}
+
+/// Someone on the ground; the poses of the 48x48 sprites in people.py and melee.py.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lying {
+    /// Knocked down, on their back.
+    Down,
+    /// Run over or shot.
+    Dead,
+    /// Beaten to death, curled up.
+    Beaten,
+}
+
+/// Someone on the ground, on the flat sprite (its blood, its stars).
+pub fn lying(pose: Lying) -> Mesh {
+    let v = Vec2::new;
+    // arms, legs; the middle of the head; half the body's width
+    let (limbs, head, half) = match pose {
+        Lying::Down => ([[18, 20, 10, 26], [30, 20, 38, 26], [21, 30, 19, 42], [27, 30, 30, 42]], v(24.0, 12.5), 8.0),
+        Lying::Dead => ([[16, 18, 5, 10], [32, 18, 43, 13], [19, 30, 12, 43], [29, 30, 38, 41]], v(32.0, 11.5), 11.0),
+        Lying::Beaten => ([[18, 20, 22, 12], [30, 20, 27, 11], [20, 30, 28, 36], [28, 30, 34, 37]], v(25.0, 12.5), 8.0),
+    };
+    let mut f = Faces::new([48.0 * PX; 2], PERSON_LIFT);
+    let ground = 1.5;
+    f.face(Vec3::new(24.0, 0.0, 24.0), [v(0.0, 0.0), v(48.0, 0.0), v(48.0, 48.0), v(0.0, 48.0)].map(|p| Vec3::new(p.x, ground, p.y)), None);
+    for l in limbs {
+        let [a, b] = [v(l[0] as f32, l[1] as f32), v(l[2] as f32, l[3] as f32)];
+        let end = b + (b - a).normalize() * 1.8;
+        f.limb(Vec3::new(a.x, 5.0, a.y), Vec3::new(end.x, 3.5, end.y), 1.9, None);
+    }
+    f.disc(v(24.0, 24.0), v(half, 7.0), [ground, 9.0], 0.75, 10);
+    f.disc(head, v(4.9, 4.4), [ground, 7.0], 0.95, 8);
+    f.disc(head, v(4.6, 4.1), [7.0, 9.5], 0.6, 8);
+    f.mesh()
+}
+
 /// Flat-shaded faces, collected.
 struct Faces {
     size: Vec2,
+    /// The origin's height, cells.
+    lift: f32,
+    /// Where this sprite starts in its image, and the image's size, px.
+    at: Vec2,
+    sheet: Vec2,
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
 }
 
 impl Faces {
+    fn new(size: [f32; 2], lift: f32) -> Faces {
+        let size = Vec2::from(size);
+        Faces { size, lift, at: Vec2::ZERO, sheet: size / PX, pos: vec![], uv: vec![] }
+    }
+
     /// Half the sprite's width in pixels: the middle line.
     fn mid(&self) -> f32 {
         self.size.x / PX / 2.0
     }
 
     /// A four-cornered face (x, height, y) of a part around `middle`, facing away from it;
-    /// textured from above, or all in the sprite's colour at `ink`.
+    /// textured from above, or all in the image's colour at `ink`.
     fn face(&mut self, middle: Vec3, mut c: [Vec3; 4], ink: Option<Vec2>) {
         if (c[2] - c[0]).cross(c[3] - c[1]).dot((c[0] + c[1] + c[2] + c[3]) / 4.0 - middle) < 0.0 {
             c.reverse();
         }
         for i in [0, 1, 2, 0, 2, 3] {
             let p = c[i];
-            self.pos.push([p.x * PX - self.size.x / 2.0, p.y * PX - CAR_LIFT, p.z * PX - self.size.y / 2.0]);
-            self.uv.push((ink.unwrap_or(p.xz()) * PX / self.size).to_array());
+            self.pos.push([p.x * PX - self.size.x / 2.0, p.y * PX - self.lift, p.z * PX - self.size.y / 2.0]);
+            self.uv.push((ink.unwrap_or(p.xz() + self.at) / self.sheet).to_array());
         }
     }
 
@@ -217,6 +302,22 @@ impl Faces {
         }
     }
 
+    /// An arm or leg from `a` to `b` (x, height, y), `half` px thick each way.
+    fn limb(&mut self, a: Vec3, b: Vec3, half: f32, ink: Option<Vec2>) {
+        let along = (b - a).normalize();
+        // across it, level; for one hanging straight down any way will do
+        let side = along.cross(Vec3::Y).normalize_or(Vec3::X) * half;
+        let up = side.cross(along).normalize() * half;
+        let ring = |p: Vec3| [p - side - up, p - side + up, p + side + up, p + side - up];
+        let (r, q, inside) = (ring(a), ring(b), (a + b) / 2.0);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            self.face(inside, [r[i], r[j], q[j], q[i]], ink);
+        }
+        self.face(inside, r, ink);
+        self.face(inside, q, ink);
+    }
+
     /// Wheels on both sides at each axle `y`, their outsides `edge` px from the sprite's edge.
     fn wheels(&mut self, axles: &[f32], edge: f32, tyre: Vec2) {
         let w = self.size.x / PX;
@@ -272,6 +373,14 @@ mod tests {
                 let h = shape.lamp_heights(size, lamps);
                 assert!(h.iter().all(|&h| h > 0.0 && h <= shape.roof() + 1e-5), "{name}: lamps at {h:?}");
             }
+        }
+        // people (in this test: each test costs a start-up)
+        let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([Lying::Down, Lying::Dead, Lying::Beaten].map(lying));
+        for (i, mesh) in people.enumerate() {
+            let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let ys = || pos.iter().map(|p| p[1] + PERSON_LIFT);
+            assert!(pos.len() / 3 < 300, "person {i}: {} triangles", pos.len() / 3);
+            assert!(ys().all(|y| y > -1e-5 && y < crate::common::PERSON_HEIGHT), "person {i}: on the ground, under a doorway");
         }
     }
 }

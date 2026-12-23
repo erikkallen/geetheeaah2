@@ -344,6 +344,15 @@ fn riders(
             bikes.push(crate::vehicles::spawn_car(&mut commands, spawn));
         }
         driving.0 = Some(bikes[0]);
+        // and people: standing, walking, lying hurt, run over
+        for i in 0..4 {
+            let e = crate::pedestrians::spawn_pedestrian(&mut commands, p.pos + Vec3::new(i as f32 * 0.45 - 0.7, 0.0, 0.6), i as f32 * 0.6);
+            match i {
+                2 => crate::pedestrians::lie_down(&mut commands, e),
+                3 => commands.queue(move |world: &mut World| world.get_mut::<Health>(e).unwrap().hp = 0.0),
+                _ => {}
+            }
+        }
         return;
     }
     let seated = riders.iter().count();
