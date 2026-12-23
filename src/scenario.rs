@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 13] = [
+const SCENARIOS: [&str; 14] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -62,6 +62,9 @@ const SCENARIOS: [&str; 13] = [
     // the player on a motorbike beside a ridden one (someone sits on it) and an empty parked one
     // (screenshot)
     "riders",
+    // the title screen (target/scenario-menu-title.png), choose player from it and back
+    // (target/scenario-menu-player.png), play with the mouse, Escape: the pause menu (screenshot)
+    "menu",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -140,6 +143,7 @@ impl Plugin for ScenarioPlugin {
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
             .add_systems(Update, character.run_if(is("character")).run_if(in_state(AppState::Play)).after(Stage::Presentation).before(wrap_up))
+            .add_systems(Update, menu.run_if(is("menu")).before(wrap_up))
             .add_systems(
                 Update,
                 (
@@ -167,7 +171,7 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
     let wait = if scenario.name.starts_with("perf") { PERF_EDITOR_END } else { 1.0 };
     if time.elapsed_secs() > wait && scenario.started.is_none() {
         scenario.started = Some(time.elapsed_secs());
-        next.set(AppState::Play);
+        next.set(if scenario.name == "menu" { AppState::Title } else { AppState::Play });
     }
 }
 
@@ -763,5 +767,89 @@ fn character(
             next(step, frames, 6);
         }
         _ => {}
+    }
+}
+
+/// The title, the character screen over it, Play with the mouse, and the pause menu over the game.
+#[allow(clippy::too_many_arguments)]
+fn menu(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    game_time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut scenario: ResMut<Scenario>,
+    sprite: Res<crate::character::PlayerSprite>,
+    images: Res<Assets<Image>>,
+    menus: Query<&crate::menu::Menu>,
+    lines: Query<(&crate::menu::Line, &UiGlobalTransform, &ComputedNode)>,
+    screen: Query<(), With<crate::character::CharacterScreen>>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+    mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    mut mouse: MessageWriter<bevy::window::WindowEvent>,
+    mut test: Local<(u32, u32, f32)>,
+) {
+    use bevy::input::{ButtonState, keyboard::Key, mouse::MouseButtonInput};
+    if scenario.started.is_none() || scenario.result.is_some() {
+        return;
+    }
+    let (step, frames, total) = &mut *test;
+    *frames += 1;
+    *total += time.delta_secs();
+    if *total > 20.0 {
+        return scenario.finish(&game_time, false, format!("stuck at step {step}"));
+    }
+    let (title, play) = (*state.get() == AppState::Title, *state.get() == AppState::Play);
+    let choosing = !screen.is_empty();
+    let mut press = |code, key| type_key(&mut keys, *window, code, key);
+    let mut shot = |name: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-menu-{name}.png")));
+    };
+    let done = match *step {
+        // the map behind it drawn
+        0 if title && !menus.is_empty() && *frames > 60 => {
+            shot("title");
+            true
+        }
+        1 if *frames > 5 => {
+            press(KeyCode::ArrowDown, Key::ArrowDown);
+            true
+        }
+        2 => {
+            press(KeyCode::Enter, Key::Enter);
+            true
+        }
+        3 if title && choosing && *frames > 5 && images.get(&sprite.sheet).and_then(|i| i.data.as_ref()).is_some_and(|d| d.chunks(4).any(|p| p[3] > 0)) => {
+            shot("player");
+            true
+        }
+        4 if *frames > 5 => {
+            press(KeyCode::Escape, Key::Escape);
+            true
+        }
+        // the mouse onto the first line lights it, a click picks it
+        5 if title && !choosing && *frames > 5 => {
+            if let Some((_, at, node)) = lines.iter().find(|(l, ..)| l.0 == 0) {
+                mouse.write(CursorMoved { window: *window, position: at.translation * node.inverse_scale_factor, delta: Some(Vec2::ONE) }.into());
+            }
+            true
+        }
+        6 if *frames > 5 && menus.iter().all(|m| m.selected == 0) => {
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                mouse.write(MouseButtonInput { button: MouseButton::Left, state, window: *window }.into());
+            }
+            true
+        }
+        7 if play && *frames > 60 => {
+            press(KeyCode::Escape, Key::Escape);
+            true
+        }
+        8 if play && !menus.is_empty() && *frames > 5 => {
+            scenario.finish(&game_time, true, "title, choose player and pause with the keys, play with the mouse".into());
+            true
+        }
+        _ => false,
+    };
+    if done {
+        (*step, *frames) = (*step + 1, 0);
     }
 }

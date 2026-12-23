@@ -20,6 +20,7 @@ mod hints;
 mod hud;
 mod lola;
 mod map_data;
+mod menu;
 mod on_foot;
 mod pickups;
 mod sound;
