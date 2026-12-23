@@ -1,0 +1,111 @@
+//! Saving in a church and loading from the title screen (src/save.rs).
+
+use super::*;
+use crate::character::PlayerLook;
+use crate::common::{Health, Money, Wanted};
+use crate::daynight::TimeOfDay;
+use crate::menu::{Item, Menu};
+use crate::missions::Missions;
+use crate::save::{Save, SaveFile, SaveText};
+use crate::weapons::WeaponBar;
+
+/// One game for all of it: another costs its start-up again (AGENTS.md budget).
+#[test]
+fn saved_in_a_church_and_loaded_from_the_title() {
+    let dir = std::env::temp_dir().join(format!("geetheeaah2-save-test-{}", std::process::id()));
+    let file = dir.join("save.json");
+    // a room with its door to the south
+    let mut map = maps::plain();
+    maps::wall(&mut map, 7..10, 7..8);
+    maps::wall(&mut map, 7..8, 8..9);
+    maps::wall(&mut map, 9..10, 8..9);
+    let mut game = Game::build(map, SpawnSettings::none(), |app| {
+        app.add_plugins((
+            crate::character::CharacterPlugin,
+            crate::missions::MissionsPlugin,
+            crate::dialog::DialogPlugin,
+            crate::taxis::TaxisPlugin,
+            crate::daynight::DayNightPlugin,
+            crate::menu::MenuPlugin,
+            crate::save::SavePlugin,
+        ))
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        .insert_resource(SaveFile(Some(file.clone())));
+    });
+    let mat = Vec3::new(8.5, 1.0, 8.5);
+    game.object("church", mat);
+    let said = |game: &mut Game| {
+        let e = game.all::<SaveText>()[0];
+        game.get::<Text>(e).0.clone()
+    };
+
+    // what there is to keep
+    game.res_mut::<Money>().0 = 1250;
+    let jake = game.res::<Missions>().chains.iter().position(|c| c.name == "jake").unwrap();
+    game.res_mut::<Missions>().done[jake] = 2;
+    game.res_mut::<Missions>().unlocked.insert("gunshop:shotgun".into());
+    game.res_mut::<PlayerLook>().shirt = 2;
+    game.res_mut::<TimeOfDay>().hours = 20.0;
+    let player = game.player;
+    game.get_mut::<Health>(player).hp = 40.0;
+    let mut bar = WeaponBar::default();
+    bar.add("pistol", 33);
+    game.world().entity_mut(player).insert(bar);
+
+    // wanted, on a job, on a mission: no; each says why, and it saves by itself after
+    game.res_mut::<Wanted>().level = 1;
+    game.place(mat);
+    game.frames(2);
+    assert!(said(&mut game).contains("police") && !file.exists());
+    game.res_mut::<Wanted>().level = 0;
+    game.res_mut::<Missions>().run = Some(crate::missions::Run::new("jake_3_cop", None)); // no chain: a side job
+    game.frame();
+    assert!(said(&mut game).contains("job") && !file.exists());
+    game.res_mut::<Missions>().run = Some(crate::missions::Run::new("jake_3_cop", Some(jake)));
+    game.frame();
+    assert!(said(&mut game).contains("mission") && !file.exists());
+    game.res_mut::<Missions>().run = None;
+    game.frames(2);
+    assert_eq!(said(&mut game), "Game saved");
+    assert_eq!(Save::read(&file).unwrap().summary(), "Sam, $1,250, 2 missions");
+
+    // once per visit
+    game.res_mut::<Money>().0 = 7;
+    game.frames(5);
+    assert_eq!(Save::read(&file).unwrap().money, 1250);
+
+    // starting over forgets the missions; the save stays
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    let menu = game.all::<Menu>()[0];
+    assert_eq!(game.get::<Menu>(menu).selected, 1, "Load game is chosen when there's a save");
+    game.world().write_message(Item::Play);
+    game.frames(3);
+    assert!(game.res::<Missions>().done[jake] == 0 && game.res::<Missions>().unlocked.is_empty() && game.res::<Money>().0 == 0);
+    game.res_mut::<PlayerLook>().shirt = 0;
+
+    // loading brings it all back, outside the church's door
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.tap(KeyCode::Enter);
+    game.frames(2);
+    game.player = game.all::<Player>()[0];
+    assert!(game.player_pos().distance(mat + Vec3::Z * 2.0) < 0.1, "at {}", game.player_pos());
+    let m = game.res::<Missions>();
+    assert!(m.done[jake] == 2 && m.unlocked.contains("gunshop:shotgun"));
+    assert_eq!((game.res::<Money>().0, game.res::<PlayerLook>().shirt), (1250, 2));
+    assert!((game.res::<TimeOfDay>().hours - 20.0).abs() < 0.2);
+    let player = game.player;
+    assert_eq!(game.get::<Health>(player).hp, 40.0);
+    let bar = game.get::<WeaponBar>(player);
+    assert!(bar.selected == 1 && bar.guns[0].kind == "pistol" && bar.guns[0].ammo == 33);
+
+    // a broken save: Load game does nothing
+    std::fs::write(&file, "{ not a save").unwrap();
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::Load);
+    game.frames(2);
+    assert_eq!(*game.res::<State<AppState>>().get(), AppState::Title);
+    std::fs::remove_dir_all(dir).unwrap();
+}

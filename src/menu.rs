@@ -11,6 +11,7 @@ use crate::AppState;
 use crate::character::{CharacterScreen, CharacterSelect};
 use crate::dialog::Dialog;
 use crate::editor::{Editor, MapRes, MeshView};
+use crate::save::{Save, SaveFile};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
 use bevy::input::mouse::{AccumulatedMouseScroll, accumulate_mouse_scroll_system, mouse_button_input_system};
@@ -20,6 +21,8 @@ use bevy::prelude::*;
 #[derive(Message, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
     Play,
+    /// Go on from the save (save.rs).
+    Load,
     Continue,
     Player,
     Title,
@@ -27,13 +30,14 @@ pub enum Item {
     Quit,
 }
 
-const TITLE: &[Item] = &[Item::Play, Item::Player, Item::Editor, Item::Quit];
+const TITLE: &[Item] = &[Item::Play, Item::Load, Item::Player, Item::Editor, Item::Quit];
 const PAUSE: &[Item] = &[Item::Continue, Item::Title, Item::Editor, Item::Quit];
 
 impl Item {
     fn label(self) -> &'static str {
         match self {
             Item::Play => "Play",
+            Item::Load => "Load game",
             Item::Continue => "Continue",
             Item::Player => "Choose player",
             Item::Title => "Title screen",
@@ -146,6 +150,7 @@ fn act(
             Item::Play => next.set(AppState::Play),
             Item::Title => next.set(AppState::Title),
             Item::Editor => next.set(AppState::Editor),
+            Item::Load => {} // save.rs
             Item::Player => select.pending = true,
             Item::Quit => {
                 let unsaved = map.as_ref().zip(ed.as_ref()).is_some_and(|(m, e)| m.generation != e.saved);
@@ -212,9 +217,9 @@ const CREAM: Color = Color::srgb_u8(250, 236, 212);
 const VIOLET: Color = Color::srgb_u8(88, 48, 144);
 
 /// The whole window, its content in a column in the middle.
-fn screen(items: &'static [Item], z: i32) -> impl Bundle {
+fn screen(items: &'static [Item], selected: usize, z: i32) -> impl Bundle {
     (
-        Menu { items, selected: 0, warned: false },
+        Menu { items, selected, warned: false },
         GlobalZIndex(z),
         Node {
             position_type: PositionType::Absolute,
@@ -233,15 +238,22 @@ fn heading(text: &str, size: f32) -> impl Bundle {
     (Text::new(text), TextFont::from_font_size(size), TextColor(CREAM), TextShadow { offset: Vec2::splat(size * 0.05), color: HOT_PINK })
 }
 
-fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item]) {
+/// `saved`: what's in the save, under "Load game".
+fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item], saved: Option<String>) {
     for (i, &item) in items.iter().enumerate() {
+        let below = saved.clone().filter(|_| item == Item::Load);
         parent
             .spawn((
                 Line(i),
-                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), justify_content: JustifyContent::Center, ..default() },
+                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
                 BackgroundColor::default(),
                 children![(Text::new(item.label()), TextFont::from_font_size(26.0), TextColor(Color::WHITE))],
             ))
+            .with_children(|line| {
+                if let Some(text) = below {
+                    line.spawn((Text::new(text), TextLayout::justify(Justify::Center), TextFont::from_font_size(14.0), TextColor(CREAM)));
+                }
+            })
             // moving, not just being there: a mouse lying still doesn't fight the keys
             .observe(move |_: On<PointerMove>, mut menus: Query<&mut Menu>| {
                 for mut m in &mut menus {
@@ -257,7 +269,10 @@ fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item]) {
     parent.spawn((Text::new("Up / Down and Enter, or the mouse"), TextFont::from_font_size(14.0), TextColor(CREAM)));
 }
 
-fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>) {
+fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<Res<SaveFile>>) {
+    let saved = file.and_then(|f| Save::read(f.0.as_deref()?));
+    // a save: that's where most will want to go on
+    let selected = if saved.is_some() { 1 } else { 0 };
     // coming from play indoors: the building is whole again
     view.set_if_neq(MeshView::default());
     // the setting sun, with stripes of sky through its lower half
@@ -272,7 +287,7 @@ fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>) {
         ColorStop::percent(ORANGE.with_alpha(0.35), 100.0),
     ];
     commands
-        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, 0), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
+        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, selected, 0), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
         .with_children(|root| {
             // the sun behind the name: a row of no height, so the name is drawn over it
             root.spawn(Node { height: px(0.0), justify_content: JustifyContent::Center, ..default() }).with_child((
@@ -280,15 +295,15 @@ fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>) {
                 BackgroundGradient::from(LinearGradient::to_bottom(sun)),
             ));
             root.spawn((heading("GEETHEEAAH 2", 104.0), Node { margin: UiRect::bottom(px(110.0)), ..default() }));
-            lines(root, TITLE);
+            lines(root, TITLE, Some(saved.map_or("save your game in a church".into(), |s| s.summary())));
         });
 }
 
 fn spawn_pause(commands: &mut Commands) {
     commands
-        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 20), BackgroundColor(NIGHT.with_alpha(0.75))))
+        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 0, 20), BackgroundColor(NIGHT.with_alpha(0.75))))
         .with_children(|root| {
             root.spawn((heading("PAUSED", 64.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
-            lines(root, PAUSE);
+            lines(root, PAUSE, None);
         });
 }

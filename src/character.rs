@@ -107,14 +107,19 @@ fn keep(file: Res<LookFile>, look: Res<PlayerLook>, screen: Query<(), With<Chara
 }
 
 impl PlayerLook {
-    /// The look kept as `text`; the default if it can't be read or names choices there aren't.
+    /// The look kept as `text`; the default if it can't be read or isn't `valid`.
     fn read(text: &str) -> PlayerLook {
-        let mut look: PlayerLook = serde_json::from_str(text).unwrap_or_default();
-        if FIELDS.into_iter().any(|f| { let (i, n) = look.slot(f); *i >= n }) || look.name.trim().is_empty() {
+        serde_json::from_str::<PlayerLook>(text).unwrap_or_default().valid()
+    }
+
+    /// This look read from a file (also the save, save.rs): the default if it names choices there
+    /// aren't or has no name.
+    pub fn valid(mut self) -> PlayerLook {
+        if FIELDS.into_iter().any(|f| { let (i, n) = self.slot(f); *i >= n }) || self.name.trim().is_empty() {
             return PlayerLook::default();
         }
-        look.name = look.name.chars().take(MAX_NAME).collect();
-        look
+        self.name = self.name.chars().take(MAX_NAME).collect();
+        self
     }
 
     fn slot(&mut self, f: Field) -> (&mut usize, usize) {
