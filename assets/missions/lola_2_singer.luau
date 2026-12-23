@@ -29,7 +29,7 @@ unmark(car)
 stay_in_car("You left Lola's car")
 
 local pickup = kerb(6, 12)
-local candy = spawn_person(pickup.at, pickup.heading, true)
+local candy = spawn_person(pickup.at, pickup.heading, true, "candy")
 mark(candy)
 objective("Pick up Candy")
 if not wait_pick_up(candy, 1.0) then

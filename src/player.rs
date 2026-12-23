@@ -141,7 +141,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(OnEnter(AppState::Play), spawn_player)
             .add_systems(Update, (enter_exit, walk, jack).chain().in_set(Stage::Input))
             .add_systems(Update, player_death.in_set(Stage::Deaths))
-            .add_systems(Update, (ride, animate_walks).in_set(Stage::Effects));
+            .add_systems(Update, (animate_walks, ride).chain().in_set(Stage::Effects));
     }
 }
 
@@ -434,10 +434,23 @@ fn player_death(
     died.write(Died { entity: e, source: None, at });
 }
 
-/// On a motorbike (a vehicle with a rider) you stay visible, sitting on it.
-fn ride(driving: Res<Driving>, cars: Query<&Car>, player: Single<(&mut Transform, &mut Visibility), With<Player>>) {
+/// On a motorbike (a vehicle with a rider) you stay visible, sitting on it: the seated shape
+/// instead of the standing one `animate_walks` just set (which comes back when you get off).
+fn ride(
+    driving: Res<Driving>,
+    cars: Query<&Car>,
+    player: Single<(&mut Transform, &mut Visibility, &mut Mesh3d), With<Player>>,
+    look: Option<Res<crate::character::PlayerLook>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut seated: Local<Option<(f32, Handle<Mesh>)>>,
+) {
     let Some(c) = driving.0.and_then(|e| cars.get(e).ok()).filter(|c| c.rider) else { return };
-    let (mut t, mut vis) = player.into_inner();
+    let (mut t, mut vis, mut mesh) = player.into_inner();
+    let half = look.map_or(shapes::BODY_HALF, |l| crate::character::BODY_HALVES[l.body]);
+    if seated.as_ref().is_none_or(|s| s.0 != half) {
+        *seated = Some((half, meshes.add(shapes::rider(half))));
+    }
+    mesh.0 = seated.as_ref().unwrap().1.clone();
     *vis = Visibility::Inherited;
     *t = sprite::transform(c.pos, c.heading, shapes::CAR_LIFT + shapes::saddle()).with_scale(Vec3::splat(shapes::RIDER_SCALE));
 }

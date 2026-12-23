@@ -4,7 +4,7 @@ use super::*;
 use crate::common::{Armor, Health, Money};
 use crate::defs::Defs;
 use crate::events::Damage;
-use crate::pickups::{MoneyDrop, PickedUp};
+use crate::pickups::{Glow, MoneyDrop, PickedUp};
 use crate::player::{Stamina, StaminaDefs};
 use crate::weapons::WeaponBar;
 
@@ -58,6 +58,13 @@ fn health_armor_guns_and_money() {
     assert!(dropped, "no money by the body");
     let drop = game.all::<MoneyDrop>()[0];
     let (amount, at) = (game.get::<MoneyDrop>(drop).amount, game.get::<MoneyDrop>(drop).pos);
+    // it bobs over a glow that stays on the ground (as every item does)
+    let glow = game.get::<Children>(drop).iter().find(|&c| game.has::<Glow>(c)).expect("a glow under the money");
+    let heights = |g: &Game| (g.get::<Transform>(drop).translation.y, g.get::<Transform>(drop).translation.y + g.get::<Transform>(glow).translation.y);
+    let before = heights(&game);
+    game.frames(10);
+    let after = heights(&game);
+    assert!((after.0 - before.0).abs() > 0.002 && (after.1 - before.1).abs() < 1e-4, "bobbing over its glow: {before:?} -> {after:?}");
     game.place(at);
     game.frames(2);
     assert_eq!(game.res::<Money>().0, amount);

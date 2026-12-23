@@ -8,26 +8,26 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/roadblocks` (after `fix/traffic-issues`): **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
+- `feat/roadblocks`: **police road blocks from 3 stars**: barriers and police cars across the road ahead of you, which you can knock over or push through but which slow you down; gone when the stars drop.
 - `feat/harder-missions` (after `feat/people-get-in` and `fix/map-issues`): **harder missions**: the garage to bring a car to is never on the same block but a good drive away; tighter times and more trouble on the way in Jake's and Lola's missions.
 - `feat/bank-heist` (after `feat/roadblocks` and `feat/harder-missions`): **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. Needs a bank on the map.
-- `feat/hit-missions` (after `feat/harder-missions`): **missions to kill someone**, with armed guards around the target who shoot back.
-- `feat/swimming` (after `fix/traffic-issues` and `fix/look-issues`): **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
+- `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
 
 ## In progress
 
 - The known issues below, all of them, split by files (the list is cleaned up as branches merge):
-  - `fix/sound-issues`: `audio.rs`: screech rule, traffic engines, panning, pausing, menu clicks.
-  - `fix/traffic-issues`: `traffic.rs`, `vehicles.rs`, `car_lights.rs`, `police.rs`, `ambulance.rs`, `alarms.rs`, `parking.rs`, `damage.rs`.
   - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
-  - `fix/look-issues`: textures, 8-bit set, `shapes.rs`, `daynight.rs`, `guidance.rs`, the editor palette.
 
+- `feat/hit-missions`: **missions to kill someone**, with armed guards around the target who shoot back.
 - `feat/big-weapons`: **missile launcher, molotov cocktail and grenades**, hidden in places that are hard to reach (placed on the map after `fix/map-issues`).
 - `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
 - After `fix/map-issues` (same session, which then owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
 
 ## Done
 
+- `fix/traffic-issues`: AI cars indicate before they turn and hold their brake lights on while waiting; police cars that turn up have lights, and drive back to the station when it's over; an officer stands at its desk; ambulances fetch dead officers too; a cop who comes across an alarm still going gives a star; deaths from a car you rammed until it blew up count as yours.
+- `fix/look-issues`: riders sit on their bike; the phone ring is a HUD ring in the arrow's colour, centred on the phone; Shift+N goes an hour back; see-through buildings glow at night; the editor shows only used tiles; darker tyre marks; Candy has her own look, and the people you let out are the ones who got in. 8-bit only for new images: `tools/pixelate.py --new` or `<names>`, never the whole set.
+- `fix/sound-issues`: tyres screech exactly while they lay marks; the 3 nearest AI cars have engines; sounds come from left or right; world sounds hold in a dialog and the pause menu; menus and the character screen click. Not listened to by the agent: `TRAFFIC_VOLUME` and `SIDE` in `audio.rs` are the knobs.
 - `feat/people-get-in`: a taxi fare or Candy walks to the stopped car and gets in (and back to the kerb if you drive off); look kept in `player.json`; Quit warns about unsaved map edits; `garage:lola` = garages at half price; ambulance timer by road (`road_cells`), crash cost shown; `src/kerbs.rs`; headless tests run single-threaded (22.3 to 18.0 G instructions); `release.yml` builds Linux, Windows and macOS.
 - `feat/3d-rest`: every vehicle, people (walking, riding, lying, dead; the player with their own build), map objects and boats are low-poly 3D shapes with their sprites laid over them (`src/shapes.rs`); car lights are lit lamps with light on the road, street lights real spot lights; `cars-3d`, `riders` and `decorations` show them.
 - `feat/3d-cars`: the regular car is a low-poly body with its sprite laid over it from above (`src/shapes.rs`, `"shape": "saloon"` in `vehicles.json`); lights, dents, flames and the taxi sign sit on the body; `cars-3d` screen scenario.
@@ -105,27 +105,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
-- Menus: no click sounds; closing the window (not Quit) doesn't warn about unsaved map edits; nobody has checked that sound stops while paused.
-- A phone's ring looks duller than its arrow and sits a little beside the phone near the edge of the screen.
+- Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
 - Churches: none on the west and east islands (no free plot in the west without removing houses).
-- Brake lights: AI cars standing in a queue show none (no pedal pressed at a standstill), nor does stopping with the gas while rolling backwards.
-- Bike riders use the standing walk frame, not a seated sprite with legs on the footpegs.
-- Lola: Candy has no look of her own; the club and delivery spots are random kerbs (no club building on the map).
+- Lola: the club and delivery spots are random kerbs (no club building on the map).
 - The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
-- Day and night: no key to go back in time; see-through buildings get no window glow; the window-tile list and lamp-head positions are copied tables (update them if the atlas or lamp sprites change); street-light pools don't light cars or people.
-- audio.rs screeches the tyres on its own rule (over 1.2 cells/s sideways); it should use `tracks::marking`, so sharp corners and hard braking screech too. Tyre marks may look faint (width 0.035, opacity 0.75 in tracks.json).
-- Sound: traffic cars have no engine sound; no left/right panning; sound doesn't pause with a dialog.
-- AI cars only blink while steering hard, not before a turn. `parts.track` is unused. Lamp children exist for parked cars too.
-- Police station: no visible officers inside (the desk officer has no sprite); patrol cars don't drive back to it.
-- Ambulances: dead officers are never collected; an ambulance on a job is despawned if the player moves away.
-- Car alarms: a cop arriving while the alarm still flashes doesn't make it count.
-- A car the player crashes into until it burns isn't credited to them (crashes don't go through `Damage`). `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
+- `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - Islands: suburbs are sparse (21 and 19 houses; houses need 3x3 plots), the farms have 2 farmsteads, wide channels show the clear colour instead of water tiles, the ring roads have short jogs.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
 - Taxis: AI taxis don't pick up fares (the user: not important, leave it if it's hard).
-- 8-bit: brick walls lose their brick pattern. Make 8-bit files only for new images (`tools/pixelate.py --new` or `<names>`), never regenerate the whole set.
-- No check left for: a free parking bay existing, pickups bobbing and glowing, the HUD weapon-bar textures themselves.
-- Police switching `CarAi` on and off with the wanted level has no test.
-- The editor tile palette shows 256 slots, mostly empty magenta.
-- 8-bit beige gravel looks grey-green (no beige in the palette).
-- `find_bay` scans every bay on the map; `run_over` and the officer loop are still full scans (not hot spots yet).

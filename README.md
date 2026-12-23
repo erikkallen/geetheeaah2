@@ -33,8 +33,9 @@ F5 switches between the map you're editing and playing it.
   come for the dead. Only the area around you is simulated, so a bigger map costs no more.
 - **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
   patrol to look around). They only find you by sight, so get out of view (or outrun them in a
-  fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm.
-  Patrols set out from the police station; BUSTED, you're let go outside it, and its desk takes
+  fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm,
+  a crime if a cop comes across it.
+  Patrols set out from the police station and return there when it's over; BUSTED, you're let go outside it, and its desk takes
   $500 to drop a star (but the officer there sees you walk in).
 - **Missions:** Jake and Lola each ring their own phone, with an arrow in their colour; missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
@@ -48,7 +49,8 @@ F5 switches between the map you're editing and playing it.
 - **A HUD** with your name, health, armour, stamina, money, wanted stars, the weapon bar, the
   mission objective and an arrow to your target.
 - **Sound:** engines, tyres, sirens, alarms, shots, crashes, footsteps and the phone, all generated
-  by `tools/gen_sounds.py`, quieter with distance.
+  by `tools/gen_sounds.py`: quieter with distance, from the side they are on; tyres screech in
+  sharp corners and under hard braking, and passing traffic can be heard.
 - **An 8-bit look** (F8) for every texture.
 
 ![The islands, from above](docs/map.png)
@@ -106,7 +108,7 @@ Play mode:
 | C | | start or stop taxi duty (in a taxi) or an ambulance shift (in an ambulance) |
 | Q | | horn |
 | H | close a hint | close a hint |
-| N | skip an hour | skip an hour |
+| N, Shift+N | an hour ahead, an hour back | an hour ahead, an hour back |
 | M, - / = | mute, volume down / up | mute, volume down / up |
 
 Let go of the steering on a road and the car lines up with it again by itself.
@@ -135,7 +137,7 @@ Editor:
 | G | change the surface of the block under the mouse (ground, road, crossing, water) |
 | X | textures on / off |
 | F8 | normal / 8-bit look |
-| N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
+| N, Shift+N, time slider in the panel | time of day (dawn, noon, dusk, midnight buttons; ▶ runs the clock) |
 | left / right click | use the tool / remove or pick |
 
 The map is saved to and loaded from `assets/map.ron` with the buttons in the editor panel. Quitting with unsaved edits warns you first.

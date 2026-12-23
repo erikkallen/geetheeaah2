@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::common::{Dead, Health, Pedestrian, Wanted, Weapon, forward};
-use crate::damage::Wreck;
+use crate::damage::{HurtBy, Wreck};
 use crate::events::{Crime, CrimeKind, Damage, ShotFired};
 use crate::pedestrians::Panic;
 use crate::weapons::FIRE_KEY;
@@ -104,7 +104,7 @@ fn shooting_kills_a_pedestrian_and_wrecks_a_car() {
 }
 
 /// `Died::source` says who did it: the player for a run-over with their car and for the blast
-/// of a car they shot; someone else's car is to blame itself.
+/// of a car they shot or crashed into; someone else's car is to blame itself.
 #[test]
 fn a_death_names_the_killer() {
     use crate::events::Died;
@@ -114,9 +114,15 @@ fn a_death_names_the_killer() {
     let mine = game.car("car_red", Vec3::new(3.5, 1.0, 3.5), 0.0, true);
     let theirs = game.car("car_red", Vec3::new(3.5, 1.0, 8.5), 0.0, true);
     let target = game.car("car_red", Vec3::new(15.5, 1.0, 15.5), 0.0, true);
-    let [run_over, by_ai, blown_up] = [(10.5, 3.5), (10.5, 8.5), (15.5, 14.7)].map(|(x, z)| game.pedestrian(Vec3::new(x, 1.0, z)));
+    // one crash short of burning, with the player's car about to hit it
+    let rammed = game.car("car_red", Vec3::new(3.5, 1.0, 2.6), 0.0, true);
+    let [run_over, by_ai, blown_up, by_rammed] = [(10.5, 3.5), (10.5, 8.5), (15.5, 14.7), (4.2, 2.6)].map(|(x, z)| game.pedestrian(Vec3::new(x, 1.0, z)));
     game.drive(Some(mine));
     game.frame();
+    game.get_mut::<crate::common::Car>(mine).vel = Vec2::new(0.0, -2.5);
+    assert!(game.until(1.0, |g| g.has::<HurtBy>(rammed)), "no crash");
+    // (its own crash count: checks in damage.rs)
+    game.get_mut::<Health>(rammed).hp = 0.0;
     game.world().write_message(Damage { target: run_over, amount: 1000.0, source: Some(mine) });
     game.world().write_message(Damage { target: by_ai, amount: 1000.0, source: Some(theirs) });
     game.world().write_message(Damage { target, amount: 10_000.0, source: Some(p) });
@@ -125,4 +131,5 @@ fn a_death_names_the_killer() {
     assert_eq!(by(run_over), Some(Some(p)));
     assert_eq!(by(by_ai), Some(Some(theirs)));
     assert_eq!(by(blown_up), Some(Some(p)));
+    assert_eq!(by(by_rammed), Some(Some(p)), "the blast of a car the player crashed into");
 }
