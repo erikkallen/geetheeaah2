@@ -29,6 +29,7 @@ mod taxis;
 mod tracks;
 mod traffic;
 mod police;
+mod roadblocks;
 mod vehicles;
 mod violence;
 

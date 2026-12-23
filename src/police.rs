@@ -41,6 +41,7 @@ use crate::editor::MapRes;
 use crate::events::{Busted, Crime, CrimeKind, Damage, Died, ShotFired};
 use crate::map::{CarSpawn, Map, Surface, raycast};
 use crate::pedestrians::{Down, Panic};
+use crate::roadblocks::{BlockCar, RoadBlocks, StandBy};
 use crate::schedule::Stage;
 use crate::shapes::{self, Lying, PERSON_LIFT};
 use crate::sprite;
@@ -197,7 +198,7 @@ impl Police {
 
 /// What the police know, and the timers behind the wanted level and getting busted.
 #[derive(Resource, Default)]
-struct Heat {
+pub(crate) struct Heat {
     /// Seconds since a cop last saw you (or a crime of yours was reported), towards the next drop.
     unseen: f32,
     /// Where you were last seen (or a crime was reported), and your velocity then (cells/s).
@@ -386,6 +387,11 @@ impl Heat {
         new
     }
 
+    /// Seconds since a cop last saw you.
+    pub(crate) fn unseen(&self) -> f32 {
+        self.unseen
+    }
+
     /// Where to look first having lost you: on from where you were seen, the way you were going.
     fn guess(&self) -> Option<Vec3> {
         self.known.map(|(at, v)| at + Vec3::new(v.x, 0.0, v.y) * GUESS_SECS)
@@ -571,12 +577,12 @@ fn dispatch(
     wanted: Res<Wanted>,
     settings: Res<crate::common::SpawnSettings>,
     // (a pair: a system takes at most 16 parameters)
-    (mut heat, investigate, area): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>),
+    (mut heat, investigate, area, blocks): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>, Option<Res<RoadBlocks>>),
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
     player: Single<&Player>,
     cars: Query<&Car>,
-    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Option<&mut CarAi>, Has<Driver>, Has<crate::sim_area::Frozen>)>,
+    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Option<&mut CarAi>, Has<Driver>, Has<crate::sim_area::Frozen>, Has<BlockCar>)>,
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
@@ -589,14 +595,14 @@ fn dispatch(
     let nearest = scene.filter(|_| !police.iter().any(|q| q.2.investigating)).and_then(|s| {
         police
             .iter()
-            .filter(|(_, c, p, wreck, sinking, _, manned, _)| *manned && !p.out && !wreck && !sinking && c.pos.xz().distance(s) < investigate.notice)
+            .filter(|(_, c, p, wreck, sinking, _, manned, ..)| *manned && !p.out && !wreck && !sinking && c.pos.xz().distance(s) < investigate.notice)
             .min_by(|a, b| a.1.pos.xz().distance(s).total_cmp(&b.1.pos.xz().distance(s)))
             .map(|q| q.0)
     });
     // the way to the station, worked out when a car needs it
     let mut way_home: Option<Option<Destination>> = None;
     let mut active = 0;
-    for (e, c, mut p, wreck, sinking, ai, manned, frozen) in &mut police {
+    for (e, c, mut p, wreck, sinking, ai, manned, frozen, block) in &mut police {
         p.investigating = scene.is_some() && (p.investigating || nearest == Some(e));
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
         p.lost |= officers.iter().any(|(o, dead)| o.car == e && dead);
@@ -619,7 +625,8 @@ fn dispatch(
         // a patrol left out of the simulation area (sim_area.rs) is gone too: new ones come near
         if (dist.min(c.pos.xz().distance(known)) > DESPAWN_FAR || frozen) && !crew_on_foot {
             commands.entity(e).despawn();
-        } else if wreck || sinking {
+        } else if wreck || sinking || block {
+            // (road blocks come on top of the chase)
         } else if active >= needed && !p.out && dist > SPAWN_NEAR {
             // one too many now the level dropped: gone while out of view
             commands.entity(e).despawn();
@@ -649,7 +656,8 @@ fn dispatch(
     }
     heat.spawn_in = SPAWN_EVERY;
     let def = &defs.vehicles["police"];
-    let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0);
+    // (and not from beyond a road block: they would drive through it before you get there)
+    let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0) && blocks.as_ref().is_none_or(|b| b.this_side(s.xz(), at));
     // from the road in front of the police station, while it's simulated and near enough to stay
     let from_station = station_road(&map.map).and_then(|road| {
         spawn_spots(&map.map, road.xz(), 0.0..=1.0, def.handling.height, def.handling.step).into_iter().find(|s| {
@@ -822,8 +830,8 @@ fn officer(looks: &OfficerLooks, pos: Vec3, heading: f32, car: Entity, shoot_in:
     )
 }
 
-/// For scenarios: an officer on foot at `pos`, out of police car `car` (which then waits for them).
-#[cfg(test)]
+/// An officer on foot at `pos`, out of police car `car` (which then waits for them): at a road
+/// block (roadblocks.rs), and in tests.
 pub fn spawn_officer(commands: &mut Commands, pos: Vec3, heading: f32, car: Entity) -> Entity {
     let e = commands.spawn_empty().id();
     commands.queue(move |world: &mut World| {
@@ -864,7 +872,7 @@ fn officers_on_foot(
     player: Single<(Entity, &Player)>,
     cars: Query<&Car>,
     homes: Query<&Car, (With<Police>, Without<Wreck>)>,
-    mut officers: Query<(Entity, &mut Officer, &mut Pedestrian, &mut Transform, &mut Mesh3d), (Without<Dead>, Without<Down>)>,
+    mut officers: Query<(Entity, &mut Officer, &mut Pedestrian, &mut Transform, &mut Mesh3d), (Without<Dead>, Without<Down>, Without<StandBy>)>,
 ) {
     let dt = time.delta_secs();
     let map = &map.map;

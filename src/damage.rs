@@ -396,7 +396,9 @@ pub struct KnockedOver(pub Vec<(usize, f32)>);
 
 /// A knocked-over object flying off and sliding to a stop, lying on its side.
 #[derive(Component)]
-struct Debris {
+pub struct Debris {
+    /// Which map object it was (roadblocks.rs clears its barriers away).
+    pub object: usize,
     pos: Vec3,
     vel: Vec2,
     angle: f32,
@@ -449,7 +451,7 @@ fn knock_over(
         let vel = k.vel * DEBRIS_SPEED + Vec2::new(rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
         commands.spawn((
             InPlay,
-            Debris { pos, vel, angle: o.angle, spin: rng.range(-12.0, 12.0), lift },
+            Debris { object: k.object, pos, vel, angle: o.angle, spin: rng.range(-12.0, 12.0), lift },
             Mesh3d(meshes.add(crate::shapes::object(&o.sprite, o.size, lift))),
             MeshMaterial3d(materials.add(sprite::material(tex))),
             sprite::transform(pos, o.angle, lift),

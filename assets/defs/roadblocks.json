@@ -1,0 +1,27 @@
+{
+  "objects": {
+    "roadblock_barrier": {
+      "sprite": "roadblock_barrier",
+      "size": 0.25,
+      "radius": 0.08,
+      "knock": ""
+    }
+  },
+  "roadblocks": {
+    "stars": 3,
+    "more_stars": 4,
+    "most": [1, 2],
+    "every": [30, 18],
+    "first": 5,
+    "lost": 5,
+    "min_speed": 0.6,
+    "ahead": [12, 18],
+    "unseen": 12,
+    "far": 22,
+    "secs": 60,
+    "wake": 6,
+    "keep": 0.6,
+    "keep_min": 0.3,
+    "damage": 6
+  }
+}
