@@ -65,11 +65,13 @@ fn decoration_problems(
             (z0..=z1).flat_map(move |z| by_cell.get(&(x, z)).into_iter().flatten().copied())
         })
     };
-    let mut local = map.clone();
+    // the blocks; the objects and bays near a decoration are filled in below
+    let mut local = Map {
+        blocks: map.blocks.clone(),
+        ..default()
+    };
     // the floor of each cell without objects (street level is flat: one look per cell)
-    let mut bare = map.clone();
-    bare.objects.clear();
-    bare.objects_changed();
+    let bare = local.clone();
     let cells: std::cell::RefCell<HashMap<(i32, i32), Option<Option<(f32, Surface)>>>> =
         Default::default();
     for (i, o) in map.objects.iter().enumerate().filter(|(_, o)| deco(o)) {
@@ -173,11 +175,10 @@ fn decoration_problems(
                         let p =
                             origin + Vec2::new((k % N) as f32 + 0.5, (k / N) as f32 + 0.5) * 0.1;
                         let p3 = Vec3::new(p.x, at.y, p.y);
-                        person_outline().iter().all(|&d| floor(p + d).is_some())
-                            && floor(p).is_some_and(|(y, s)| {
-                                (y - p3.y).abs() < 0.1 && s == Surface::Ground
-                            })
-                            && bay_at(local, p).is_none()
+                        floor(p).is_some_and(|(y, s)| {
+                            (y - p3.y).abs() < 0.1 && s == Surface::Ground
+                        }) && bay_at(local, p).is_none()
+                            && person_outline().iter().all(|&d| floor(p + d).is_some())
                     })
                     .collect();
                 let (mut seen, mut count) = (vec![false; N * N], 0);
@@ -474,13 +475,14 @@ fn road_tiles(map: &Map) -> Vec<(IVec3, u8, u8)> {
 }
 
 /// Every road is continuous: each way a road tile is drawn going leads onto another road cell
-/// (no sidewalk, grass or sand between two pieces of a road). One test with the next two: each
+/// (no sidewalk, grass or sand between two pieces of a road). One test with the next two and the bridges: each
 /// test on its own loads the map again (tools/test-times.sh).
 #[test]
 fn road_tiles_fit_together() {
     roads_are_continuous();
     junctions_are_complete();
     crossings_sit_on_straight_roads_turned_to_match();
+    bridges_have_railings_that_block();
 }
 
 fn roads_are_continuous() {
@@ -753,7 +755,6 @@ fn each_island_has_its_parts() {
 /// Bridges have railings that block: along both sides of every road cell with water either side,
 /// nobody gets from the road to the water (posts across every way straight out), and the lanes
 /// stay clear.
-#[test]
 fn bridges_have_railings_that_block() {
     use crate::map::Dir;
     let map = &*MAP;
