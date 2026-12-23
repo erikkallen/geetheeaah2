@@ -439,7 +439,7 @@ fn ride(driving: Res<Driving>, cars: Query<&Car>, player: Single<(&mut Transform
     let (mut t, mut vis) = player.into_inner();
     *vis = Visibility::Inherited;
     // a bit smaller than walking, so the bike shows around them
-    *t = sprite::transform(c.pos, c.heading, 0.06).with_scale(Vec3::splat(0.8));
+    *t = sprite::transform(c.pos, c.heading, crate::shapes::CAR_LIFT + crate::shapes::Shape::Motorbike.roof() + 0.005).with_scale(Vec3::splat(0.8));
 }
 
 /// Walk-cycle frames for everyone walking (player and pedestrians).

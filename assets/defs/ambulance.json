@@ -2,7 +2,7 @@
   "vehicles": {
     "ambulance": {
       "extends": "car",
-      "shape": "flat",
+      "shape": "van",
       "sprites": ["ambulance"],
       "size": [0.28125, 0.5625],
       "hitbox": [0.26, 0.54],

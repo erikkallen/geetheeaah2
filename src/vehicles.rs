@@ -140,9 +140,10 @@ fn seat_riders(
                     let mats = names.map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png"))))).collect();
                     (meshes.add(sprite::quad(32.0 * sprite::PX, 32.0 * sprite::PX, 0.0, 0.25)), mats)
                 });
+                let c_top = crate::shapes::Shape::Motorbike.roof() + 0.005;
                 let n = mats.len() - 1;
                 let look = if police { n } else { e.index_u32() as usize % n };
-                let seat = Transform::from_xyz(0.0, 0.02, -0.03).with_scale(Vec3::splat(0.8));
+                let seat = Transform::from_xyz(0.0, c_top, -0.03).with_scale(Vec3::splat(0.8));
                 let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats[look].clone()), seat, ChildOf(e))).id();
                 commands.entity(e).insert(Rider(child));
             }

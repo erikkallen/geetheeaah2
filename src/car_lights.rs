@@ -134,14 +134,14 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
             let mesh = match assets.meshes.get(&key) {
                 Some(m) => m.clone(),
                 None => {
-                    let m = world.resource_mut::<Assets<Mesh>>().add(if lamp == Lamp::Brake { halos(&points, def.size, glow) } else { glows(&points, def.size, glow) });
+                    let heights = def.shape.lamp_heights(def.size, &points);
+                    let m = world.resource_mut::<Assets<Mesh>>().add(if lamp == Lamp::Brake { halos(&points, &heights, def.size, glow) } else { glows(&points, &heights, def.size, glow) });
                     assets.meshes.insert(key, m.clone());
                     m
                 }
             };
             let material = assets.materials[material(lamp, false)].clone();
-            let on = if matches!(lamp, Lamp::Roof(_)) { def.shape.roof() } else { def.shape.deck() };
-            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, on + LIFT, 0.0), Visibility::Hidden, NotShadowCaster, ChildOf(car)));
+            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, LIFT, 0.0), Visibility::Hidden, NotShadowCaster, ChildOf(car)));
         }
     });
     world.entity_mut(car).insert(Lamps::default());
@@ -160,19 +160,20 @@ fn material(lamp: Lamp, alt: bool) -> &'static str {
     }
 }
 
-/// One mesh of round glows (`size` sprite px across) at `points` of a sprite (see `Parts`), in
+/// One mesh of round glows (`size` sprite px across) at `points` of a sprite (see `Parts`),
+/// each at its height, in
 /// the car's space (front is -z, as `sprite::quad`).
-fn glows(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
+fn glows(points: &[[f32; 2]], heights: &[f32], car: [f32; 2], size: Vec2) -> Mesh {
     let r = size / 256.0;
     let mut pos = Vec::new();
     let mut idx = Vec::new();
-    for &p in points {
+    for (&p, &h) in points.iter().zip(heights) {
         let o = Parts::offset(p, car);
         let b = pos.len() as u32;
-        pos.push([o.x, 0.0, -o.y]);
+        pos.push([o.x, h, -o.y]);
         for k in 0..SIDES {
             let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-            pos.push([o.x + r.x * a.cos(), 0.0, -o.y + r.y * a.sin()]);
+            pos.push([o.x + r.x * a.cos(), h, -o.y + r.y * a.sin()]);
             idx.extend([b, b + 1 + k, b + 1 + (k + 1) % SIDES]);
         }
     }
@@ -184,10 +185,10 @@ fn glows(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
 }
 
 /// One mesh of soft halos (`size` sprite px across, `BRAKE_RINGS`), otherwise as `glows`.
-fn halos(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
+fn halos(points: &[[f32; 2]], heights: &[f32], car: [f32; 2], size: Vec2) -> Mesh {
     let r = size / 256.0;
     let (mut pos, mut colour, mut idx) = (Vec::new(), Vec::new(), Vec::new());
-    for &p in points {
+    for (&p, &h) in points.iter().zip(heights) {
         let o = Parts::offset(p, car);
         let b = pos.len() as u32;
         for (ring, (part, c)) in BRAKE_RINGS.into_iter().enumerate() {
@@ -195,7 +196,7 @@ fn halos(points: &[[f32; 2]], car: [f32; 2], size: Vec2) -> Mesh {
             for k in 0..SIDES {
                 let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
                 // above the tail lights' glow
-                pos.push([o.x + part * r.x * a.cos(), LIFT, -o.y + part * r.y * a.sin()]);
+                pos.push([o.x + part * r.x * a.cos(), h + LIFT, -o.y + part * r.y * a.sin()]);
                 colour.push(c);
                 if ring > 0 {
                     let n = (k + 1) % SIDES;

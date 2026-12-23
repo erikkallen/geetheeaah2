@@ -32,8 +32,8 @@ The code is split so features can be built in parallel without editing each othe
 
 Update this list when you start or finish something; one owner per file.
 
-- the rest in 3D (session "3D sprites for top-down game"): `shapes.rs`, `vehicles.rs`, `car_lights.rs`, `damage.rs`, `taxis.rs`, `police.rs`, `ambulance.rs`, `pedestrians.rs`, `character.rs`.
-- (nobody): `map.rs`, `editor.rs`, `world.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `pickups.rs`, `weapons.rs`, `melee.rs`, `hud.rs`, `menu.rs`, `missions.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
+- the rest in 3D (session "3D sprites for top-down game"): `shapes.rs`, `vehicles.rs`, `car_lights.rs`, `damage.rs`, `taxis.rs`, `police.rs`, `ambulance.rs`, `pedestrians.rs`, `character.rs`, `player.rs`, `common.rs`, `melee.rs`, `missions.rs`, `pickups.rs`, `editor.rs`, `world.rs`, `daynight.rs`.
+- (nobody): `map.rs`, `camera.rs`, `graphics.rs`, `garage.rs`, `weapons.rs`, `hud.rs`, `menu.rs`, `dialog.rs`, `guidance.rs`, `grid.rs`.
 - Shared files (`main.rs`, `common.rs`, `events.rs`, `schedule.rs`, `defs.rs`, `tools/gen_textures.py`): small additions by anyone, per the rules above.
 
 ## Branches and checks

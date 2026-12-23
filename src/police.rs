@@ -631,9 +631,9 @@ fn dispatch(
     // ponytail: same bundle as vehicles::spawn_cars; share a helper once traffic settles
     let mut car = commands.spawn((
         InPlay,
-        Mesh3d(meshes.add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0))),
+        Mesh3d(meshes.add(def.shape.mesh(def.size))),
         MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", def.sprites[0]))))),
-        sprite::transform(pos, heading, 0.04),
+        sprite::transform(pos, heading, crate::shapes::CAR_LIFT),
         Car { pos, heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling, rider: def.rider, impact: 0.0 },
         Health::new(def.damage.health),
         VehicleDamage::new(&def),

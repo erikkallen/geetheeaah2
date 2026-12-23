@@ -72,7 +72,7 @@ const SCENARIOS: [&str; 17] = [
     // pairs of cars rolling along, the left one coasting and the right one braking, from the
     // driving camera: at noon (target/scenario-brake-lights-noon.png), then at 22:00 (screenshot)
     "brake-lights",
-    // every regular car in 3D, the player's in the middle, and one dented, one on fire and one
+    // every kind of vehicle and regular car in 3D, one dented, one on fire and three
     // burnt out, from the height of a car standing still (screenshot)
     "cars-3d",
 ];
@@ -578,26 +578,30 @@ fn cars_3d(
     mut cars: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
     mut row: Local<Vec<Entity>>,
 ) {
-    const SPRITES: [&str; 11] = ["car_blue", "car_yellow", "car_white", "car_black", "car_red", "car_pink", "car_teal", "car_wagon", "car_white", "car_yellow", "car_red"];
+    const SPRITES: [&str; 18] = [
+        "car_blue", "car_yellow", "police_car", "car_sport", "car_old", "truck_cargo", "ambulance", "motorbike_red", // straight
+        "car_sport_yellow", "police_car", "car_wagon", "car_old_cream", "truck_blue", "car_white", "car_yellow", // turned; the last two hurt
+        "car_red", "truck_blue", "motorbike", // burnt out
+    ];
     if row.is_empty() {
         for (i, sprite) in SPRITES.iter().enumerate() {
-            // the burnt out one off to the side: it blows up
-            let pos = if i == 10 { Vec3::new(18.6, 1.0, 17.5) } else { Vec3::new(13.6 + (i % 5) as f32 * 0.8, 1.0, 16.5 + (i / 5) as f32) };
-            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 5 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: false };
+            // the burnt out ones off to the side: they blow up
+            let pos = if i >= 15 { Vec3::new(12.8 + (i - 15) as f32 * 1.9, 1.0, 19.3) } else { Vec3::new(12.8 + (i % 8) as f32 * 0.8, 1.0, 16.5 + (i / 8) as f32 * 1.1) };
+            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 8 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: *sprite == "motorbike_red" };
             row.push(crate::vehicles::spawn_car(&mut commands, spawn));
         }
-        driving.0 = Some(row[7]);
+        driving.0 = Some(row[10]);
         return;
     }
     let clock = scenario.clock(&time);
-    for (i, hp) in [(8, 50.0), (9, 24.0), (10, 0.0)] {
+    for (i, hp) in [(13, 50.0), (14, 24.0), (15, 0.0), (16, 0.0), (17, 0.0)] {
         if let Ok((mut h, false)) = cars.get_mut(row[i]) {
             h.hp = hp;
         }
     }
-    let loaded = SPRITES.iter().chain(&["wreck_car", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
         && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
-    let wrecked = cars.get(row[10]).is_ok_and(|(_, w)| w);
+    let wrecked = row[15..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
     // the camera is down and the explosion over
     if (loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1) || clock > SETTLE {
         scenario.finish(&time, loaded && wrecked, format!("textures loaded {loaded}, wreck {wrecked}"));

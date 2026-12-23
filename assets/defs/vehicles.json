@@ -47,7 +47,7 @@
     },
     "sports": {
       "extends": "car",
-      "shape": "flat",
+      "shape": "sports",
       "sprites": ["car_sport", "car_sport_yellow", "car_sport_white", "car_sport_teal"],
       "parts": {
         "headlights": [[8, 4], [24, 4]],
@@ -67,7 +67,7 @@
     },
     "old": {
       "extends": "car",
-      "shape": "flat",
+      "shape": "old",
       "sprites": ["car_old", "car_old_cream", "car_old_lilac"],
       "parts": {
         "headlights": [[9, 6], [23, 6]],
@@ -87,7 +87,7 @@
     },
     "truck": {
       "extends": "car",
-      "shape": "flat",
+      "shape": "truck",
       "sprites": ["truck_cargo", "truck_blue"],
       "size": [0.3125, 0.75],
       "hitbox": [0.29, 0.72],
@@ -112,7 +112,7 @@
     },
     "motorbike": {
       "extends": "car",
-      "shape": "flat",
+      "shape": "motorbike",
       "sprites": ["motorbike", "motorbike_red"],
       "size": [0.125, 0.3125],
       "hitbox": [0.1, 0.3],
