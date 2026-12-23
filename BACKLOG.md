@@ -15,7 +15,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/brake-lights`: **Visible brake lights**: they exist (`car_lights.rs`, from `feat/car-anatomy`) but don't come across in play. First find out why with a screenshot, by day and at night (size, colour, too little difference from the night tail lights?), then make braking clearly readable. The handbrake doesn't light them at all now (`vehicles.rs` only counts the foot brake); it should.
 - `feat/mission-phones`: **Each mission rings its own phone**: now every phone on the map rings for any waiting mission. A mission script names the phone booth(s) it rings at; only those ring and can be answered. Update `docs/missions.md`; a test that a phone named by a mission exists on the map.
 - `feat/mission-phones`: **A colour per mission giver**: Jake, Lola and later people each get their own colour, set in one place, used for their ringing phone, arrow and name in the dialog. Easy to tell apart, also in the 8-bit look.
 - `feat/mission-phones`: **Arrows to the phones** (after "Each mission rings its own phone" and "A colour per mission giver"): an arrow to each phone that has a mission waiting, in its giver's colour, so with several waiting you can choose. Now there is one yellow arrow to the nearest phone, and chains take turns; let every chain with a mission waiting ring at once.
@@ -25,6 +24,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/brake-lights`: brake lights are a big soft red glow with a white-hot middle, clear by day and night; the handbrake lights them too; they stay on 0.25 s after braking so an AI driver's dab shows; `brake-lights` screen scenario.
 - `feat/rotating-pickups`: every pickup (map items, pills, dropped money) turns clockwise, about 4 s a turn (`TURN_SPEED` in `pickups.rs`), on top of the bob and glow; the map keeps its angle, but the editor no longer shows it.
 - `fix/car-feel`: AI motorbikes show their rider (a pedestrian look; police an officer); crashes count from 1.0 cells/s (was 0.5), small flame at 4-5 hits, big flame and boom at 8 (was 6), police rams from 1.5; quicker and tighter steering (car steer_speed 8 -> 12, max_steer 0.466 -> 0.52; 0.5 s at top speed turns 55 degrees instead of 47).
 - `feat/more-missions`: Lola of the Pink Flamingo, a second chain that takes turns with Jake's on the phone: (1) steal her ex's one white sports car, (2) drive her singer Candy to the club, (3) deliver four packages to marked people, (4) steal Big Sal's ice-cream truck and sell from it; new Lua functions `wait_enter`, `wait_hand_over`, `mark`/`unmark`; a "marked job" hint.
@@ -95,6 +95,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Brake lights: AI cars standing in a queue show none (no pedal pressed at a standstill), nor does stopping with the gas while rolling backwards.
 - Bike riders use the standing walk frame, not a seated sprite with legs on the footpegs.
 - Lola: nothing reads the `garage:lola` unlock yet; delivery recipients wave like taxi fares; Candy has no look of her own; the club and delivery spots are random kerbs (no club building on the map).
 - The city has 15 dead-end road stubs (with room to turn); joining them into loops would change the city layout.
