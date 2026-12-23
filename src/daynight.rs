@@ -6,8 +6,8 @@
 //! - Windows: an emissive mask over the tile atlas, made from `tiles.png` when it loads (the
 //!   window-glass pixels of the wall tiles), so the map's one material lights them without a
 //!   second set of tiles. The 8-bit look keeps the same window places, so the mask fits it too.
-//! - Street lights: a glow on each lamp head and a pool of light on the ground under it, one
-//!   shared mesh per lamp kind and one additive material, so they batch.
+//! - Street lights: a real light under each lamp head, shining down on the road and whatever
+//!   passes under it (no shadows, short range: cheap), and a soft glow on the head itself.
 //!
 //! `TIME_KEY` jumps an hour ahead; the editor panel sets the time and runs or stops the clock
 //! there (`EditorClock`); one `TimeOfDay` for both, so the time carries over with F5. `TIME_OF_DAY=22` (hours) starts at another time, e.g. for
@@ -20,6 +20,7 @@ use crate::map::{ATLAS_TILE_PX, ATLAS_TILES};
 use crate::AppState;
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -315,10 +316,13 @@ pub struct StreetGlow;
 /// tools/textures/props.py.
 // ponytail: a table here; lamp places in objects.json once more objects light up
 const LAMPS: [(&str, &[[f32; 2]]); 2] = [("street_light", &[[64.0, 28.0]]), ("street_light_double", &[[24.0, 64.0], [104.0, 64.0]])];
-/// Radius of the pool of light on the ground, and of the glow at the head, in cells.
-const POOL: f32 = 0.55;
-const HEAD: f32 = 0.07;
+/// Radius of the glow at the head, in cells.
+const HEAD: f32 = 0.11;
 const SIDES: u32 = 16;
+/// The light: lumens, how far it reaches (cells), and its cone's half angles: full and nothing.
+const LUMENS: f32 = 26000.0;
+const REACH: f32 = 2.6;
+const CONE: [f32; 2] = [0.35, 1.25];
 
 /// Glows at every street light, respawned with the map's objects; shown at night.
 #[allow(clippy::too_many_arguments)]
@@ -352,25 +356,35 @@ fn street_lights(
         let Some((_, heads)) = LAMPS.iter().find(|(s, _)| *s == o.sprite) else { continue };
         let key = (o.sprite.clone(), [o.size[0].to_bits(), o.size[1].to_bits(), o.lift.to_bits()]);
         let mesh = shapes.entry(key).or_insert_with(|| meshes.add(lamp_mesh(heads, o.size, o.lift))).clone();
-        commands.spawn((StreetGlow, Mesh3d(mesh), MeshMaterial3d(material.clone()), crate::sprite::transform(Vec3::from(o.pos), o.angle, 0.0), vis));
+        let lights = heads.iter().map(|&[px, py]| {
+            let at = Vec3::new((px / 128.0 - 0.5) * o.size[0], o.lift - 0.03, (py / 128.0 - 0.5) * o.size[1]);
+            let light = SpotLight { color: Color::srgb(1.0, 0.8, 0.5), intensity: LUMENS, range: REACH, inner_angle: CONE[0], outer_angle: CONE[1], ..default() };
+            (light, Transform::from_translation(at).looking_to(Vec3::NEG_Y, Vec3::NEG_Z))
+        });
+        let lights: Vec<_> = lights.collect();
+        commands
+            .spawn((StreetGlow, Mesh3d(mesh), MeshMaterial3d(material.clone()), NotShadowCaster, crate::sprite::transform(Vec3::from(o.pos), o.angle, 0.0), vis))
+            .with_children(|glow| lights.into_iter().for_each(|l| { glow.spawn(l); }));
     }
 }
 
-/// Pools on the ground and glows at the heads (`heads` in sprite pixels of a sprite `size`
-/// cells big, drawn `lift` up), in the object's space; vertex colours fade to black at the rim.
+/// Soft glows at the heads (`heads` in sprite pixels of a sprite `size` cells big, drawn
+/// `lift` up), in the object's space; vertex colours fade to black at the rim.
 fn lamp_mesh(heads: &[[f32; 2]], size: [f32; 2], lift: f32) -> Mesh {
+    const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.35, 0.55), (0.65, 0.16), (1.0, 0.0)];
     let (mut pos, mut colour, mut idx) = (Vec::new(), Vec::new(), Vec::new());
     for &[px, py] in heads {
         let (x, z) = ((px / 128.0 - 0.5) * size[0], (py / 128.0 - 0.5) * size[1]);
-        for (y, r, centre) in [(0.012, POOL, [0.45, 0.36, 0.18, 1.0]), (lift + 0.03, HEAD, [1.0, 0.95, 0.75, 1.0])] {
+        for (ring, (part, s)) in RINGS.into_iter().enumerate() {
             let b = pos.len() as u32;
-            pos.push([x, y, z]);
-            colour.push(centre);
             for k in 0..SIDES {
-                let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-                pos.push([x + r * a.cos(), y, z + r * a.sin()]);
-                colour.push([0.0, 0.0, 0.0, 1.0]);
-                idx.extend([b, b + 1 + k, b + 1 + (k + 1) % SIDES]);
+                let (sin, cos) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                pos.push([x + part * HEAD * cos, lift + 0.03, z + part * HEAD * sin]);
+                colour.push([s, 0.9 * s, 0.65 * s, 1.0]);
+                if ring > 0 {
+                    let n = (k + 1) % SIDES;
+                    idx.extend([b - SIDES + k, b + k, b + n, b - SIDES + k, b + n, b - SIDES + n]);
+                }
             }
         }
     }
