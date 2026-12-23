@@ -141,7 +141,7 @@ fn arrow(
     let (mut node, mut turn, mut image, mut vis) = arrow.into_inner();
     let (mut label, mut label_node, mut label_vis) = label.into_inner();
     let (cam, at) = *camera;
-    let Some(p) = guidance.target.and_then(|t| cam.world_to_viewport(at, t).ok()) else {
+    let Some(p) = guidance.target.or(guidance.calls.first().map(|c| c.at)).and_then(|t| cam.world_to_viewport(at, t).ok()) else {
         *vis = Visibility::Hidden;
         *label_vis = Visibility::Hidden;
         return;
@@ -149,8 +149,9 @@ fn arrow(
     let (corner, angle) = arrow_spot(window.size(), p);
     (node.left, node.top) = (px(corner.x), px(corner.y));
     turn.rotation = Rot2::radians(angle);
-    image.color = if guidance.phone { PHONE_COLOR } else { TARGET_COLOR };
-    label.0 = if guidance.phone { "phone".into() } else { String::new() };
+    let phone = guidance.target.is_none();
+    image.color = if phone { PHONE_COLOR } else { TARGET_COLOR };
+    label.0 = if phone { "phone".into() } else { String::new() };
     // under the arrow, or over it when that's the screen's bottom edge
     let below = if corner.y + ARROW + 20.0 < window.height() { ARROW } else { -18.0 };
     (label_node.left, label_node.top) = (px(corner.x - 2.0), px(corner.y + below));

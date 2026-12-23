@@ -1,5 +1,6 @@
 -- A ride for Lola's singer: get in Lola's own pink car (marked), pick Candy up and drive her to
 -- the club. Getting out, wrecking the car or Candy dying fails it; every crash costs seconds.
+rings_at("west side")
 
 local function kerb(min, max)
     while true do

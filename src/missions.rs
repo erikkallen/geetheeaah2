@@ -2,10 +2,12 @@
 //! mission n of a chain (`jake_1_intro`, `jake_2_cars`...), played in order; any other script is
 //! a side job that a feature starts itself (`Missions::start_side`, e.g. taxis.rs "taxi").
 //!
-//! While a chain has a mission waiting, every phone booth and phone pole on the map rings (a
-//! pulsing ring above it, and the HUD arrow points to the nearest); walk up to one to answer and
-//! the mission starts. Completing it makes the phone ring for the next one; failing it makes it
-//! ring for the same one again. Progress is kept for the session (`Missions::done`).
+//! Every chain with a mission waiting rings at the same time, each at its own phone: the script
+//! names it with `rings_at("harbour")`, a name from assets/defs/missions.json (`Phones::find`).
+//! Walk up to a ringing phone (a pulsing ring above it) and that mission starts; only one runs at
+//! a time, and no phone rings meanwhile. Completing it makes a phone ring for the chain's next
+//! one; failing it rings for the same one again. Progress is kept for the session
+//! (`Missions::done`).
 //!
 //! The game functions a script calls are done in `Ctx::call`; the waits among them become a
 //! `Wait`, checked each frame by the pure `advance` (unit-tested below) on what `Ctx::seen`
@@ -293,9 +295,17 @@ pub struct Missions {
     pub run: Option<Run>,
     /// The phone last answered: it can't ring for you again until you've walked away from it.
     answered: Option<Vec3>,
-    /// The chain whose mission was passed last: the phone rings for the next chain first, so
-    /// the stories take turns.
-    pub last: Option<usize>,
+    /// Per story script: the names of the phones it rings at (`rings_at`).
+    pub rings_at: BTreeMap<String, Vec<String>>,
+}
+
+/// A phone ringing for a chain's next mission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Call {
+    pub chain: usize,
+    /// Index into `Phones::at`.
+    pub phone: usize,
+    pub at: Vec3,
 }
 
 impl Missions {
@@ -303,14 +313,31 @@ impl Missions {
         Missions { done: vec![0; chains.len()], chains, ..default() }
     }
 
-    /// The chain with a mission waiting, and that mission: the first after the chain passed
-    /// last (taking turns), else the first.
-    pub fn waiting(&self) -> Option<(usize, usize)> {
+    /// The chains with a mission waiting, and that mission; none while one is being played.
+    pub fn waiting(&self) -> Vec<(usize, usize)> {
         if self.run.is_some() {
-            return None;
+            return Vec::new();
         }
-        let (n, from) = (self.chains.len(), self.last.map_or(0, |l| l + 1));
-        (0..n).map(|i| (from + i) % n).find(|&c| self.done[c] < self.chains[c].missions.len()).map(|c| (c, self.done[c]))
+        (0..self.chains.len()).map(|c| (c, self.done[c])).filter(|&(c, n)| n < self.chains[c].missions.len()).collect()
+    }
+
+    /// Which phones ring now, for a player at `at`: each waiting mission's own. A mission that
+    /// names none (or only names nobody knows) rings at the free phone nearest the player. A phone
+    /// rings for one mission at a time: named ones first, then by chain; the other waits.
+    pub fn calls(&self, phones: &Phones, at: Vec3) -> Vec<Call> {
+        let named = |&(c, n): &(usize, usize)| -> Vec<usize> { self.rings_at.get(&self.chains[c].missions[n]).into_iter().flatten().filter_map(|p| phones.names.get(p).copied()).collect() };
+        let (own, any): (Vec<_>, Vec<_>) = self.waiting().into_iter().map(|w| (w.0, named(&w))).partition(|(_, p)| !p.is_empty());
+        let mut calls: Vec<Call> = Vec::new();
+        for (chain, own) in own.into_iter().chain(any) {
+            let free = |p: &usize| !calls.iter().any(|c| c.phone == *p);
+            let rings: Vec<usize> = if own.is_empty() {
+                (0..phones.at.len()).filter(free).min_by(|&a, &b| phones.at[a].distance_squared(at).total_cmp(&phones.at[b].distance_squared(at))).into_iter().collect()
+            } else {
+                own.into_iter().filter(free).collect::<BTreeSet<_>>().into_iter().collect()
+            };
+            calls.extend(rings.into_iter().map(|phone| Call { chain, phone, at: phones.at[phone] }));
+        }
+        calls
     }
 
     /// Plays the side job `script` (no chain's), with `car` as the mission's car.
@@ -324,24 +351,46 @@ impl Missions {
     }
 }
 
-/// What guidance.rs shows: the objective line (with the time left), the arrow's target (and
-/// whether it's a ringing phone), and the big message.
+/// What guidance.rs shows: the objective line (with the time left), the mission's target or the
+/// ringing phones (an arrow to each), and the big message.
 #[derive(Resource, Default)]
 pub struct Guidance {
     pub objective: String,
     pub target: Option<Vec3>,
-    pub phone: bool,
+    /// The phones ringing now (none while a mission is on).
+    pub calls: Vec<Call>,
     /// MISSION PASSED / FAILED and its second line; guidance.rs shows it for a while.
     pub banner: Option<(bool, String)>,
 }
 
-/// The ringing sign above a phone.
+/// The ringing sign above a phone (its index in `Phones::at`).
 #[derive(Component)]
-pub struct Ring;
+pub struct Ring(pub usize);
 
-/// Where the map's phones are, at the height of their receiver.
+/// The map's phones.
 #[derive(Resource, Default)]
-pub struct Phones(pub Vec<Vec3>);
+pub struct Phones {
+    /// Where they are, on the ground.
+    pub at: Vec<Vec3>,
+    /// By the names scripts use (`rings_at`): the index of the phone nearest the named spot.
+    pub names: BTreeMap<String, usize>,
+}
+
+impl Phones {
+    /// The phones on `map`. `spots`: where each name's phone is, roughly (x, z). The nearest phone
+    /// gets the name, so names keep working when a new map has moved the phones a bit.
+    pub fn find(map: &crate::map::Map, spots: &BTreeMap<String, [f32; 2]>) -> Phones {
+        let at: Vec<Vec3> = map.objects.iter().filter(|o| PHONES.contains(&o.sprite.as_str())).map(|o| Vec3::from(o.pos)).collect();
+        let nearest = |s: [f32; 2]| (0..at.len()).min_by(|&a, &b| at[a].xz().distance_squared(s.into()).total_cmp(&at[b].xz().distance_squared(s.into())));
+        let names = spots.iter().filter_map(|(n, &s)| Some((n.clone(), nearest(s)?))).collect();
+        Phones { at, names }
+    }
+
+    /// The named spots, from assets/defs/missions.json.
+    pub fn spots() -> BTreeMap<String, [f32; 2]> {
+        crate::defs::settings(crate::defs::DEFS_DIR, "missions.json", "phones").unwrap_or_else(|e| panic!("{e}"))
+    }
+}
 
 /// A person a script spawned waving (`spawn_person(at, heading, true)`): they stand at `at`
 /// facing `heading` while a mission is on, the hand `wave` over their head.
@@ -395,7 +444,19 @@ pub struct MissionsPlugin;
 impl Plugin for MissionsPlugin {
     fn build(&self, app: &mut App) {
         let scripts = Scripts::load(MISSIONS_DIR).unwrap_or_else(|e| panic!("{e}"));
-        app.insert_resource(Missions::new(chains(scripts.names())))
+        let mut missions = Missions::new(chains(scripts.names()));
+        let spots = Phones::spots();
+        for script in missions.chains.iter().flat_map(|c| &c.missions) {
+            let names = scripts.rings_at(script);
+            for n in names.iter().filter(|n| !spots.contains_key(*n)) {
+                error!("{script}.luau: rings_at(\"{n}\"): no such phone in assets/defs/missions.json");
+            }
+            if names.is_empty() && scripts.sources.iter().any(|(n, s)| n == script && s.contains("\nrings_at(")) {
+                error!("{script}.luau: rings_at must come before every other game function");
+            }
+            missions.rings_at.insert(script.clone(), names);
+        }
+        app.insert_resource(missions)
             .insert_resource(scripts)
             .init_resource::<Guidance>()
             .init_resource::<Phones>()
@@ -421,13 +482,13 @@ fn spawn_rings(
 ) {
     mark.mesh = meshes.add(Annulus::new(0.36, 0.42));
     mark.material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.7), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
-    phones.0 = map.map.objects.iter().filter(|o| PHONES.contains(&o.sprite.as_str())).map(|o| Vec3::from(o.pos)).collect();
+    *phones = Phones::find(&map.map, &Phones::spots());
     let mesh = meshes.add(Annulus::new(0.1, 0.14));
     let material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.9, 0.2), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
-    for p in &phones.0 {
+    for (i, p) in phones.at.iter().enumerate() {
         commands.spawn((
             InPlay,
-            Ring,
+            Ring(i),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             // flat on the ground plane, above the phone's top
@@ -438,12 +499,11 @@ fn spawn_rings(
     }
 }
 
-/// Rings pulse above the phones while a mission waits.
-fn ring(time: Res<Time<Real>>, missions: Res<Missions>, mut rings: Query<(&mut Transform, &mut Visibility), With<Ring>>) {
-    let on = missions.waiting().is_some();
+/// Rings pulse above the phones that ring.
+fn ring(time: Res<Time<Real>>, guidance: Res<Guidance>, mut rings: Query<(&Ring, &mut Transform, &mut Visibility)>) {
     let pulse = 0.8 + 0.6 * (time.elapsed_secs() * 3.0).fract();
-    for (mut t, mut v) in &mut rings {
-        *v = if on { Visibility::Inherited } else { Visibility::Hidden };
+    for (r, mut t, mut v) in &mut rings {
+        *v = if guidance.calls.iter().any(|c| c.phone == r.0) { Visibility::Inherited } else { Visibility::Hidden };
         t.scale = Vec3::splat(pulse);
     }
 }
@@ -470,19 +530,19 @@ fn follow_marks(
     }
 }
 
-/// On foot next to a ringing phone: the waiting mission starts.
-fn answer_phone(phones: Res<Phones>, driving: Res<Driving>, player: Single<&Player>, mut missions: ResMut<Missions>, time: Res<Time<Virtual>>) {
+/// On foot next to a ringing phone: the mission it rings for starts.
+fn answer_phone(guidance: Res<Guidance>, driving: Res<Driving>, player: Single<&Player>, mut missions: ResMut<Missions>, time: Res<Time<Virtual>>) {
     let p = player.pos;
     if missions.answered.is_some_and(|a| a.xz().distance(p.xz()) > LEAVE_RANGE) {
         missions.answered = None;
     }
-    let Some((chain, mission)) = missions.waiting() else { return };
-    if driving.0.is_some() || missions.answered.is_some() || time.is_paused() {
+    if driving.0.is_some() || missions.run.is_some() || missions.answered.is_some() || time.is_paused() {
         return;
     }
-    let Some(&phone) = phones.0.iter().find(|ph| ph.xz().distance(p.xz()) < ANSWER_RANGE && (ph.y - p.y).abs() < 0.5) else { return };
-    missions.answered = Some(phone);
-    missions.run = Some(Run::new(&missions.chains[chain].missions[mission], Some(chain)));
+    let Some(call) = guidance.calls.iter().find(|c| c.at.xz().distance(p.xz()) < ANSWER_RANGE && (c.at.y - p.y).abs() < 0.5) else { return };
+    let script = &missions.chains[call.chain].missions[missions.done[call.chain]];
+    missions.run = Some(Run::new(script, Some(call.chain)));
+    missions.answered = Some(call.at);
 }
 
 /// People waiting for a lift stand still facing the road, the hand over them waving; once no
@@ -608,8 +668,8 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
     let Some(mut run) = missions.run.take() else {
         let at = cx.at();
         cx.guidance.objective.clear();
-        cx.guidance.phone = missions.waiting().is_some();
-        cx.guidance.target = if cx.guidance.phone { nearest(at, cx.phones.0.iter().copied()) } else { None };
+        cx.guidance.target = None;
+        cx.guidance.calls = missions.calls(&cx.phones, at);
         return;
     };
     scripts.new_frame();
@@ -653,7 +713,6 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
                 End::Passed(line) => {
                     if let Some(c) = run.chain {
                         missions.done[c] += 1;
-                        missions.last = Some(c);
                     }
                     Some((true, line.unwrap_or_else(|| cx.earned(&mut run))))
                 }
@@ -892,6 +951,8 @@ impl Ctx<'_, '_> {
                 self.commands.spawn((InPlay, Mark(on), Mesh3d(self.mark_look.mesh.clone()), MeshMaterial3d(self.mark_look.material.clone()), flat, NotShadowCaster));
                 none()
             }
+            // read before the mission started (`Scripts::rings_at`)
+            "rings_at" => none(),
             "unmark" => {
                 let of: Option<Ent> = lua.unpack_multi(args)?;
                 self.unmark(of.map(|e| e.0));
@@ -979,7 +1040,7 @@ impl Ctx<'_, '_> {
             "player_name" => ret(self.look.name.as_str().into_lua(lua)?),
             "player_pos" => ret(Value::Vector(vector(self.at()))),
             "nearest_garage" => ret(nearest(self.at(), self.garages().into_iter()).map(vector).into_lua(lua)?),
-            "nearest_phone" => ret(nearest(self.at(), self.phones.0.iter().copied()).map(vector).into_lua(lua)?),
+            "nearest_phone" => ret(nearest(self.at(), self.phones.at.iter().copied()).map(vector).into_lua(lua)?),
             "kerb_near" => {
                 let (from, min, max): (mlua::Vector, u32, u32) = lua.unpack_multi(args)?;
                 let map = &self.map.map;
@@ -1060,7 +1121,7 @@ impl Ctx<'_, '_> {
             Some(t) if !run.objective.is_empty() => format!("{}  {}:{:02}", run.objective, t as u32 / 60, t as u32 % 60),
             _ => run.objective.clone(),
         };
-        self.guidance.phone = false;
+        self.guidance.calls.clear();
         let follow = |e: Entity| self.cars.get(e).map(|c| c.1.pos).or_else(|_| self.people.get(e).map(|p| p.0.pos)).ok();
         self.guidance.target = match &run.wait {
             Some(w @ Wait::Steal { .. }) => {
@@ -1202,27 +1263,29 @@ mod tests {
         assert_eq!(play(&stop, &mut run, &Seen { crashes: 3, ..default() }, 1), Progress::Failed("Out of time".into()));
     }
 
-    fn a_chain_rings_for_the_next_mission() {
-        let mut missions = Missions::new(chains(["a_1_x", "a_2_y"].into_iter()));
-        assert_eq!(missions.waiting(), Some((0, 0)));
+    fn every_chain_rings_at_its_own_phone() {
+        let phones = Phones { at: (0..4).map(|i| Vec3::new(i as f32 * 10.0, 1.0, 0.0)).collect(), names: [("pond".into(), 1), ("beach".into(), 3)].into() };
+        let mut missions = Missions::new(chains(["a_1_x", "a_2_y", "b_1_z"].into_iter()));
+        for (script, at) in [("a_1_x", vec!["pond"]), ("a_2_y", vec!["beach", "pond"]), ("b_1_z", vec!["beach"])] {
+            missions.rings_at.insert(script.into(), at.into_iter().map(String::from).collect());
+        }
+        let rings = |m: &Missions, x: f32| m.calls(&phones, Vec3::new(x, 1.0, 0.0)).iter().map(|c| (c.chain, c.phone)).collect::<Vec<_>>();
+        assert_eq!(rings(&missions, 0.0), [(0, 1), (1, 3)], "both at once, only at their own phones");
+        assert_eq!(missions.calls(&phones, Vec3::ZERO)[1].at, phones.at[3]);
         missions.run = Some(Run::new("a_1_x", Some(0)));
-        assert_eq!(missions.waiting(), None, "busy");
+        assert_eq!(rings(&missions, 0.0), [], "one mission at a time");
         missions.run = None;
         missions.done[0] = 1;
-        assert_eq!(missions.waiting(), Some((0, 1)));
+        assert_eq!(rings(&missions, 0.0), [(0, 1), (0, 3)], "at both phones it names; b's is taken, so b waits");
         missions.done[0] = 2;
-        assert_eq!(missions.waiting(), None, "all done");
-        // two chains take turns: after a mission of one, the phone rings for the other
-        let mut missions = Missions::new(chains(["a_1_x", "a_2_y", "b_1_z", "b_2_w"].into_iter()));
-        assert_eq!(missions.waiting(), Some((0, 0)));
-        (missions.done[0], missions.last) = (1, Some(0));
-        assert_eq!(missions.waiting(), Some((1, 0)), "b's turn");
-        (missions.done[1], missions.last) = (1, Some(1));
-        assert_eq!(missions.waiting(), Some((0, 1)), "a's turn");
-        (missions.done[0], missions.last) = (2, Some(0));
-        assert_eq!(missions.waiting(), Some((1, 1)), "a is done: b");
-        (missions.done[1], missions.last) = (2, Some(1));
-        assert_eq!(missions.waiting(), None);
+        assert_eq!(rings(&missions, 0.0), [(1, 3)], "a is done");
+        // naming none, or none that exists: the free phone nearest the player
+        missions.done[0] = 0;
+        missions.rings_at.insert("a_1_x".into(), vec!["moon".into()]);
+        assert_eq!(rings(&missions, 9.0), [(1, 3), (0, 1)]);
+        assert_eq!(rings(&missions, 30.0), [(1, 3), (0, 2)], "the nearest one is b's");
+        missions.done = vec![2, 1];
+        assert_eq!(rings(&missions, 0.0), [], "all done");
     }
 
     fn enter_one_car_and_hand_over() {
@@ -1252,7 +1315,7 @@ mod tests {
         time_runs_out();
         stops_and_pick_ups();
         crashes_cost_time();
-        a_chain_rings_for_the_next_mission();
+        every_chain_rings_at_its_own_phone();
         enter_one_car_and_hand_over();
     }
 }
@@ -1405,7 +1468,10 @@ mod app_tests {
         let mut game = Game::new(0, &[]);
         assert_eq!(game.missions().chains[0], Chain { name: "jake".into(), missions: vec!["jake_1_intro".into(), "jake_2_cars".into(), "jake_3_cop".into()] });
         assert_eq!(game.missions().chains[1].name, "lola");
-        assert!(game.guidance().phone && game.guidance().target.is_some_and(|t| t.distance(PHONE) < 0.5), "the arrow points to the ringing phone");
+        // the one phone on this map is everyone's; a phone rings for one mission at a time
+        assert_eq!(game.guidance().calls, [Call { chain: 0, phone: 0, at: Vec3::new(5.5, 1.0, 5.5) }]);
+        let shown = |g: &mut Game| g.world().query::<(&Ring, &Visibility)>().iter(g.app.world()).filter(|r| *r.1 != Visibility::Hidden).count();
+        assert_eq!(shown(&mut game), 1, "the ring over it");
         let (who, said) = game.answer(KeyCode::KeyE);
         assert_eq!(who, "Jake");
         assert!(said.contains("Sam"), "{said}");
@@ -1414,15 +1480,16 @@ mod app_tests {
         assert!(!keys.pressed(KeyCode::KeyE) && !keys.just_pressed(KeyCode::KeyE));
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
         assert_eq!((game.missions().done[0], game.on()), (1, None));
-        // the phone rings for the next one (Lola's turn), but not while you're still standing at it
-        assert_eq!(game.missions().waiting(), Some((1, 0)));
+        // the phone rings for the next one, but not while you're still standing at it
+        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0)]);
         game.frames(30);
         assert_eq!(game.on(), None);
         game.walk_to(AWAY);
         game.frames(2);
         game.walk_to(PHONE);
         game.frames(2);
-        assert_eq!(game.on(), Some(("lola_1_convertible", Some(&Wait::Dialog))), "back at the phone: Lola calls");
+        assert_eq!(game.on(), Some(("jake_2_cars", Some(&Wait::Dialog))), "back at the phone: Jake again");
+        assert!(game.guidance().calls.is_empty() && shown(&mut game) == 0, "nobody rings during a mission");
     }
 
     #[test]
@@ -1498,7 +1565,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 2500));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting().map(|w| w.0), Some(1), "Jake's chain is done, Lola's rings");
+        assert_eq!(game.missions().waiting(), [(1, 0)], "Jake's chain is done, Lola's rings");
     }
 
     #[test]
@@ -1514,7 +1581,7 @@ mod app_tests {
         game.frames(2);
         assert_eq!(game.on(), None);
         assert_eq!(game.banner(), Some((false, "The car was destroyed".into())));
-        assert_eq!((game.missions().done[0], game.missions().waiting()), (1, Some((0, 1))));
+        assert_eq!((game.missions().done[0], game.missions().waiting()[0]), (1, (0, 1)));
         // again; WASTED
         game.walk_to(AWAY);
         game.frames(2);

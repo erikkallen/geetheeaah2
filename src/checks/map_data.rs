@@ -790,3 +790,35 @@ fn a_decoration_across_a_corridor_cuts_it() {
     let problems = decoration_problems(&map, &sprites).3;
     assert!(problems.iter().any(|p| p.contains("cuts")), "{problems:?}");
 }
+
+/// Every story mission names the phones it rings at; each name is a phone on this map, close to
+/// where assets/defs/missions.json says, and not also another name's. Two chains never want the
+/// same phone, so they can ring at once.
+#[test]
+fn missions_ring_at_phones_on_the_map() {
+    use crate::missions::{MISSIONS_DIR, Phones, chains};
+    let spots = Phones::spots();
+    let phones = Phones::find(&MAP, &spots);
+    let mut taken: HashMap<usize, &String> = HashMap::new();
+    for (name, &spot) in &spots {
+        let i = phones.names[name];
+        let off = phones.at[i].xz().distance(spot.into());
+        assert!(off < 6.0, "{name:?}: the nearest phone is {off:.1} cells from {spot:?}: move it in assets/defs/missions.json");
+        if let Some(other) = taken.insert(i, name) {
+            panic!("{name:?} and {other:?} are the same phone, at {}", phones.at[i]);
+        }
+    }
+    let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
+    let mut whose: HashMap<String, String> = HashMap::new();
+    for chain in chains(scripts.names()) {
+        for script in &chain.missions {
+            let names = scripts.rings_at(script);
+            assert!(!names.is_empty(), "{script} names no phone (rings_at)");
+            for n in names {
+                assert!(spots.contains_key(&n), "{script}: no phone {n:?} in assets/defs/missions.json");
+                let owner = whose.entry(n.clone()).or_insert_with(|| chain.name.clone());
+                assert_eq!(*owner, chain.name, "both ring at {n:?}");
+            }
+        }
+    }
+}

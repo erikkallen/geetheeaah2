@@ -1,5 +1,6 @@
 -- Party favours: four of Lola's regulars wait at kerbs nearby, each for a package. Walk up to
 -- them or stop beside them in a car, before the time runs out. Someone dying fails it.
+rings_at("hospital")
 
 -- `n` kerbs near the player, at least `apart` from each other
 local function kerbs(n, apart)
