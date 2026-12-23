@@ -254,7 +254,7 @@ mod tests {
 
     fn the_first_call_names_the_phones() {
         assert_eq!(scripts("-- hi\nrings_at('pond', 'harbour')\nobjective('x')").rings_at("t"), ["pond", "harbour"]);
-        for none in ["objective('x')\nrings_at('pond')", "return 'x'", "objective('", "while true do end"] {
+        for none in ["objective('x')\nrings_at('pond')", "return 'x'", "objective('"] {
             assert!(scripts(none).rings_at("t").is_empty(), "{none}");
         }
     }

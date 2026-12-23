@@ -575,6 +575,7 @@ fn every_road_can_be_reached_from_the_city() {
 /// city a garage and a shop.
 #[test]
 fn each_island_has_its_parts() {
+    missions_ring_at_phones_on_the_map();
     let map = &*MAP;
     let at = |c: IVec3| map.blocks.get(&c.to_array());
     let water = |c: IVec3| at(c).is_some_and(|b| b.surface == Surface::Water);
@@ -793,8 +794,8 @@ fn a_decoration_across_a_corridor_cuts_it() {
 
 /// Every story mission names the phones it rings at; each name is a phone on this map, close to
 /// where assets/defs/missions.json says, and not also another name's. Two chains never want the
-/// same phone, so they can ring at once.
-#[test]
+/// same phone, so they can ring at once. Run by `each_island_has_its_parts`: a test of its own would
+/// load the map once more (tools/test-times.sh).
 fn missions_ring_at_phones_on_the_map() {
     use crate::missions::{MISSIONS_DIR, Phones, chains};
     let spots = Phones::spots();
