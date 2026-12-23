@@ -16,6 +16,7 @@ use crate::editor::{MapRes, ObjectSprite};
 use crate::events::{Damage, Exploded, Knocked};
 use crate::schedule::Stage;
 use crate::sprite;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 pub struct DamagePlugin;
@@ -43,6 +44,8 @@ const HIT_GAP: f32 = 0.4;
 /// Flame sizes, times the car's width (or 0.6 of its length, if more).
 const SMALL_FLAME: f32 = 1.2;
 const BIG_FLAME: f32 = 2.0;
+/// The dents are the car's own shape, this much bigger so they lie on top of it.
+const DENTS_SCALE: f32 = 1.02;
 /// Knocked-over objects fly off at this share of the car's speed and slow down this fast.
 const DEBRIS_SPEED: f32 = 0.7;
 const DEBRIS_DRAG: f32 = 4.0;
@@ -56,6 +59,7 @@ const SPRAY_SECS: f32 = 3.0;
 pub struct VehicleDamage {
     def: DamageDef,
     size: [f32; 2],
+    shape: crate::shapes::Shape,
     wreck: String,
     /// Crashes so far.
     hits: u32,
@@ -75,6 +79,7 @@ impl VehicleDamage {
         VehicleDamage {
             def: def.damage,
             size: def.size,
+            shape: def.shape,
             wreck: def.wreck.clone(),
             hits: 0,
             flame_hit: 0,
@@ -208,7 +213,7 @@ fn take_damage(
         if (h.hits > 0 || health.hp < def.smash_below) && h.dents.is_none() {
             if let Some(tex) = texture(&assets, "car_damage") {
                 let overlay = commands
-                    .spawn((Mesh3d(meshes.add(sprite::quad(w, l, 0.0, 1.0))), MeshMaterial3d(materials.add(sprite::material(tex))), Transform::from_xyz(0.0, 0.004, 0.0)))
+                    .spawn((Mesh3d(meshes.add(h.shape.mesh(h.size))), MeshMaterial3d(materials.add(sprite::material(tex))), Transform::from_xyz(0.0, 0.004, 0.0).with_scale(Vec3::splat(DENTS_SCALE))))
                     .id();
                 commands.entity(e).add_child(overlay);
                 h.dents = Some(overlay);
@@ -223,12 +228,15 @@ fn take_damage(
                 let size = w.max(l * 0.6) * if big { BIG_FLAME } else { SMALL_FLAME };
                 let frames = sheet(&mut meshes, size, size, 4);
                 // the small one on the bonnet (the front: -z in the car's frame), the big one all over
-                let at = if big { Vec3::Y * 0.008 } else { Vec3::new(0.0, 0.008, -l * 0.25) };
+                // above the roof: lower, the cabin would cut through it
+                let y = h.shape.roof() + 0.008;
+                let at = if big { Vec3::Y * y } else { Vec3::new(0.0, y, -l * 0.25) };
                 let fire = commands
                     .spawn((
                         Mesh3d(frames[0].clone()),
                         MeshMaterial3d(materials.add(sprite::material(tex))),
                         Transform::from_translation(at),
+                        NotShadowCaster,
                         Anim { frames, fps: FIRE_FPS, t: 0.0, once: false },
                     ))
                     .id();

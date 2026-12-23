@@ -161,7 +161,7 @@ fn keep_traffic(
                 let (_, mut c, ai, mut t, ..) = cars.get_mut(e).unwrap();
                 (c.pos, c.heading, c.vel, c.steer, c.input) = (pos, heading, Vec2::ZERO, 0.0, Pedals::default());
                 *ai.unwrap() = CarAi::new(pos, heading);
-                *t = crate::sprite::transform(pos, heading, 0.04); // sim_area.rs wakes it next frame
+                *t = crate::sprite::transform(pos, heading, crate::shapes::CAR_LIFT); // sim_area.rs wakes it next frame
             }
             None => {
                 let sprite = defs.pick(&mut rng).to_string();

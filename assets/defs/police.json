@@ -2,6 +2,7 @@
   "vehicles": {
     "police": {
       "extends": "car",
+      "shape": "flat",
       "sprites": ["police_car"],
       "parts": { "roof_lights": [[12.5, 32], [19.5, 32]] },
       "damage": { "health": 140 },
