@@ -33,6 +33,7 @@ mod scenario;
 #[cfg(test)]
 mod checks;
 mod schedule;
+mod shapes;
 mod script;
 mod shops;
 mod sim_area;

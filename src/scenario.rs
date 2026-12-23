@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 16] = [
+const SCENARIOS: [&str; 17] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -72,6 +72,9 @@ const SCENARIOS: [&str; 16] = [
     // pairs of cars rolling along, the left one coasting and the right one braking, from the
     // driving camera: at noon (target/scenario-brake-lights-noon.png), then at 22:00 (screenshot)
     "brake-lights",
+    // every regular car in 3D, the player's in the middle, and one dented, one on fire and one
+    // burnt out, from the height of a car standing still (screenshot)
+    "cars-3d",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -87,6 +90,7 @@ const TEST_MAPS: &[(&str, &str)] = &[
     ("riders", "plain"),
     ("arrows", "plain"),
     ("brake-lights", "plain"),
+    ("cars-3d", "plain"),
 ];
 
 #[derive(Resource)]
@@ -168,6 +172,7 @@ impl Plugin for ScenarioPlugin {
                     riders.run_if(is("riders")),
                     arrows.run_if(is("arrows")),
                     brake_lights.run_if(is("brake-lights")),
+                    cars_3d.run_if(is("cars-3d")),
                     wrap_up,
                 )
                     .chain()
@@ -559,6 +564,43 @@ fn brake_lights(
             }
         }
         _ => {}
+    }
+}
+
+/// The regular cars around the player's, turned different ways; the last three hurt.
+fn cars_3d(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut driving: ResMut<crate::common::Driving>,
+    assets: Res<AssetServer>,
+    cam: Single<&Transform, With<Camera3d>>,
+    mut cars: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
+    mut row: Local<Vec<Entity>>,
+) {
+    const SPRITES: [&str; 11] = ["car_blue", "car_yellow", "car_white", "car_black", "car_red", "car_pink", "car_teal", "car_wagon", "car_white", "car_yellow", "car_red"];
+    if row.is_empty() {
+        for (i, sprite) in SPRITES.iter().enumerate() {
+            // the burnt out one off to the side: it blows up
+            let pos = if i == 10 { Vec3::new(18.6, 1.0, 17.5) } else { Vec3::new(13.6 + (i % 5) as f32 * 0.8, 1.0, 16.5 + (i / 5) as f32) };
+            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 5 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: false };
+            row.push(crate::vehicles::spawn_car(&mut commands, spawn));
+        }
+        driving.0 = Some(row[7]);
+        return;
+    }
+    let clock = scenario.clock(&time);
+    for (i, hp) in [(8, 50.0), (9, 24.0), (10, 0.0)] {
+        if let Ok((mut h, false)) = cars.get_mut(row[i]) {
+            h.hp = hp;
+        }
+    }
+    let loaded = SPRITES.iter().chain(&["wreck_car", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+        && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
+    let wrecked = cars.get(row[10]).is_ok_and(|(_, w)| w);
+    // the camera is down and the explosion over
+    if (loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1) || clock > SETTLE {
+        scenario.finish(&time, loaded && wrecked, format!("textures loaded {loaded}, wreck {wrecked}"));
     }
 }
 

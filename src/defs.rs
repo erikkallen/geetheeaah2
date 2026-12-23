@@ -77,6 +77,9 @@ pub struct VehicleDef {
     pub damage: Damage,
     /// Texture left after it explodes.
     pub wreck: String,
+    /// Its 3D shape (shapes.rs); flat when not given.
+    #[serde(default)]
+    pub shape: crate::shapes::Shape,
     pub parts: Parts,
 }
 

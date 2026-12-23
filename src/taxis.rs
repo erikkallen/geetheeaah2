@@ -162,7 +162,7 @@ fn duty(driving: Res<Driving>, taxis: Query<(), (With<Taxi>, Without<Wreck>)>, m
 /// Taxis get the `Taxi` marker and the roof sign when they appear.
 fn sign_taxis(
     mut commands: Commands,
-    defs: Res<TaxiDefs>,
+    (defs, vehicles): (Res<TaxiDefs>, Res<crate::defs::Defs>),
     assets: Res<AssetServer>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     cars: Query<(Entity, &MeshMaterial3d<StandardMaterial>), (With<Car>, Without<Taxi>, Without<Wreck>, Added<MeshMaterial3d<StandardMaterial>>)>,
@@ -170,13 +170,12 @@ fn sign_taxis(
 ) {
     for (e, m) in &cars {
         let sprite = materials.get(&m.0).and_then(|m| m.base_color_texture.as_ref()).and_then(|t| assets.get_path(t.id())).and_then(|p| p.path().file_stem()?.to_str().map(String::from));
-        if !sprite.is_some_and(|s| defs.sprites.contains(&s)) {
-            continue;
-        }
+        let Some(sprite) = sprite.filter(|s| defs.sprites.contains(s)) else { continue };
+        let roof = vehicles.vehicle(&sprite).shape.roof();
         let (mesh, material) = sign
             .get_or_insert_with(|| (meshes.add(sprite::quad(24.0 * PX, 12.0 * PX, 0.0, 1.0)), materials.add(sprite::material(assets.load("textures/taxi_sign.png")))))
             .clone();
-        commands.entity(e).insert(Taxi).with_child((TaxiSign, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.01, 1.5 * PX)));
+        commands.entity(e).insert(Taxi).with_child((TaxiSign, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, roof + 0.01, 1.5 * PX)));
     }
 }
 

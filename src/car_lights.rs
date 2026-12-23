@@ -14,6 +14,7 @@ use crate::common::{Driver, Driving, Wanted};
 use crate::defs::{Parts, VehicleDef};
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ const BRAKE_HOLD: f32 = 0.25;
 const ROOF_GLOW: Vec2 = Vec2::new(10.0, 8.0);
 /// Corners of a glow's round shape.
 const SIDES: u32 = 10;
-/// Above the car's sprite.
+/// Above the car's sprite, or the part of its shape the lamp is on.
 const LIFT: f32 = 0.005;
 
 pub struct CarLightsPlugin;
@@ -139,7 +140,8 @@ pub fn fit(world: &mut World, car: Entity, def: &VehicleDef) {
                 }
             };
             let material = assets.materials[material(lamp, false)].clone();
-            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, LIFT, 0.0), Visibility::Hidden, ChildOf(car)));
+            let on = if matches!(lamp, Lamp::Roof(_)) { def.shape.roof() } else { def.shape.deck() };
+            world.spawn((lamp, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, on + LIFT, 0.0), Visibility::Hidden, NotShadowCaster, ChildOf(car)));
         }
     });
     world.entity_mut(car).insert(Lamps::default());

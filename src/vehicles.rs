@@ -10,6 +10,7 @@ use crate::events::Knocked;
 use crate::map::{CarSpawn, Map, Object};
 use crate::police::Police;
 use crate::schedule::Stage;
+use crate::shapes::CAR_LIFT;
 use crate::sprite;
 use bevy::prelude::*;
 
@@ -79,14 +80,14 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         // the kind (car, truck, motorbike...) follows from the sprite
         let def = world.resource::<Defs>().vehicle(&c.sprite).clone();
         let texture = world.resource::<AssetServer>().load(format!("textures/{}.png", c.sprite));
-        let mesh = world.resource_mut::<Assets<Mesh>>().add(sprite::quad(def.size[0], def.size[1], 0.0, 1.0));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(def.shape.mesh(def.size));
         let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
         let pos = Vec3::from(c.pos);
         let mut car = world.entity_mut(e);
         car.insert((
             Mesh3d(mesh),
             MeshMaterial3d(material),
-            sprite::transform(pos, c.angle, 0.04),
+            sprite::transform(pos, c.angle, CAR_LIFT),
             Car {
                 pos,
                 heading: c.angle,
@@ -351,7 +352,7 @@ fn drive(
         if let Some(floor) = car_floor(&map.map, c.pos, &[], &h, &pass) {
             c.pos.y = settle(c.pos.y, floor, dt);
         }
-        *t = sprite::transform(c.pos, c.heading, 0.04);
+        *t = sprite::transform(c.pos, c.heading, CAR_LIFT);
         if let Some(mut tyres) = tyres {
             (tyres.slide, tyres.corner, tyres.braking) = (c.vel.dot(right(c.heading)).abs(), (speed * yaw).abs(), speed > 0.1 && throttle < 0.0);
         }
