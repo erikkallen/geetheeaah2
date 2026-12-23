@@ -1,10 +1,11 @@
-//! Ambulances clear away the dead. A dead pedestrian (not an officer: police.rs keeps those) is
-//! a `Corpse`; after `dispatch_after` s one in the simulated area gets an ambulance: an idle one
+//! Ambulances clear away the dead. A dead pedestrian (an officer too) is a `Corpse`; after `dispatch_after` s one in the simulated area gets an ambulance: an idle one
 //! already driving there, or a new one from the edge of the area, out of view. It drives there
 //! along the lanes like traffic (traffic.rs `Destination`: the exits that get it there soonest,
 //! and a stop in the body's road cell), takes every body within `collect_radius` (they fade
 //! out), waits `load_time` s, then drives out of the area and is gone. At most `max` at a time.
-//! A body no ambulance reaches fades away after `fade_after` s anyway.
+//! A body no ambulance reaches fades away after `fade_after` s anyway. When the player goes off, an
+//! ambulance left out of the area waits there (`Frozen`) as long as its body is out there as well;
+//! a body still in the area gets another one.
 //!
 //! An ambulance is an ordinary car ("ambulance" in assets/defs/ambulance.json): the player can
 //! steal one, and a stolen (or wrecked) one drops its job. Numbers: assets/defs/ambulance.json.
@@ -18,7 +19,6 @@ use crate::damage::Wreck;
 use crate::editor::MapRes;
 use crate::missions::Missions;
 use crate::map::{CarSpawn, Dir, Map};
-use crate::police::Officer;
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
 use crate::traffic::{CarAi, Destination};
@@ -125,7 +125,7 @@ pub fn spawn_ambulance(commands: &mut Commands, sprite: &str, pos: Vec3, heading
     e
 }
 
-fn mark_bodies(mut commands: Commands, dead: Query<Entity, (Added<Dead>, With<Pedestrian>, Without<Officer>)>) {
+fn mark_bodies(mut commands: Commands, dead: Query<Entity, (Added<Dead>, With<Pedestrian>)>) {
     for e in &dead {
         commands.entity(e).insert(Corpse::default());
     }
@@ -269,7 +269,7 @@ fn ambulances(
     map: Res<MapRes>,
     area: Option<Res<SimArea>>,
     mut ambulances: Query<(Entity, &Car, &mut Ambulance, Option<&mut CarAi>, Has<Frozen>)>,
-    bodies: Query<(Entity, &Pedestrian), (With<Corpse>, Without<Fading>)>,
+    mut bodies: Query<(Entity, &Pedestrian, &mut Corpse), Without<Fading>>,
 ) {
     for (e, car, mut amb, ai, frozen) in &mut ambulances {
         let Some(mut ai) = ai else {
@@ -280,14 +280,24 @@ fn ambulances(
             continue;
         }
         if frozen {
-            // left the area (or the area moved off): gone
-            commands.entity(e).despawn();
+            // left the area (or the area moved off): gone, and another one may come for its body
+            // at once; but it waits for the player to come back if the body is out here too
+            let waits = match amb.job {
+                Job::Fetch(body) => bodies.get_mut(body).is_ok_and(|(_, b, mut corpse)| {
+                    corpse.next_try = 0.0;
+                    area.as_ref().is_some_and(|a| !a.contains(b.pos.xz()))
+                }),
+                _ => false,
+            };
+            if !waits {
+                commands.entity(e).despawn();
+            }
             continue;
         }
         match amb.job {
             Job::Idle => {}
             Job::Fetch(body) => {
-                let Ok((_, b)) = bodies.get(body) else {
+                let Ok((_, b, _)) = bodies.get(body) else {
                     amb.job = Job::Leave;
                     send_off(&mut ai, &map.map, area.as_deref(), car);
                     continue;
@@ -305,7 +315,7 @@ fn ambulances(
                     ai.leave_area = true;
                 }
                 if car.vel.length() < STOPPED && car.pos.xz().distance(b.pos.xz()) < defs.reach {
-                    for (other, p) in &bodies {
+                    for (other, p, _) in &bodies {
                         if p.pos.xz().distance(car.pos.xz()) < defs.collect_radius {
                             commands.entity(other).insert(Fading(defs.fade_time));
                         }

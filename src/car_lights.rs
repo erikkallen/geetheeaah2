@@ -51,7 +51,7 @@ pub struct LightsOn(pub bool);
 /// What a car's lights are asked to do.
 #[derive(Component, Default)]
 pub struct Lamps {
-    /// Braking (foot brake or handbrake): the brake lights glow.
+    /// Braking (foot brake or handbrake), or an AI driver waiting: the brake lights glow.
     pub brake: bool,
     pub indicate: Indicate,
     /// Seconds the brake lights stay on (`BRAKE_HOLD`).

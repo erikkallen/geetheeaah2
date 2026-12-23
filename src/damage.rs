@@ -360,12 +360,12 @@ fn apply_damage(
     }
 }
 
-/// Who last hurt this (see `culprit`); pedestrians.rs sends it as `Died::source`.
+/// Who last hurt this (see `culprit`; for a car also who last crashed into it, vehicles.rs); pedestrians.rs sends it as `Died::source`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct HurtBy(pub Entity);
 
 /// Who is to blame for damage from `source`: the player for the car they drive, and for a car
-/// that blows up after they hurt it (`car_hurt_by`, for wrecks); otherwise the source itself.
+/// that blows up after they hurt it or drove into it (`car_hurt_by`, for wrecks); otherwise the source itself.
 fn culprit(source: Entity, driven: Option<Entity>, player: Option<Entity>, car_hurt_by: impl Fn(Entity) -> Option<Entity>) -> Entity {
     match player {
         Some(p) if driven == Some(source) => p,
