@@ -42,7 +42,7 @@
     },
     "phone": {
       "title": "A phone is ringing",
-      "text": "Someone has a job for you. Follow the arrow and walk up to the ringing phone to answer it.",
+      "text": "Someone has a job for you. Follow an arrow and walk up to the ringing phone to answer it. Each caller has their own colour.",
       "keys": ""
     },
     "menu": {

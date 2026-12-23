@@ -30,7 +30,7 @@ pub const CALLS: &[&str] = &[
     // the rest return at once
     "objective", "target", "timer", "time_left", "reward", "unlock", "fail", "passed", "stay_in_car", "let_out", "drop_off", "crash_costs",
     "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
-    "mark", "unmark",
+    "mark", "unmark", "rings_at",
 ];
 
 const PRELUDE: &str = r#"
@@ -131,6 +131,18 @@ impl Scripts {
             self.lua.create_thread(f)
         };
         run().map_err(|e| message(&e))
+    }
+
+    /// The phones story mission `name` rings at: its first game call, if that's `rings_at(...)`.
+    /// Runs the script up to that call and drops it; the game functions only yield, so nothing
+    /// happens in the game. None named, or a broken script (its error shows once it's played): empty.
+    pub fn rings_at(&self, name: &str) -> Vec<String> {
+        self.new_frame();
+        let Ok(thread) = self.start(name) else { return Vec::new() };
+        match self.resume(&thread, MultiValue::new()) {
+            Resumed::Call(call, args) if call == "rings_at" => args.iter().filter_map(|a| a.as_string().map(|s| s.to_string_lossy())).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// A new frame: the hang guard starts counting again.
@@ -240,11 +252,19 @@ mod tests {
         assert!(matches!(end, Resumed::Error(_)), "{end:?}");
     }
 
+    fn the_first_call_names_the_phones() {
+        assert_eq!(scripts("-- hi\nrings_at('pond', 'harbour')\nobjective('x')").rings_at("t"), ["pond", "harbour"]);
+        for none in ["objective('x')\nrings_at('pond')", "return 'x'", "objective('"] {
+            assert!(scripts(none).rings_at("t").is_empty(), "{none}");
+        }
+    }
+
     /// In one test: each test costs start-up instructions (tools/test-times.sh).
     #[test]
     fn the_runtime() {
         a_script_calls_game_functions_and_ends();
         errors_name_the_file_and_line();
         the_sandbox();
+        the_first_call_names_the_phones();
     }
 }

@@ -1,4 +1,6 @@
 -- Fast cars: steal a sports car (or one somebody upgraded at a garage) and deliver it.
+rings_at("harbour")
+
 dialog("Jake", {
     "{name}, a buyer wants something fast. A sports car, or anything somebody spent money on at a garage.",
     "Grab one and bring it to the garage I'm marking for you. Not a scratch, or no deal.",

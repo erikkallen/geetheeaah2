@@ -1,5 +1,6 @@
 -- Lola calls: her ex-husband's white convertible, the one car she wants back. Only that car
 -- counts (the ring marks it); any other white sports car is just a car.
+rings_at("pond")
 
 -- a kerb `min`-`max` road cells from the player (waits until there is one)
 local function kerb(min, max)
