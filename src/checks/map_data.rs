@@ -307,7 +307,7 @@ fn pickups_of_every_kind_stand_where_they_should() {
 }
 
 /// was `parking`: every parked car stands lined up in a bay; bays are off the roads, don't
-/// overlap, and there are more of them than parked cars.
+/// overlap, and there are more of them than parked cars. The police station and the churches too.
 #[test]
 fn parked_cars_stand_in_bays_off_the_road() {
     use crate::parking::bay_at;
@@ -359,13 +359,24 @@ fn parked_cars_stand_in_bays_off_the_road() {
         cops, 2,
         "police cars in the bays in front of the station at {desk}"
     );
+    let seen = on_foot_from(map, desk);
+    assert!(
+        seen.contains(&IVec2::new(24, 24)),
+        "can't walk from the police station's desk to the middle of the city"
+    );
+    // here, not a test of its own: loading the map again would cost more than all of this
+    churches_can_be_walked_into(map);
+}
+
+/// The cells you can walk to from `at`, on ground level: ground that isn't water, no wall on it.
+fn on_foot_from(map: &Map, at: Vec3) -> HashSet<IVec2> {
     let open = |c: IVec2| {
         map.blocks
             .get(&[c.x, 0, c.y])
             .is_some_and(|b| b.surface != Surface::Water)
             && !map.blocks.contains_key(&[c.x, 1, c.y])
     };
-    let start = desk.xz().floor().as_ivec2();
+    let start = at.xz().floor().as_ivec2();
     let (mut seen, mut todo) = (HashSet::from([start]), vec![start]);
     while let Some(c) = todo.pop() {
         for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
@@ -374,10 +385,50 @@ fn parked_cars_stand_in_bays_off_the_road() {
             }
         }
     }
-    assert!(
-        seen.contains(&IVec2::new(24, 24)),
-        "can't walk from the police station's desk to the middle of the city"
-    );
+    seen
+}
+
+/// The churches: one in the city and more on other islands, far apart; each with its mat (the
+/// `church` preset: the spot for saving the game) in a room whose door leads out to a road, on
+/// foot from the middle of the city, with nothing solid in the way.
+fn churches_can_be_walked_into(map: &Map) {
+    let sprite = &DEFS.objects["church"].sprite;
+    let mats: Vec<Vec3> = map
+        .objects
+        .iter()
+        .filter(|o| o.sprite == *sprite)
+        .map(|o| o.pos.into())
+        .collect();
+    assert!(mats.len() >= 3, "churches at {mats:?}");
+    let city = Vec3::new(24.5, 1.0, 24.5);
+    let in_city = mats.iter().filter(|m| m.distance(city) < 25.0).count();
+    assert_eq!(in_city, 1, "churches in the city, of {mats:?}");
+    let seen = on_foot_from(map, city);
+    for (i, &mat) in mats.iter().enumerate() {
+        assert!(
+            mats[..i].iter().all(|m| m.distance(mat) > 25.0),
+            "two churches close together at {mat}"
+        );
+        assert!(
+            seen.contains(&mat.xz().floor().as_ivec2()),
+            "can't walk to the church at {mat}"
+        );
+        let out = map.way_out(mat).expect("a way out");
+        assert!(
+            map.is_road((mat + out * 3.0 - Vec3::Y).floor().as_ivec3()),
+            "no road in front of the church at {mat}"
+        );
+        // the last steps in: a person fits all the way from the kerb to the mat
+        for k in 0..=25 {
+            let p = mat + out * k as f32 * 0.1;
+            assert!(
+                crate::common::person_outline().iter().all(|d| map
+                    .ground_at(p.x + d.x, p.y, p.z + d.y, PERSON_HEIGHT, PERSON_STEP)
+                    .is_some()),
+                "something in the way at {p}"
+            );
+        }
+    }
 }
 
 /// Tile indices from `ATLAS` in tools/gen_map.py (its order is the atlas's: append only).

@@ -233,7 +233,7 @@ struct Windows {
 
 /// Atlas slots (tools/gen_map.py `ATLAS`) of the wall tiles with windows.
 // ponytail: indices copied from gen_map.py; a "windows" list in the map file if the atlas grows often
-const WINDOW_TILES: [u16; 30] = [11, 12, 13, 14, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79];
+const WINDOW_TILES: [u16; 32] = [11, 12, 13, 14, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 82];
 /// The glass colours of those tiles: PANE and PANE_LOW in tools/textures/_palette.py.
 const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
 /// The neon tubes on them (TUBE_* there): these glow in their own colour.

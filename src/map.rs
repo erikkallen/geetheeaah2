@@ -451,6 +451,14 @@ impl Map {
         self.floor_block(x, y, z, body, step, &|_| false).map(|(_, b)| b.surface)
     }
 
+    /// The way out of the one-cell room at `at` (a sign inside a door: the police desk, a church's
+    /// mat): a unit step on the ground, towards the side of its cell with no wall. The doorway is
+    /// `at + out`, outside the door `at + 2 * out`.
+    pub fn way_out(&self, at: Vec3) -> Option<Vec3> {
+        let cell = at.floor().as_ivec3().with_y(at.y.round() as i32);
+        [Dir::North, Dir::East, Dir::South, Dir::West].iter().find(|d| !self.blocks.contains_key(&(cell + d.step()).to_array())).map(|d| d.normal())
+    }
+
     /// Whether `cell` holds a road block (crossings included).
     pub fn is_road(&self, cell: IVec3) -> bool {
         self.blocks.get(&cell.to_array()).is_some_and(|b| b.surface.drivable())
