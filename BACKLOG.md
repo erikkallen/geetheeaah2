@@ -11,7 +11,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- **The rest in 3D** (session "3D sprites for top-down game"): the user likes the 3D regular car, so now the other vehicles (sports, old, truck, motorbike, police, ambulance), then people, then objects. One branch per group, merged as each is done. The camera stays straight down.
+- **The rest in 3D** (session "3D sprites for top-down game"): the user likes the 3D regular car, so now the other vehicles (sports, old, truck, motorbike, police, ambulance), then people, then objects. On `feat/3d-cars`, a group at a time; each is merged once the user has played it and says so. The camera stays straight down.
   - How: a script makes the shapes (Blender 5.3 is installed, headless; glTF loading is already in Bevy's default features) and the existing sprite is laid over the shape from above (planar UVs). That keeps the colours, wrecks, respray and 8-bit look, and `missions.rs` `kind_of` and `taxis.rs`, which recognise a car by its texture. A test render of four car sprites on one shape looked right; people are untried.
   - Raise what now lies just above the flat car: lamps, dents, flames, taxi sign, bike riders. People: a mesh per walk frame fits `Walk::frames` (no skeleton); lying, dead and riding poses are extra. Objects: 51 kinds, many can share a shape or stay flat (towels, shop signs).
   - Movement, hitboxes and AI stay as they are. Keep people under about 300 triangles; measure `perf-town` before and after (about 4,100 objects on the map, 1,560 of them fences).
