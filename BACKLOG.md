@@ -15,14 +15,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/mission-phones`: **Each mission rings its own phone**: now every phone on the map rings for any waiting mission. A mission script names the phone booth(s) it rings at; only those ring and can be answered. Update `docs/missions.md`; a test that a phone named by a mission exists on the map.
-- `feat/mission-phones`: **A colour per mission giver**: Jake, Lola and later people each get their own colour, set in one place, used for their ringing phone, arrow and name in the dialog. Easy to tell apart, also in the 8-bit look.
-- `feat/mission-phones`: **Arrows to the phones** (after "Each mission rings its own phone" and "A colour per mission giver"): an arrow to each phone that has a mission waiting, in its giver's colour, so with several waiting you can choose. Now there is one yellow arrow to the nearest phone, and chains take turns; let every chain with a mission waiting ring at once.
-- `feat/mission-phones`: **Arrows start at the player**: a guidance arrow sits near the player and points towards the target; once the target is close it moves over to the target and hovers there. Replaces the arrow at the screen edge (`guidance.rs`), for mission targets and phones alike.
-- `feat/title-screen`: **Title screen and menus**: the game starts on a title screen instead of in the editor. A menu to start playing, choose the player (move the character screen from `character.rs` in here), open the map editor and quit; Escape in play opens a pause menu instead of the editor. An F key still switches to the editor (F5 now). Startup flags for development: one skips the title screen and goes straight into play, one starts in the map editor. Scenarios and tests skip the menu. Update the README's controls.
 
 ## Done
 
+- `feat/title-screen`: the game starts on a title screen (play, choose player, map editor, quit) over the live map; Escape in play opens a pause menu; F5 still switches between play and the editor; `--play` and `--editor` skip the title; the character screen opens from the title (`src/menu.rs`, `AppState::Title`); `menu` screen scenario.
+- `feat/mission-phones`: a mission names its phone (`rings_at("harbour")`, names and rough spots in `assets/defs/missions.json`), every chain with a mission waiting rings at once; Jake cyan, Lola pink (`callers` in the same file) on their phone's ring, arrow and dialog name; an arrow per ringing phone; arrows stand beside the player and glide over to the target once it's close; `arrows` screen scenario.
 - `feat/churches`: three white churches with a pink gable roof and a neon cross on the tower: a city park (33, 38), the north island (13, -13) and the south island (37, 71); a `church` mat (`assets/defs/churches.json`) in the room behind each door is the spot for saving later, `Map::way_out(mat)` gives the direction out; nothing happens on it yet.
 - `feat/brake-lights`: brake lights are a big soft red glow with a white-hot middle, clear by day and night; the handbrake lights them too; they stay on 0.25 s after braking so an AI driver's dab shows; `brake-lights` screen scenario.
 - `feat/rotating-pickups`: every pickup (map items, pills, dropped money) turns clockwise, about 4 s a turn (`TURN_SPEED` in `pickups.rs`), on top of the bob and glow; the map keeps its angle, but the editor no longer shows it.
@@ -95,6 +92,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Menus: no click sounds; the chosen player look isn't kept between runs; Quit doesn't warn about unsaved map edits; nobody has checked that sound stops while paused.
+- A phone's ring looks duller than its arrow and sits a little beside the phone near the edge of the screen.
 - Churches: none on the west and east islands (no free plot in the west without removing houses).
 - Brake lights: AI cars standing in a queue show none (no pedal pressed at a standstill), nor does stopping with the gas while rolling backwards.
 - Bike riders use the standing walk frame, not a seated sprite with legs on the footpegs.
