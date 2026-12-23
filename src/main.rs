@@ -17,6 +17,7 @@ mod defs;
 mod dialog;
 mod editor;
 mod events;
+mod explosives;
 mod garage;
 mod grid;
 mod graphics;
@@ -130,8 +131,8 @@ fn main() -> AppExit {
         ))
         // (the tuple above is full)
         .add_plugins((
+            explosives::ExplosivesPlugin,
             missions::MissionsPlugin,
-            guards::GuardsPlugin,
             dialog::DialogPlugin,
             guidance::GuidancePlugin,
             shops::ShopsPlugin,
@@ -146,7 +147,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins(scenario::ScenarioPlugin);
+        .add_plugins((guards::GuardsPlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

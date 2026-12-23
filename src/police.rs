@@ -17,8 +17,10 @@
 //!
 //! The police station (`station`: the building with the `STATION_SIGN` desk sign, tools/gen_map.py):
 //! new police cars set out from the road in front of it while it's in the simulated area and near
-//! enough, searching cars now and then head back towards it, and the officer at the desk sees
-//! whoever walks in (`DESK_SIGHT`). Dying (WASTED) also ends being wanted. The police car kind:
+//! enough, searching cars now and then head back towards it, and so does every car once there is
+//! nothing left to chase or look into, to patrol on from there; one left too far away is
+//! recycled (`dispatch`). The officer at the desk sees whoever walks in (`DESK_SIGHT`); the one
+//! you see there (`DeskOfficer`) is part of the furniture, no `Officer`. Dying (WASTED) also ends being wanted. The police car kind:
 //! assets/defs/police.json.
 //!
 //! Officers on foot are pedestrians (`Pedestrian` + `Health`) with an `Officer` marker, so
@@ -28,20 +30,21 @@
 //! sprites back where pedestrians.rs gives them a pedestrian's (`officer_sprites`).
 
 use crate::AppState;
+use crate::alarms::Unseen;
 use crate::common::{
     Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedals, Pedestrian, Player, RespawnPoint, Rng, Sinking,
     WALK_SPEED, Walk, Wanted, Weapon, blocking_cars, focus, forward, person_outline, right, settle, walk_frames,
 };
-use crate::damage::{VehicleDamage, Wreck};
+use crate::damage::Wreck;
 use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::events::{Busted, Crime, CrimeKind, Damage, Died, ShotFired};
-use crate::map::{Map, Surface, raycast};
+use crate::map::{CarSpawn, Map, Surface, raycast};
 use crate::pedestrians::{Down, Panic};
 use crate::schedule::Stage;
 use crate::shapes::{self, Lying, PERSON_LIFT};
 use crate::sprite;
-use crate::traffic::CarAi;
+use crate::traffic::{CarAi, Destination};
 use crate::weapons::{HAND_HEIGHT, ray_car, ray_circle, wall_distance};
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
@@ -141,6 +144,8 @@ const TRACER_WIDTH: f32 = 0.025;
 pub const STATION_SIGN: &str = "shop_police";
 /// The officer at the desk sees this far (cells): the room and its doorway.
 const DESK_SIGHT: f32 = 1.6;
+/// They stand this far (cells) behind the desk's sign, at the back wall.
+const BEHIND_DESK: f32 = 0.32;
 /// Searching, a car picks the road in front of the station as its next spot this often (0..1),
 /// when that's within `2 * SEARCH_RADIUS` of where you were seen.
 const BACK_TO_STATION: f32 = 0.25;
@@ -160,7 +165,7 @@ impl Plugin for PolicePlugin {
             .add_systems(Update, (wanted_level, dispatch, chase, get_out).chain().in_set(Stage::Ai))
             .add_systems(Update, officers_on_foot.in_set(Stage::Movement))
             .add_systems(Update, bust.in_set(Stage::Deaths))
-            .add_systems(Update, (officer_sprites, fade_tracers).in_set(Stage::Effects));
+            .add_systems(Update, (officer_sprites, fade_tracers, staff_desk).in_set(Stage::Effects));
     }
 }
 
@@ -169,6 +174,8 @@ impl Plugin for PolicePlugin {
 pub struct Police {
     /// The officers are out (on foot, or lying somewhere): the car stays where it is.
     pub out: bool,
+    /// One of them died: it stays empty, also once an ambulance has taken the body.
+    lost: bool,
     /// Closest it got to the player in this chase (0 = not chasing), and seconds since.
     best: f32,
     stalled: f32,
@@ -256,6 +263,26 @@ pub fn sees_player(world: &mut World) -> bool {
 pub fn station(map: &Map) -> Option<(Vec3, Vec3)> {
     let desk = Vec3::from(map.objects.iter().find(|o| o.sprite == STATION_SIGN)?.pos);
     Some((desk, map.way_out(desk)?))
+}
+
+/// The road in front of the police station's door.
+fn station_road(map: &Map) -> Option<Vec3> {
+    station(map).map(|(desk, out)| desk + out * 3.0)
+}
+
+/// The officer standing at the station's desk: only to look at. No `Officer` or `Pedestrian`, so
+/// they don't chase, count or get hurt; what they see is up to `wanted_level`.
+#[derive(Component)]
+pub struct DeskOfficer;
+
+/// Puts the officer behind the station's desk sign, facing the door.
+fn staff_desk(mut commands: Commands, map: Res<MapRes>, looks: Res<OfficerLooks>, there: Query<(), With<DeskOfficer>>) {
+    if !there.is_empty() {
+        return;
+    }
+    let Some((desk, out)) = station(&map.map) else { return };
+    let at = desk - out * BEHIND_DESK;
+    commands.spawn((InPlay, DeskOfficer, Mesh3d(looks.frames[0].clone()), MeshMaterial3d(looks.walk.clone()), sprite::transform(at, heading_of(out.xz()), PERSON_LIFT)));
 }
 
 /// Officer sprites and the tracer of their shots, made once.
@@ -479,6 +506,7 @@ fn pursue(car: &Car, target: Vec2, stop: bool, top: f32) -> Pedals {
 /// where the police last saw you.
 #[allow(clippy::too_many_arguments)]
 fn wanted_level(
+    mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
     mut crimes: MessageReader<Crime>,
@@ -493,6 +521,7 @@ fn wanted_level(
     cars: Query<&Car>,
     police: Query<(&Car, &Police), (Without<Wreck>, Without<Sinking>)>,
     officers: Query<&Pedestrian, (With<Officer>, Without<Dead>, Without<Down>)>,
+    alarms: Query<(Entity, &Car, &Unseen)>,
 ) {
     let (pe, p) = *player;
     let (at, vel) = driving.0.and_then(|e| cars.get(e).ok()).map_or((p.pos, Vec2::ZERO), |c| (c.pos, c.vel));
@@ -515,6 +544,12 @@ fn wanted_level(
             heat.scene = Some((c.at, investigate.secs));
         }
     }
+    // a cop comes across a car whose alarm still goes on
+    for (e, c, _) in alarms.iter().filter(|(_, c, by)| by.0 == pe && witnessed(&map.map, &cops, c.pos)) {
+        wanted.level = after_crime(wanted.level, CrimeKind::CarAlarm);
+        reported = Some(c.pos);
+        commands.entity(e).remove::<Unseen>();
+    }
     let seen = witnessed(&map.map, &cops, at).then_some((at, vel));
     wanted.level = heat.track(wanted.level, seen, reported, time.delta_secs());
     // WASTED: a fresh start, like BUSTED
@@ -532,7 +567,6 @@ fn wanted_level(
 fn dispatch(
     mut commands: Commands,
     time: Res<Time>,
-    assets: Res<AssetServer>,
     map: Res<MapRes>,
     defs: Res<Defs>,
     wanted: Res<Wanted>,
@@ -541,11 +575,9 @@ fn dispatch(
     (mut heat, investigate, area): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>),
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     player: Single<&Player>,
     cars: Query<&Car>,
-    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Has<CarAi>, Has<Driver>, Has<crate::sim_area::Frozen>)>,
+    mut police: Query<(Entity, &Car, &mut Police, Has<Wreck>, Has<Sinking>, Option<&mut CarAi>, Has<Driver>, Has<crate::sim_area::Frozen>)>,
     officers: Query<(&Officer, Has<Dead>)>,
 ) {
     let at = focus(&player, &driving, &cars).xz();
@@ -562,11 +594,14 @@ fn dispatch(
             .min_by(|a, b| a.1.pos.xz().distance(s).total_cmp(&b.1.pos.xz().distance(s)))
             .map(|q| q.0)
     });
+    // the way to the station, worked out when a car needs it
+    let mut way_home: Option<Option<Destination>> = None;
     let mut active = 0;
-    for (e, c, mut p, wreck, sinking, patrolling, manned, frozen) in &mut police {
+    for (e, c, mut p, wreck, sinking, ai, manned, frozen) in &mut police {
         p.investigating = scene.is_some() && (p.investigating || nearest == Some(e));
         // out = its officers are out, standing or lying; a car with only dead ones stays empty
-        p.out = officers.iter().any(|(o, _)| o.car == e);
+        p.lost |= officers.iter().any(|(o, dead)| o.car == e && dead);
+        p.out = p.lost || officers.iter().any(|(o, _)| o.car == e);
         let crew_on_foot = officers.iter().any(|(o, dead)| o.car == e && !dead);
         let dist = c.pos.xz().distance(at);
         if driving.0 == Some(e) {
@@ -592,10 +627,20 @@ fn dispatch(
         } else {
             active += 1;
             let chasing = wanted.level > 0 || p.investigating;
-            if !chasing && !p.out && !patrolling {
-                commands.entity(e).insert(CarAi::new(c.pos, c.heading));
-            } else if chasing && patrolling {
-                commands.entity(e).remove::<CarAi>();
+            match ai {
+                // done here: back to the station
+                None if !chasing && !p.out => {
+                    let home = way_home.get_or_insert_with(|| Some(Destination::new(&map.map, nearest_road(&map.map, station_road(&map.map)?)?, |_| true)));
+                    let mut ai = CarAi::new(c.pos, c.heading);
+                    ai.dest = home.clone();
+                    commands.entity(e).insert(ai);
+                }
+                Some(_) if chasing => {
+                    commands.entity(e).remove::<CarAi>();
+                }
+                // stopped in front of it: patrol on
+                Some(mut ai) if c.speed().abs() < STOPPED && ai.dest.as_ref().is_some_and(|d| road_under(&map.map, c.pos) == Some(d.cell)) => ai.dest = None,
+                _ => {}
             }
         }
     }
@@ -604,12 +649,11 @@ fn dispatch(
         return;
     }
     heat.spawn_in = SPAWN_EVERY;
-    let def = defs.vehicles["police"].clone();
-    let half = Vec2::new(def.hitbox[1], def.hitbox[0]) / 2.0;
+    let def = &defs.vehicles["police"];
     let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0);
     // from the road in front of the police station, while it's simulated and near enough to stay
-    let from_station = station(&map.map).and_then(|(desk, out)| {
-        spawn_spots(&map.map, (desk + out * 3.0).xz(), 0.0..=1.0, def.handling.height, def.handling.step).into_iter().find(|s| {
+    let from_station = station_road(&map.map).and_then(|road| {
+        spawn_spots(&map.map, road.xz(), 0.0..=1.0, def.handling.height, def.handling.step).into_iter().find(|s| {
             area.as_ref().is_none_or(|a| a.contains(s.xz())) && s.xz().distance(at).min(s.xz().distance(known)) < DESPAWN_FAR && free(s)
         })
     });
@@ -630,21 +674,9 @@ fn dispatch(
     let exits = map.map.exits(IVec3::new(pos.x.floor() as i32, pos.y.round() as i32 - 1, pos.z.floor() as i32));
     let patrol = wanted.level == 0 && !exits.is_empty();
     let heading = if patrol { exits[rng.pick(exits.len())] as usize as f32 * FRAC_PI_2 } else { heading_of(known - pos.xz()) };
-    // ponytail: same bundle as vehicles::spawn_cars; share a helper once traffic settles
-    let mut car = commands.spawn((
-        InPlay,
-        Mesh3d(meshes.add(def.shape.mesh(def.size))),
-        MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{}.png", def.sprites[0]))))),
-        sprite::transform(pos, heading, shapes::CAR_LIFT),
-        Car { pos, heading, vel: Vec2::ZERO, half, steer: 0.0, input: Pedals::default(), handling: def.handling, rider: def.rider, impact: 0.0 },
-        Health::new(def.damage.health),
-        VehicleDamage::new(&def),
-        Police::default(),
-        Driver,
-    ));
-    if patrol {
-        car.insert(CarAi::new(pos, heading));
-    }
+    let spawn = CarSpawn { pos: pos.into(), angle: heading, sprite: def.sprites[0].clone(), parked: !patrol, driver: true };
+    let car = crate::vehicles::spawn_car(&mut commands, spawn);
+    commands.entity(car).insert(Police::default());
 }
 
 /// Police drivers head for the player along the roads (straight at them when close), backing
@@ -704,7 +736,7 @@ fn chase(
                     None => heat.guess().unwrap_or(seen_at),
                     Some(_) => {
                         // now and then back towards the station, when it's near where you were seen
-                        let home = station(map).map(|(desk, out)| desk + out * 3.0).filter(|h| h.xz().distance(seen_at.xz()) < 2.0 * SEARCH_RADIUS);
+                        let home = station_road(map).filter(|h| h.xz().distance(seen_at.xz()) < 2.0 * SEARCH_RADIUS);
                         let spots = spawn_spots(map, seen_at.xz(), 0.0..=SEARCH_RADIUS, c.handling.height, c.handling.step);
                         match home {
                             Some(home) if rng.next() < BACK_TO_STATION => home,
@@ -961,12 +993,15 @@ fn officers_on_foot(
 fn officer_sprites(
     mut commands: Commands,
     looks: Res<OfficerLooks>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     officers: Query<(Entity, Has<Dead>, Has<Down>), (With<Officer>, Or<(Added<Walk>, Added<Down>, Added<Dead>)>)>,
 ) {
     for (e, dead, down) in &officers {
         let mut officer = commands.entity(e);
         if dead {
-            officer.insert((Mesh3d(looks.lying.clone()), MeshMaterial3d(looks.dead.clone())));
+            // their own material: ambulance.rs fades it out
+            let own = materials.get(&looks.dead).cloned().unwrap_or_default();
+            officer.insert((Mesh3d(looks.lying.clone()), MeshMaterial3d(materials.add(own))));
         } else if down {
             officer.insert(MeshMaterial3d(looks.down.clone()));
         } else {

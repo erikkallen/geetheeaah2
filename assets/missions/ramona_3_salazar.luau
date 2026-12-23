@@ -2,7 +2,7 @@
 -- and two more on the way in. He doesn't run.
 rings_at("south side")
 
-local PARK = vec(13.5, 1, 33.5)
+local PARK = vec(15, 1, 34.5)
 
 dialog("Ramona", {
     "This is the last one, {name}. Victor sits in the park on the west side and waits for me to send somebody.",

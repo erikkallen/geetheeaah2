@@ -130,6 +130,7 @@ fn a_specific_car_and_a_chauffeur_ride() {
     assert_eq!(objective(&game), "Pick up Candy");
     let candy = waiting(&mut game);
     assert_eq!((candy.len(), marked(&mut game)), (1, candy.clone()), "Candy waves, marked");
+    assert_eq!(Some(game.get::<Pedestrian>(candy[0]).look), crate::pedestrians::look("candy"), "in her own look");
     let at = game.get::<Pedestrian>(candy[0]).pos;
     stop_at(&mut game, car, at);
     read(&mut game); // Candy gets in and talks

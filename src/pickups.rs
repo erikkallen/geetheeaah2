@@ -188,10 +188,11 @@ pub struct Carried {
 
 /// Puts gun or ammo `def` in `bar`; false if it gives nothing (ammo without a gun to load it
 /// into). A new gun joins the bar, the same gun again or ammo adds that gun's ammo (ammo goes to
-/// the gun in hand, else to the last one picked up).
+/// the gun in hand, else to the last one picked up; it has no rockets, grenades or bottles).
 fn arm(bar: &mut WeaponBar, def: &PickupDef, defs: &Defs) -> bool {
     let gun = if def.kind == PickupKind::Ammo {
-        bar.held().or(bar.guns.last()).and_then(|g| defs.weapons.get_key_value(&g.kind))
+        let guns = bar.held().into_iter().chain(bar.guns.iter().rev());
+        guns.filter_map(|g| defs.weapons.get_key_value(&g.kind)).find(|(_, w)| w.projectile.is_none())
     } else {
         defs.weapons.iter().find(|(_, w)| w.sprite == def.sprite)
     };
@@ -379,6 +380,9 @@ mod tests {
         c.weapons.select(0);
         assert!(take(&mut c, item("ammo"), &defs));
         assert_eq!(c.weapons.guns[1].ammo, 2 * ammo_of("smg"), "fists in hand: ammo for the last gun");
+        let mut c = carried();
+        assert!(take(&mut c, item("gun_grenade"), &defs));
+        assert!(!take(&mut c, item("ammo"), &defs), "an ammo box has no grenades");
     }
 
     #[test]

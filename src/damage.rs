@@ -32,8 +32,8 @@ impl Plugin for DamagePlugin {
 }
 
 /// Explosion animation speed, frames per second (8 frames).
-const EXPLOSION_FPS: f32 = 16.0;
-const FIRE_FPS: f32 = 10.0;
+pub const EXPLOSION_FPS: f32 = 16.0;
+pub const FIRE_FPS: f32 = 10.0;
 /// The player on foot dies this close to a blast (as a share of its radius).
 const PLAYER_BLAST: f32 = 0.7;
 /// How hard the blast shoves cars away, cells per second at the centre.
@@ -167,12 +167,19 @@ pub struct Anim {
     once: bool,
 }
 
+impl Anim {
+    /// Starting `t` seconds in.
+    pub fn new(frames: Vec<Handle<Mesh>>, fps: f32, t: f32, once: bool) -> Anim {
+        Anim { frames, fps, t, once }
+    }
+}
+
 /// The texture, if it exists: a missing image would show as a white square.
-fn texture(assets: &AssetServer, name: &str) -> Option<Handle<Image>> {
+pub fn texture(assets: &AssetServer, name: &str) -> Option<Handle<Image>> {
     std::path::Path::new(&format!("assets/textures/{name}.png")).exists().then(|| assets.load(format!("textures/{name}.png")))
 }
 
-fn sheet(meshes: &mut Assets<Mesh>, w: f32, h: f32, n: usize) -> Vec<Handle<Mesh>> {
+pub fn sheet(meshes: &mut Assets<Mesh>, w: f32, h: f32, n: usize) -> Vec<Handle<Mesh>> {
     (0..n).map(|i| meshes.add(sprite::quad(w, h, i as f32 / n as f32, (i + 1) as f32 / n as f32))).collect()
 }
 
@@ -353,12 +360,12 @@ fn apply_damage(
     }
 }
 
-/// Who last hurt this (see `culprit`); pedestrians.rs sends it as `Died::source`.
+/// Who last hurt this (see `culprit`; for a car also who last crashed into it, vehicles.rs); pedestrians.rs sends it as `Died::source`.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct HurtBy(pub Entity);
 
 /// Who is to blame for damage from `source`: the player for the car they drive, and for a car
-/// that blows up after they hurt it (`car_hurt_by`, for wrecks); otherwise the source itself.
+/// that blows up after they hurt it or drove into it (`car_hurt_by`, for wrecks); otherwise the source itself.
 fn culprit(source: Entity, driven: Option<Entity>, player: Option<Entity>, car_hurt_by: impl Fn(Entity) -> Option<Entity>) -> Entity {
     match player {
         Some(p) if driven == Some(source) => p,

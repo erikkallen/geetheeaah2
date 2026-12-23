@@ -128,13 +128,12 @@ impl Shape {
 
 /// How far above the ground a person's origin is (their `sprite::transform` lift).
 pub const PERSON_LIFT: f32 = 0.03;
-/// Height of a standing person's hips.
+/// Height of a person's hips above their own feet, standing.
 const HIPS: f32 = 12.0;
 /// Riders are drawn a bit smaller, so the bike shows around them.
 pub const RIDER_SCALE: f32 = 0.8;
 
-/// Where the origin of a person on a motorbike is above the bike's: their hips on the seat, the
-/// legs of the standing pose inside the bike.
+/// Where the origin of a person on a motorbike (`rider`) is above the bike's: their hips on the seat.
 pub fn saddle() -> f32 {
     12.0 * PX - CAR_LIFT - (HIPS * PX - PERSON_LIFT) * RIDER_SCALE
 }
@@ -160,10 +159,31 @@ pub fn walker(i: usize, half: f32) -> Mesh {
         let (x, y) = (16.0 + sgn * half, -sgn * step * 2.0);
         f.limb(Vec3::new(x, 19.5, 20.5 + y), Vec3::new(x, 14.5, 9.5 + y), 2.0, None);
     }
-    f.disc(v(16.0, 17.0), v(half, 5.0), [HIPS - 1.0, 22.0], 0.8, 10); // body
-    f.disc(v(16.0, 15.0), v(4.9, 4.9), [21.0, 27.0], 0.95, 8); // head: hair or cap behind, face in front
-    f.disc(v(16.0, 15.0), v(4.6, 4.6), [27.0, 30.0], 0.6, 8);
-    f.block([13.2, 18.8], [7.2, 11.0], [25.5, 27.0], None); // a cap's visor; without one it's see-through there
+    f.torso(half);
+    f.mesh()
+}
+
+/// Someone sitting on a motorbike, on the first frame of the same sheet: hands on the handlebar,
+/// knees bent beside the tank, feet on the pegs. For an origin `saddle()` above the bike's,
+/// `RIDER_SCALE` big, straight over its middle.
+pub fn rider(half: f32) -> Mesh {
+    let v = Vec2::new;
+    let mut f = Faces::new([32.0 * PX; 2], PERSON_LIFT);
+    f.sheet = v(128.0, 32.0);
+    let shoe = Some(v(32.0 + 19.0, 24.5)); // as in `walker`
+    let (sleeve, skin) = (Some(v(15.0 - half, 18.0)), Some(v(16.0 - half, 11.0)));
+    for sgn in [-1.0, 1.0] {
+        let at = |x: f32, h: f32, y: f32| Vec3::new(16.0 + sgn * x, h, y);
+        let (knee, foot) = (at(6.0, 12.0, 8.5), at(5.0, 4.5, 17.0));
+        f.limb(at(3.5, HIPS, 19.0), knee, 2.0, shoe);
+        f.limb(knee, foot, 1.8, shoe);
+        f.block([foot.x - 2.0, foot.x + 2.0], [13.0, 19.0], [2.5, 5.5], shoe);
+        let (shoulder, grip) = (at(half - 0.5, 19.5, 15.0), at(8.0, 18.0, 4.0));
+        let wrist = shoulder.lerp(grip, 0.7);
+        f.limb(shoulder, wrist, 2.0, sleeve);
+        f.limb(wrist, grip, 1.8, skin);
+    }
+    f.torso(half);
     f.mesh()
 }
 
@@ -358,7 +378,7 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             f.layers(1.5, 3.5, 3);
         }
         // items to pick up: they float, as thick as their outline
-        "gun_pistol" | "gun_shotgun" | "gun_smg" | "ammo" | "armor_vest" | "health_pack" | "cash" | "pill" => {
+        "gun_pistol" | "gun_shotgun" | "gun_smg" | "gun_launcher" | "gun_grenade" | "gun_molotov" | "ammo" | "armor_vest" | "health_pack" | "cash" | "pill" => {
             image(64.0, 64.0);
             f.layers(top - 1.0, top + 5.0, 7);
         }
@@ -485,6 +505,15 @@ impl Faces {
         for k in (0..n).step_by(2) {
             self.face(inside, [peak, p(k, r * top, h[1]), p(k + 1, r * top, h[1]), p(k + 2, r * top, h[1])], None);
         }
+    }
+
+    /// The body and head of someone upright, `half` px wide each side, where people.py draws them.
+    fn torso(&mut self, half: f32) {
+        let v = Vec2::new;
+        self.disc(v(16.0, 17.0), v(half, 5.0), [HIPS - 1.0, 22.0], 0.8, 10); // body
+        self.disc(v(16.0, 15.0), v(4.9, 4.9), [21.0, 27.0], 0.95, 8); // head: hair or cap behind, face in front
+        self.disc(v(16.0, 15.0), v(4.6, 4.6), [27.0, 30.0], 0.6, 8);
+        self.block([13.2, 18.8], [7.2, 11.0], [25.5, 27.0], None); // a cap's visor; without one it's see-through there
     }
 
     /// An arm or leg from `a` to `b` (x, height, y), `half` px thick each way.
@@ -636,12 +665,20 @@ mod tests {
             assert!(pos.iter().all(|p| p[1] + lift > -1e-5), "{name}: under the ground");
         }
         // people (in this test: each test costs a start-up)
-        let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([Lying::Down, Lying::Dead, Lying::Beaten].map(lying));
+        let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([6.0, BODY_HALF, 10.0].map(rider)).chain([Lying::Down, Lying::Dead, Lying::Beaten].map(lying));
         for (i, mesh) in people.enumerate() {
             let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
             let ys = || pos.iter().map(|p| p[1] + PERSON_LIFT);
             assert!(pos.len() / 3 < 300, "person {i}: {} triangles", pos.len() / 3);
             assert!(ys().all(|y| y > -1e-5 && y < crate::common::PERSON_HEIGHT), "person {i}: on the ground, under a doorway");
         }
+        // a rider's hands are where the bike has its handlebar (9.2 to 10.8 px down its sprite,
+        // 15 to 17 high), the feet above the road
+        let mesh = rider(BODY_HALF);
+        let on_bike = |p: &[f32; 3]| (p[2] * RIDER_SCALE / PX + 20.0, (p[1] * RIDER_SCALE + saddle() + CAR_LIFT) / PX);
+        let pos: Vec<_> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(on_bike).collect();
+        assert!(pos.iter().all(|p| p.1 > 3.0), "feet on the pegs, off the road");
+        let hands = pos.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        assert!(pos.iter().filter(|p| p.0 < 10.8).all(|p| (13.0..19.0).contains(&p.1)) && (8.5..10.8).contains(&hands), "hands on the handlebar: {hands}");
     }
 }

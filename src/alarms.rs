@@ -1,7 +1,7 @@
 //! Car alarms. Getting into a parked car (player.rs sends `BrokeIn`) marks it `Stolen`; the
 //! first time, its alarm may go off (`chance`, assets/defs/alarms.json): its indicators and
 //! headlights blink orange for `secs` (car_lights.rs) and that's a `CrimeKind::CarAlarm`, which like any crime only counts when a cop sees
-//! it (police.rs). No alarm, no crime; getting back into a stolen car is free.
+//! it (police.rs): the break-in itself, or the car while the alarm goes on (`Unseen`), once. No alarm, no crime; getting back into a stolen car is free.
 
 use crate::common::{Car, Rng};
 use crate::events::{BrokeIn, Crime, CrimeKind};
@@ -36,6 +36,11 @@ pub struct Stolen;
 #[derive(Component)]
 pub struct Alarm(pub f32);
 
+/// No cop has seen the car since this one set off its alarm: when one does, that's the crime
+/// (police.rs), and this goes. Goes with the alarm too.
+#[derive(Component)]
+pub struct Unseen(pub Entity);
+
 fn break_in(
     mut commands: Commands,
     mut broke: MessageReader<BrokeIn>,
@@ -51,7 +56,7 @@ fn break_in(
         }
         commands.entity(b.car).insert(Stolen);
         if rng.next() < defs.chance {
-            commands.entity(b.car).insert(Alarm(defs.secs));
+            commands.entity(b.car).insert((Alarm(defs.secs), Unseen(b.by)));
             crimes.write(Crime { by: b.by, kind: CrimeKind::CarAlarm, at: c.pos });
         }
     }
@@ -62,7 +67,7 @@ fn count_down(mut commands: Commands, time: Res<Time>, mut alarms: Query<(Entity
     for (e, mut a) in &mut alarms {
         a.0 -= time.delta_secs();
         if a.0 <= 0.0 {
-            commands.entity(e).remove::<Alarm>();
+            commands.entity(e).remove::<(Alarm, Unseen)>();
         }
     }
 }

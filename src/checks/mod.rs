@@ -15,6 +15,7 @@ mod ambulance_job;
 mod character;
 mod crowds;
 mod daynight;
+mod explosives;
 mod garage;
 mod hints;
 mod hits;
@@ -95,7 +96,7 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ))
-            .add_plugins((crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin, crate::tracks::TracksPlugin))
+            .add_plugins((crate::explosives::ExplosivesPlugin, crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin, crate::tracks::TracksPlugin))
             // off unless a test inserts `HintSettings` (checks/hints.rs)
             .add_plugins(crate::hints::HintsPlugin)
             // the same random numbers every run (the game seeds them from the clock): a test

@@ -9,7 +9,8 @@
 //! the nearest pedestrian, car or wall in range. Hits send `Damage`; damage.rs and the victim's
 //! owner do the rest (pedestrians die, cars smash, burn and explode). Every shot sends
 //! `ShotFired` (pedestrians panic) and shooting is a `Crime` (police). Numbers per gun:
-//! assets/defs/weapons.json.
+//! assets/defs/weapons.json. A weapon with a "projectile" there sends that off instead of
+//! pellets: explosives.rs takes it from there.
 
 use crate::common::{Car, Dead, Driving, Health, InPlay, PERSON_RADIUS, Pedestrian, Player, Rng, Sinking, Weapon, forward, right};
 use crate::defs::Defs;
@@ -269,10 +270,17 @@ fn fire(
     let (fwd, side) = (forward(p.heading), right(p.heading));
     let hand2 = p.pos.xz() + fwd * HAND_FORWARD + side * HAND_RIGHT;
     let hand = Vec3::new(hand2.x, p.pos.y + HAND_HEIGHT, hand2.y);
-    shots.write(ShotFired { shooter: pe, from: hand, heading: p.heading });
+    // a throw makes no noise
+    if !def.projectile.as_ref().is_some_and(|s| s.thrown) {
+        shots.write(ShotFired { shooter: pe, from: hand, heading: p.heading });
+    }
     if time.elapsed_secs() >= *next_crime {
         *next_crime = time.elapsed_secs() + CRIME_EVERY;
         crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at: p.pos });
+    }
+    if let Some(shot) = &def.projectile {
+        commands.spawn((InPlay, crate::explosives::Projectile::launch(def, shot, p, pe)));
+        return;
     }
     spawn_fade(&mut commands, &fx.flash, sprite::transform(hand + Vec3::new(fwd.x, 0.0, fwd.y) * FLASH_SIZE / 2.0, p.heading, 0.0), FLASH_SIZE, FLASH_SIZE, FLASH_TIME);
 

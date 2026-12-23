@@ -7,7 +7,7 @@
     "drop_ammo": 12,
     "drop_secs": 60,
 
-    "notice": 3.5,
+    "notice": 3.0,
     "close": 0.9,
     "hear": 7.0,
     "shout": 4.0,
@@ -21,7 +21,7 @@
     "keep": 1.2,
     "leash": 7.0,
 
-    "range": 3.8,
+    "range": 3.2,
     "every": 0.8,
     "spread": 0.16,
     "damage": 7.0,

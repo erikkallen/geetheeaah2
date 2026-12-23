@@ -14,12 +14,11 @@
 //! run on. An armed target is a tougher guard in the target's suit, and stays.
 //!
 //! Like officers they are pedestrians (`Pedestrian` + `Health`) without a `Walk`, moved and drawn
-//! here (`suits` puts their sprites back). Once the mission is over they stop caring, and are gone
+//! here. Once the mission is over they stop caring, and are gone
 //! when out of view. A dead guard drops their gun (`GunDrop`).
 
 use crate::common::{
-    Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, Sinking, Walk, Weapon, blocking_cars, floor_for, focus, forward, person_outline, right,
-    walk_frames,
+    Car, Dead, Driver, Driving, Health, InPlay, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Player, Rng, Sinking, Walk, Weapon, blocking_cars, floor_for, focus, forward, person_outline, right,
 };
 use crate::damage::{Burning, HurtBy, Wreck};
 use crate::defs::Defs;
@@ -28,11 +27,11 @@ use crate::events::{Damage, Died, ShotFired};
 use crate::kerbs;
 use crate::map::{Map, Surface};
 use crate::missions::Missions;
-use crate::pedestrians::{Down, PANIC_SPEED, PEDESTRIAN_SPEED, Panic};
+use crate::pedestrians::{Down, PANIC_SPEED, PEDESTRIAN_SPEED, Panic, look, set_look, spawn_pedestrian};
 use crate::pickups::{GlowLook, in_reach, make_glow};
 use crate::police::{Gunfire, TURNS, clear_shot, walk_step};
 use crate::schedule::Stage;
-use crate::shapes::{self, Lying, PERSON_LIFT};
+use crate::shapes::PERSON_LIFT;
 use crate::sim_area::Frozen;
 use crate::sprite;
 use crate::traffic::{CarAi, Destination};
@@ -54,12 +53,11 @@ impl Plugin for GuardsPlugin {
     fn build(&self, app: &mut App) {
         let numbers: Numbers = crate::defs::settings(crate::defs::DEFS_DIR, "guards.json", "guards").unwrap_or_else(|e| panic!("{e}"));
         app.insert_resource(numbers)
-            .add_systems(Startup, load_looks)
             .add_systems(Update, (stand_down, raise_alarm).chain().in_set(Stage::Ai))
             .add_systems(Update, (guard, flee).in_set(Stage::Movement))
             .add_systems(Update, take_guns.in_set(Stage::Combat))
             .add_systems(Update, ride.in_set(Stage::Deaths))
-            .add_systems(Update, (suits, drop_guns).in_set(Stage::Effects));
+            .add_systems(Update, (on_their_feet, drop_guns).in_set(Stage::Effects));
     }
 }
 
@@ -115,6 +113,8 @@ pub enum Role {
 #[derive(Component)]
 pub struct Guard {
     role: Role,
+    /// Their walk cycle (`Walk` would have pedestrians.rs move them).
+    frames: [Handle<Mesh>; 4],
     boss: Option<Entity>,
     /// Their post; with a boss: from where the boss is.
     home: Vec3,
@@ -158,32 +158,11 @@ impl Guard {
 #[derive(Component)]
 pub struct Aboard(pub Entity);
 
-/// The sprites: the guards' dark suit and the target's white one.
-#[derive(Resource)]
-struct Looks {
-    frames: [Handle<Mesh>; 4],
-    lying: [Handle<Mesh>; 2],
-    /// walk, down, dead; per suit.
-    suits: [[Handle<StandardMaterial>; 3]; 2],
-}
-
-fn load_looks(mut commands: Commands, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let suits = ["guard", "mobster"].map(|n| ["walk", "down", "dead"].map(|pose| materials.add(sprite::material(assets.load(format!("textures/{n}_{pose}.png"))))));
-    let frames = walk_frames(&mut meshes, shapes::BODY_HALF);
-    commands.insert_resource(Looks { frames, lying: [Lying::Down, Lying::Dead].map(|l| meshes.add(shapes::lying(l))), suits });
-}
-
-impl Looks {
-    fn suit(&self, g: &Guard) -> &[Handle<StandardMaterial>; 3] {
-        &self.suits[(g.role != Role::Guard) as usize]
-    }
-}
-
-/// The nearest place to `at` where someone can stand off the road, at most 2 cells away; `at`
+/// The nearest place to `at` where someone can stand off the road (and its crossings: cars), at most 2 cells away; `at`
 /// itself when there is none.
 fn free_spot(map: &Map, at: Vec3) -> Vec3 {
     let free = |p: &Vec3| {
-        floor_for(map, *p, &person_outline(), PERSON_HEIGHT, PERSON_STEP).is_some() && map.surface_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP).is_some_and(Surface::for_pedestrians)
+        floor_for(map, *p, &person_outline(), PERSON_HEIGHT, PERSON_STEP).is_some() && map.surface_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP) == Some(Surface::Ground)
     };
     let ring = |r: i32| (0..12).map(move |k| forward(k as f32 * std::f32::consts::TAU / 12.0) * 0.25 * r as f32);
     (0..=8).flat_map(ring).map(|o| at + Vec3::new(o.x, 0.0, o.y)).find(free).unwrap_or(at)
@@ -191,24 +170,23 @@ fn free_spot(map: &Map, at: Vec3) -> Vec3 {
 
 /// Spawns someone of `role` at the free spot nearest `at`; a guard with a `boss` stays with them.
 /// The entity is there at once, its parts follow.
-pub fn spawn(commands: &mut Commands, at: Vec3, heading: f32, role: Role, boss: Option<Entity>) -> Entity {
-    let e = commands.spawn(InPlay).id();
+pub fn spawn(commands: &mut Commands, map: &Map, at: Vec3, heading: f32, role: Role, boss: Option<Entity>) -> Entity {
+    let pos = free_spot(map, at);
+    let e = spawn_pedestrian(commands, pos, heading);
+    set_look(commands, e, look(if role == Role::Guard { "guard" } else { "mobster" }).expect("in pedestrians.rs CAST"));
     commands.queue(move |world: &mut World| {
-        let pos = free_spot(&world.resource::<MapRes>().map, at);
-        let boss = boss.filter(|&b| world.get::<Pedestrian>(b).is_some());
-        let home = pos - boss.map_or(Vec3::ZERO, |b| world.get::<Pedestrian>(b).unwrap().pos);
-        let stand = world.resource_mut::<crate::common::Rng>().range(0.8, 1.2);
+        let boss_at = boss.and_then(|b| Some((b, world.get::<Pedestrian>(b)?.pos)));
+        let (boss, home) = boss_at.map_or((None, pos), |(b, at)| (Some(b), pos - at));
+        let stand = world.resource_mut::<Rng>().range(0.8, 1.2);
         let n = world.resource::<Numbers>();
         let health = match role {
             Role::Guard => n.health,
             Role::Target => n.target_health,
             Role::ArmedTarget => n.boss_health,
         };
-        let g = Guard { role, boss, home, heading, alert: 0.0, shoot_in: 0.0, stand, stroll: (Vec2::ZERO, 2.0 * stand), walked: 0.0, car: None, fled: 0.0, off: false };
-        let looks = world.resource::<Looks>();
-        let (mesh, material) = (looks.frames[0].clone(), looks.suit(&g)[0].clone());
-        let ped = Pedestrian { pos, heading, turn_in: 0.0, look: 0 };
-        world.entity_mut(e).insert((Mesh3d(mesh), MeshMaterial3d(material), sprite::transform(pos, heading, PERSON_LIFT), ped, Health::new(health), g));
+        let frames = world.entity_mut(e).take::<Walk>().expect("a pedestrian").frames;
+        let g = Guard { role, frames, boss, home, heading, alert: 0.0, shoot_in: 0.0, stand, stroll: (Vec2::ZERO, 2.0 * stand), walked: 0.0, car: None, fled: 0.0, off: false };
+        world.entity_mut(e).insert((Health::new(health), g));
     });
     e
 }
@@ -237,15 +215,15 @@ impl Prey<'_, '_> {
 
 /// The mission is over: they stop caring, and go once out of view. A getaway car is traffic then.
 fn stand_down(mut commands: Commands, missions: Option<Res<Missions>>, prey: Prey, n: Res<Numbers>, mut guards: Query<(Entity, &mut Guard, Option<&Pedestrian>, Option<&Aboard>), Without<Dead>>, mut ais: Query<&mut CarAi>) {
-    if missions.is_some_and(|m| m.run.is_some()) {
-        return;
-    }
+    let over = missions.is_none_or(|m| m.run.is_none());
     for (e, mut g, p, aboard) in &mut guards {
-        (g.off, g.alert) = (true, 0.0);
-        if let Some(mut ai) = aboard.and_then(|a| ais.get_mut(a.0).ok()) {
-            (ai.dest, ai.leave_area) = (None, false);
+        if over && !g.off {
+            (g.off, g.alert) = (true, 0.0);
+            if let Some(mut ai) = aboard.and_then(|a| ais.get_mut(a.0).ok()) {
+                (ai.dest, ai.leave_area) = (None, false);
+            }
         }
-        if p.is_none_or(|p| p.pos.xz().distance(prey.at().xz()) > n.near + 2.0) {
+        if g.off && p.is_none_or(|p| p.pos.xz().distance(prey.at().xz()) > n.near + 2.0) {
             commands.entity(e).despawn();
         }
     }
@@ -256,7 +234,7 @@ fn raise_alarm(
     map: Res<MapRes>,
     n: Res<Numbers>,
     prey: Prey,
-    mut rng: ResMut<crate::common::Rng>,
+    mut rng: ResMut<Rng>,
     mut shots: MessageReader<ShotFired>,
     mut damage: MessageReader<Damage>,
     mut guards: Query<(Entity, &mut Guard, &Pedestrian, Has<Dead>)>,
@@ -302,11 +280,11 @@ fn walk(map: &Map, cars: &[&Car], ped: &mut Pedestrian, want: f32, dist: f32, dt
 }
 
 /// Shows `ped` where they are, a step on when `moving`.
-fn draw(looks: &Looks, g: &mut Guard, ped: &Pedestrian, moving: f32, t: &mut Transform, mesh: &mut Mesh3d) {
+fn draw(g: &mut Guard, ped: &Pedestrian, moving: f32, t: &mut Transform, mesh: &mut Mesh3d) {
     g.walked += moving;
     let frame = if moving > 0.0 { (g.walked / STRIDE) as usize % 4 } else { 0 };
-    if mesh.0 != looks.frames[frame] {
-        mesh.0 = looks.frames[frame].clone();
+    if mesh.0 != g.frames[frame] {
+        mesh.0 = g.frames[frame].clone();
     }
     *t = sprite::transform(ped.pos, ped.heading, PERSON_LIFT);
 }
@@ -318,7 +296,6 @@ fn guard(
     time: Res<Time>,
     map: Res<MapRes>,
     n: Res<Numbers>,
-    looks: Res<Looks>,
     prey: Prey,
     mut gun: Gunfire,
     mut guards: Query<(Entity, &mut Guard, &mut Pedestrian, &mut Transform, &mut Mesh3d), (Without<Dead>, Without<Down>, Without<Frozen>)>,
@@ -379,7 +356,7 @@ fn guard(
                 ped.heading = g.heading;
             }
         }
-        draw(&looks, &mut g, &ped, moved, &mut t, &mut mesh);
+        draw(&mut g, &ped, moved, &mut t, &mut mesh);
     }
 }
 
@@ -391,7 +368,6 @@ fn flee(
     time: Res<Time>,
     map: Res<MapRes>,
     n: Res<Numbers>,
-    looks: Res<Looks>,
     prey: Prey,
     wrecks: Query<(), With<Wreck>>,
     mut targets: Query<(Entity, &mut Guard, &mut Pedestrian, &mut Transform, &mut Mesh3d, Option<&mut Panic>, Has<Walk>), (Without<Dead>, Without<Down>, Without<Frozen>)>,
@@ -421,14 +397,14 @@ fn flee(
             let (step, cars) = (PANIC_SPEED * dt, prey.cars.iter().collect::<Vec<_>>());
             let want = heading_of((c.pos - ped.pos).xz());
             let moved = if walk(map, &cars, &mut ped, want, step, dt) { step } else { 0.0 };
-            draw(&looks, &mut g, &ped, moved, &mut t, &mut mesh);
+            draw(&mut g, &ped, moved, &mut t, &mut mesh);
             continue;
         }
         let from = prey.at().xz();
         match panic {
             Some(mut p) if on_foot => (p.from, p.left) = (from, 1.0),
             _ => {
-                commands.entity(e).insert((Walk { frames: looks.frames.clone(), walked: 0.0, moving: false }, Panic { from, left: 1.0 }));
+                commands.entity(e).insert((Walk { frames: g.frames.clone(), walked: 0.0, moving: false }, Panic { from, left: 1.0 }));
             }
         }
     }
@@ -464,30 +440,10 @@ fn ride(
     }
 }
 
-/// pedestrians.rs knocks them down, gets them up and lays them out with a pedestrian's sprites:
-/// their own again. Up again they fight on, but for a target running on foot.
-#[allow(clippy::type_complexity)]
-fn suits(
-    mut commands: Commands,
-    looks: Res<Looks>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    guards: Query<(Entity, &Guard, Has<Dead>, Has<Down>), (With<Pedestrian>, Or<(Added<Walk>, Added<Down>, Added<Dead>)>)>,
-) {
-    for (e, g, dead, down) in &guards {
-        let [walk, lying, body] = looks.suit(g);
-        let mut someone = commands.entity(e);
-        if dead {
-            // a material of its own: whoever clears the body away may fade it out
-            let own = materials.get(body).cloned().unwrap_or_default();
-            someone.insert((Mesh3d(looks.lying[1].clone()), MeshMaterial3d(materials.add(own))));
-        } else if down {
-            someone.insert(MeshMaterial3d(lying.clone()));
-        } else {
-            someone.insert((Mesh3d(looks.frames[0].clone()), MeshMaterial3d(walk.clone())));
-            if g.role != Role::Target {
-                someone.remove::<(Walk, Panic)>();
-            }
-        }
+/// Knocked down and up again (pedestrians.rs), the armed ones fight on instead of running away.
+fn on_their_feet(mut commands: Commands, guards: Query<(Entity, &Guard), Added<Walk>>) {
+    for (e, _) in guards.iter().filter(|(_, g)| g.role != Role::Target) {
+        commands.entity(e).remove::<(Walk, Panic)>();
     }
 }
 

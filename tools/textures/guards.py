@@ -2,8 +2,8 @@
 
 guard: a near-black suit with a white shirt, slicked-back black hair and sunglasses.
 mobster (the target): a cream suit and a cream hat with a dark band. <name>_walk (128x32),
-_down and _dead (48x48): the poses of people.py and melee.py. No random numbers of its own but the stars
-over a knocked-down head.
+_down, _beaten and _dead (48x48): the poses of people.py and melee.py. No random numbers of its own but the stars
+and drops of melee.py.
 """
 import melee
 from _base import *  # noqa: F401,F403
@@ -29,7 +29,7 @@ def dress(img, i, name):
         img.alpha_composite(big.resize((32, 32), Image.LANCZOS), (x, 0))
 
 
-# melee.down draws from its group's random sequence: lend it another, so groups after this one
+# melee.py draws from its group's random sequence: lend it another, so groups after this one
 # get the same numbers with or without it
 theirs, melee.rng = melee.rng, random.Random(1987)
 for name, (suit, hair, skin, hat) in LOOKS.items():
@@ -39,5 +39,6 @@ for name, (suit, hair, skin, hat) in LOOKS.items():
         dress(sheet, i, name)
     sheet.save(OUT / f"{name}_walk.png")
     melee.down(name, suit, hair, skin)
+    melee.beaten(name, suit, hair, skin)
     dead(name, suit, hair, skin, hat)
 melee.rng = theirs

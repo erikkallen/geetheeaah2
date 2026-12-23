@@ -95,6 +95,27 @@ const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
 pub const PEDESTRIAN_SPRITES: [&str; 9] =
     ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
+/// People of the missions, never in the random crowd; their looks come after those.
+const CAST: [&str; 3] = ["candy", "guard", "mobster"];
+
+fn look_names() -> impl Iterator<Item = &'static str> {
+    PEDESTRIAN_SPRITES.into_iter().chain(CAST)
+}
+
+/// Gives a person just spawned another look (`look`, `Pedestrian::look`).
+pub fn set_look(commands: &mut Commands, e: Entity, look: usize) {
+    commands.queue(move |world: &mut World| {
+        let material = world.resource::<Looks>().walk[look].clone();
+        world.get_mut::<Pedestrian>(e).unwrap().look = look;
+        world.entity_mut(e).insert(MeshMaterial3d(material));
+    });
+}
+
+/// The look called `name` ("candy").
+pub fn look(name: &str) -> Option<usize> {
+    look_names().position(|n| n == name)
+}
+
 /// The sprites, and where on the start level people may walk; `keep_crowd` puts them there.
 fn spawn_pedestrians(
     mut commands: Commands,
@@ -107,8 +128,8 @@ fn spawn_pedestrians(
     // the sprites first: scenarios spawn their own people with them too
     let frames = walk_frames(&mut meshes, shapes::BODY_HALF);
     let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
-    let walk = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "walk")).collect();
-    let down = PEDESTRIAN_SPRITES.iter().map(|n| material(&mut materials, n, "down")).collect();
+    let walk = look_names().map(|n| material(&mut materials, n, "walk")).collect();
+    let down = look_names().map(|n| material(&mut materials, n, "down")).collect();
     commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(shapes::lying(Lying::Down)) });
     let map = &map.map;
     let mut cells: HashMap<(i32, i32), Vec<[i32; 3]>> = HashMap::new();
@@ -530,7 +551,7 @@ fn kill(
     p: &Pedestrian,
     sprite: &str,
 ) {
-    let name = PEDESTRIAN_SPRITES[p.look];
+    let name = look_names().nth(p.look).unwrap();
     let mut body = commands.entity(e);
     body.insert(Dead).remove::<(Walk, Down, Panic, Tumble)>();
     if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {

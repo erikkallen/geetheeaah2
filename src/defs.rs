@@ -181,6 +181,35 @@ pub struct WeaponDef {
     /// HUD icon texture (e.g. "icon_pistol"); none shows no icon.
     #[serde(default)]
     pub icon: Option<String>,
+    /// What it fires or throws instead of pellets (explosives.rs).
+    #[serde(default)]
+    pub projectile: Option<ProjectileDef>,
+}
+
+/// A rocket, grenade or petrol bomb; see explosives.rs. The weapon's `damage` is that of the
+/// blast at its middle, or per second in the fire; its `range` how far a rocket flies, or where
+/// something thrown lands on flat ground.
+#[derive(Deserialize, Clone, Debug)]
+pub struct ProjectileDef {
+    /// Its texture and size in cells.
+    pub sprite: String,
+    pub size: f32,
+    /// Texture and size of the weapon in hand, when that isn't the projectile itself.
+    #[serde(default)]
+    pub held: Option<(String, f32)>,
+    /// Over the ground, cells per second.
+    pub speed: f32,
+    /// Flies in an arc instead of straight on.
+    #[serde(default)]
+    pub thrown: bool,
+    /// Thrown: seconds until it goes off; without, it breaks on what it hits first.
+    #[serde(default)]
+    pub fuse: Option<f32>,
+    /// Of the blast or the fire, cells.
+    pub radius: f32,
+    /// Leaves a fire for this many seconds instead of a blast.
+    #[serde(default)]
+    pub burn: Option<f32>,
 }
 
 /// An item lying on the map that the player picks up by walking over it; see pickups.rs.
