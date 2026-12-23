@@ -8,10 +8,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- `feat/bank-heist`: **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 
 ## In progress
 
+- `feat/bank-heist`: **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 - `feat/swimming`: **swim in shallow water** near the shore; in the deep ocean **a shark eats you** (animation). A car driven into water sinks in about 3 seconds: you can still get out in that time and swim, if it's shallow.
 - `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
 - (same session, which now owns `tools/gen_map.py`): **New York**, a new area on the same map reached by ferry: downtown in the 80s, run-down and gloomy. Not merged until the user has played it and says so.
