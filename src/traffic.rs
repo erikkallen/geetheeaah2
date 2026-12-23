@@ -267,6 +267,7 @@ pub struct CarAi {
 
 /// Where a driver is heading: a road cell, and how many cells from it every road cell that leads
 /// there is, the way traffic may drive (`Map::exits`).
+#[derive(Clone)]
 pub struct Destination {
     pub cell: IVec3,
     dist: HashMap<IVec3, u32>,

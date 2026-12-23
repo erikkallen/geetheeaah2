@@ -3,7 +3,8 @@
 use super::*;
 use crate::common::{Car, Driver, Health, RespawnPoint, Wanted};
 use crate::events::{Crime, CrimeKind, ShotFired};
-use crate::police::{Officer, Police, set_unseen};
+use crate::police::{DeskOfficer, Officer, Police, set_unseen};
+use crate::traffic::CarAi;
 
 /// A police car with its crew in it, standing still.
 fn police_car(game: &mut Game, pos: Vec3, angle: f32) -> Entity {
@@ -20,6 +21,7 @@ fn nearest_police(game: &mut Game) -> f32 {
 
 /// was `police`: wanted 2, standing on the sidewalk: police cars turn up, from the road in
 /// front of the police station (the building, with a room and its door onto the road), and drive up.
+/// Not wanted any more, they head back there and patrol on. An officer stands at the desk.
 #[test]
 fn wanted_brings_police_cars() {
     let mut map = maps::plain();
@@ -36,6 +38,19 @@ fn wanted_brings_police_cars() {
     let close = game.until(15.0, |g| nearest_police(g) < 2.0);
     let n = game.all::<Police>().len();
     assert!(close, "{n} police cars, the nearest {:.1} cells away after 15 s", nearest_police(&mut game));
+    assert_eq!((game.all::<DeskOfficer>().len(), game.all::<Officer>().iter().filter(|&&o| game.has::<DeskOfficer>(o)).count()), (1, 0));
+
+    // crews out on foot get back in first: only look at a car with its crew in it
+    game.res_mut::<SpawnSettings>().police_patrols = true;
+    game.res_mut::<Wanted>().level = 0;
+    let heading_home = |g: &mut Game| g.all::<Police>().into_iter().find(|&c| g.app.world().get::<CarAi>(c).is_some_and(|ai| ai.dest.is_some()));
+    assert!(game.until(3.0, |g| heading_home(g).is_some()), "no car heads back to the station");
+    let car = heading_home(&mut game).unwrap();
+    assert_eq!(game.get::<CarAi>(car).dest.as_ref().map(|d| d.cell), Some(IVec3::new(25, 0, 16)));
+    // (not driving all the way there)
+    (game.get_mut::<Car>(car).pos, game.get_mut::<Car>(car).vel) = (Vec3::new(25.5, 1.0, 16.69), Vec2::ZERO);
+    game.frames(2);
+    assert!(game.get::<CarAi>(car).dest.is_none(), "back at the station: doesn't patrol on");
 }
 
 /// was `busted`: wanted 1 with a police car stopped beside you: busted, home, not wanted.
