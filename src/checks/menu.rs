@@ -1,6 +1,7 @@
 //! The title screen, the pause menu and F5 (how they look: the `menu` scenario).
 
 use super::*;
+use crate::audio::{Requests, Sfx, SoundPlugin};
 use crate::character::{Action, CharacterScreen};
 use crate::common::{Car, Driving};
 use crate::dialog::{Dialog, DialogPlugin};
@@ -15,12 +16,27 @@ fn paused(game: &Game) -> bool {
     game.res::<Time<Virtual>>().is_paused()
 }
 
+/// `tap`, and whether it clicked.
+fn clicks(game: &mut Game, key: KeyCode) -> bool {
+    game.press(key);
+    game.frame();
+    let click = game.res::<Requests>().once.contains(&(Sfx::Click, None));
+    game.release(key);
+    game.frame();
+    click
+}
+
+/// Whether an engine, a banner's jingle and a click wait now.
+fn held(game: &Game) -> [bool; 3] {
+    [Sfx::Engine, Sfx::Passed, Sfx::Click].map(|s| game.res::<Requests>().holds(s))
+}
+
 /// One game for all of it: another costs its start-up again (AGENTS.md budget).
 #[test]
 fn title_play_pause_and_editor() {
     let mut game = Game::build(maps::plain(), SpawnSettings::none(), |app| {
         // (the callers: the dialog colours its speaker, without the missions here)
-        app.insert_resource(crate::missions::Callers::load()).add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin));
+        app.insert_resource(crate::missions::Callers::load()).add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin, SoundPlugin));
     });
     assert!(game.all::<Menu>().is_empty() && game.all::<CharacterScreen>().is_empty(), "play starts at once");
 
@@ -36,6 +52,7 @@ fn title_play_pause_and_editor() {
     game.frames(10);
     assert_eq!(game.get::<Car>(car).pos, at, "the car drives on");
     assert_eq!(game.res::<Driving>().0, Some(car), "E got you out of the car");
+    assert_eq!(held(&game), [true, true, false], "sound in the pause menu");
 
     // Escape again: on with it; the key held on doesn't pause again
     game.press(KeyCode::Escape);
@@ -44,6 +61,7 @@ fn title_play_pause_and_editor() {
     game.frames(3);
     game.release(KeyCode::Escape);
     assert!(game.all::<Menu>().is_empty() && !paused(&game), "still paused");
+    assert_eq!(held(&game), [false; 3], "sound goes on");
     game.release(KeyCode::ArrowUp);
     game.press(KeyCode::ArrowUp);
     game.frames(10);
@@ -58,13 +76,13 @@ fn title_play_pause_and_editor() {
     assert!(game.all::<Menu>().is_empty() && game.res::<Dialog>().is_open() && paused(&game));
     game.tap(KeyCode::Escape);
     assert!(game.all::<Menu>().is_empty());
-    game.tap(KeyCode::Enter);
+    assert_eq!(held(&game), [true, false, false], "sound in a dialog");
+    assert!(clicks(&mut game, KeyCode::Enter), "the dialog's own click");
     assert!(!game.res::<Dialog>().is_open() && !paused(&game));
 
     // pause, down to the title screen: the game is gone, time runs
-    game.tap(KeyCode::Escape);
-    game.tap(KeyCode::ArrowDown);
-    game.tap(KeyCode::Enter);
+    assert!(!clicks(&mut game, KeyCode::Escape), "opening isn't a move");
+    assert!(clicks(&mut game, KeyCode::ArrowDown) && clicks(&mut game, KeyCode::Enter), "the pause menu clicks");
     assert_eq!(state(&game), AppState::Title);
     assert!(game.all::<Player>().is_empty() && !paused(&game));
     assert_eq!(game.all::<Menu>().len(), 1);
@@ -72,14 +90,15 @@ fn title_play_pause_and_editor() {
     assert_eq!(state(&game), AppState::Title, "Escape does nothing on the title");
 
     // choose the player and back
-    game.tap(KeyCode::ArrowDown);
-    game.tap(KeyCode::Enter);
+    assert!(!clicks(&mut game, KeyCode::KeyX));
+    assert!(clicks(&mut game, KeyCode::ArrowDown) && clicks(&mut game, KeyCode::Enter), "the title clicks");
     assert!(!game.all::<CharacterScreen>().is_empty());
     game.tap(KeyCode::Enter);
     game.tap(KeyCode::F5);
     assert!(!game.all::<CharacterScreen>().is_empty() && state(&game) == AppState::Title, "keys go to the character screen");
     game.world().write_message(Action::Play);
     game.frame();
+    assert!(game.res::<Requests>().once.contains(&(Sfx::Click, None)), "the character screen clicks");
     assert!(game.all::<CharacterScreen>().is_empty() && state(&game) == AppState::Title && !paused(&game));
 
     // up to Play

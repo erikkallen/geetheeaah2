@@ -92,6 +92,15 @@ fn game_events_ask_for_their_sounds() {
     };
     assert_eq!([screech(33.5, true), screech(33.5, false), screech(10.5, true)], [true, false, false]);
 
+    // an AI car going by, not one standing still
+    let ai = game.car("car_blue", at + Vec3::new(-2.0, 0.0, 1.5), EAST, false);
+    game.frame();
+    assert!(!loops(&game).contains(&(ai, Sfx::Traffic)), "standing still");
+    game.get_mut::<Car>(ai).vel = Vec2::X;
+    game.frame();
+    assert!(loops(&game).contains(&(ai, Sfx::Traffic)) && !loops(&game).contains(&(car, Sfx::Traffic)), "{:?}", loops(&game));
+    game.world().entity_mut(ai).despawn();
+
     // on foot: footsteps
     game.drive(None);
     game.place(at - Vec3::Z * 1.5);

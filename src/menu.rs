@@ -11,7 +11,6 @@ use crate::AppState;
 use crate::character::{CharacterScreen, CharacterSelect};
 use crate::dialog::Dialog;
 use crate::editor::{Editor, MeshView};
-use bevy::audio::{AudioSink, AudioSinkPlayback};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
 use bevy::input::mouse::{AccumulatedMouseScroll, accumulate_mouse_scroll_system, mouse_button_input_system};
@@ -68,7 +67,7 @@ impl Plugin for MenuPlugin {
                 PreUpdate,
                 menu_keys.in_set(InputSystems).after(keyboard_input_system).after(mouse_button_input_system).after(accumulate_mouse_scroll_system),
             )
-            .add_systems(Update, (toggle_play, act, paint, step_aside, hush).chain())
+            .add_systems(Update, (toggle_play, act, paint, step_aside).chain())
             .add_systems(Update, circle.run_if(in_state(AppState::Title)));
     }
 }
@@ -173,17 +172,6 @@ fn step_aside(menus: Query<&Children, With<Menu>>, screen: Query<(), With<Charac
     for &e in menus.iter().flatten() {
         if let Ok(mut v) = nodes.get_mut(e) {
             v.set_if_neq(show);
-        }
-    }
-}
-
-/// Engines, sirens and the phone hold their breath while the pause menu is up.
-fn hush(menus: Query<(), With<Menu>>, sinks: Query<&AudioSink>) {
-    for s in &sinks {
-        if !menus.is_empty() {
-            s.pause();
-        } else if s.is_paused() {
-            s.play();
         }
     }
 }
