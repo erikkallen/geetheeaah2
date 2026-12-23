@@ -11,6 +11,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- The known issues below, all of them, split by files (the list is cleaned up as branches merge):
+  - `feat/people-get-in`: people picked up walk to the car and get in; menus (look kept, unsaved-map warning), missions and taxi/ambulance job issues, screen scenario timing, README.
+  - `fix/sound-issues`: `audio.rs`: screech rule, traffic engines, panning, pausing, menu clicks.
+  - `fix/traffic-issues`: `traffic.rs`, `vehicles.rs`, `car_lights.rs`, `police.rs`, `ambulance.rs`, `alarms.rs`, `parking.rs`, `damage.rs`, `taxis.rs` (AI taxis).
+  - `fix/map-issues`: `tools/gen_map.py`, map data and its tests.
+  - `fix/look-issues`: textures, 8-bit set, `shapes.rs`, `daynight.rs`, `guidance.rs`, the editor palette.
 
 ## Done
 
