@@ -14,7 +14,7 @@
 
 use crate::AppState;
 use crate::ambulance::{Ambulance, Job};
-use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Walk, Wanted, right};
+use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Walk, Wanted};
 use crate::events::{BrokeIn, Busted, Died, Exploded, Knocked, Punched, ShotFired};
 use crate::schedule::Stage;
 use crate::sim_area::Frozen;
@@ -36,8 +36,6 @@ pub const MAX_VOICES: usize = 12;
 pub const MAX_LOOPS: usize = 6;
 /// A crash this hard (closing speed, as `Car::impact`) is heard: damage.rs's `min_crash_speed`.
 const CRASH_SPEED: f32 = 1.0;
-/// Sideways speed (cells/s) at which the tyres squeal.
-const DRIFT_SPEED: f32 = 1.2;
 /// A footstep every two strides of the walk cycle (player.rs `STRIDE`).
 const STEP: f32 = 0.24;
 /// A one-shot's entity goes after this long even if it never played (no audio device).
@@ -328,6 +326,7 @@ fn loops(
     wanted: Res<Wanted>,
     missions: Option<Res<crate::missions::Missions>>,
     guidance: Option<Res<crate::missions::Guidance>>,
+    marks: Res<crate::tracks::Marks>,
     cars: Query<&Car>,
     alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>)>,
     police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
@@ -337,7 +336,7 @@ fn loops(
     if let Some((e, c)) = driving.0.and_then(|e| Some((e, cars.get(e).ok()?))) {
         let pace = (c.vel.length() / c.handling.max_speed.max(0.1)).min(1.5);
         add(e, Sfx::Engine, c.pos, 0.7 + 1.1 * pace);
-        if c.vel.dot(right(c.heading)).abs() > DRIFT_SPEED {
+        if marks.laying(e) {
             add(e, Sfx::Tyres, c.pos, 1.0);
         }
         if keys.pressed(HORN_KEY) {

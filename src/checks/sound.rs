@@ -21,7 +21,10 @@ fn loops(game: &Game) -> Vec<(Entity, Sfx)> {
 
 #[test]
 fn game_events_ask_for_their_sounds() {
-    let mut game = Game::build(maps::ground(40, 5), SpawnSettings::none(), |app| {
+    // (tile 0, soft ground: no tyre marks there; road at the east end)
+    let mut map = maps::ground(40, 5);
+    maps::paint(&mut map, 30..40, 0..5, Surface::Road);
+    let mut game = Game::build(map, SpawnSettings::none(), |app| {
         app.add_plugins(SoundPlugin);
     });
     let at = Vec3::new(20.5, 1.0, 2.5);
@@ -75,6 +78,19 @@ fn game_events_ask_for_their_sounds() {
     let fast = game.res::<Requests>().loops.iter().find(|l| l.sfx == Sfx::Engine).unwrap().speed;
     assert!(fast > idle, "engine pitch {idle} -> {fast}");
     assert!(!loops(&game).iter().any(|l| l.1 == Sfx::Horn));
+
+    // the tyres: braking hard on the road, not on soft ground and not just driving
+    let mut screech = |x: f32, brake: bool| {
+        let mut c = game.get_mut::<Car>(car);
+        (c.pos, c.heading, c.vel) = (Vec3::new(x, 1.0, 3.5), EAST, Vec2::X * c.handling.max_speed);
+        if brake {
+            game.press(KeyCode::ArrowDown);
+        }
+        game.frame();
+        game.release(KeyCode::ArrowDown);
+        loops(&game).contains(&(car, Sfx::Tyres))
+    };
+    assert_eq!([screech(33.5, true), screech(33.5, false), screech(10.5, true)], [true, false, false]);
 
     // on foot: footsteps
     game.drive(None);
