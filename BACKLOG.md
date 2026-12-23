@@ -11,13 +11,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- **The rest in 3D** (session "3D sprites for top-down game"): the user likes the 3D regular car, so now the other vehicles (sports, old, truck, motorbike, police, ambulance), then people, then objects. On `feat/3d-cars`, a group at a time; each is merged once the user has played it and says so. The camera stays straight down.
-  - How: a script makes the shapes (Blender 5.3 is installed, headless; glTF loading is already in Bevy's default features) and the existing sprite is laid over the shape from above (planar UVs). That keeps the colours, wrecks, respray and 8-bit look, and `missions.rs` `kind_of` and `taxis.rs`, which recognise a car by its texture. A test render of four car sprites on one shape looked right; people are untried.
-  - Raise what now lies just above the flat car: lamps, dents, flames, taxi sign, bike riders. People: a mesh per walk frame fits `Walk::frames` (no skeleton); lying, dead and riding poses are extra. Objects: 51 kinds, many can share a shape or stay flat (towels, shop signs).
-  - Movement, hitboxes and AI stay as they are. Keep people under about 300 triangles; measure `perf-town` before and after (about 4,100 objects on the map, 1,560 of them fences).
 
 ## Done
 
+- `feat/3d-rest`: every vehicle, people (walking, riding, lying, dead; the player with their own build), map objects and boats are low-poly 3D shapes with their sprites laid over them (`src/shapes.rs`); car lights are lit lamps with light on the road, street lights real spot lights; `cars-3d`, `riders` and `decorations` show them.
 - `feat/3d-cars`: the regular car is a low-poly body with its sprite laid over it from above (`src/shapes.rs`, `"shape": "saloon"` in `vehicles.json`); lights, dents, flames and the taxi sign sit on the body; `cars-3d` screen scenario.
 - `feat/title-screen`: the game starts on a title screen (play, choose player, map editor, quit) over the live map; Escape in play opens a pause menu; F5 still switches between play and the editor; `--play` and `--editor` skip the title; the character screen opens from the title (`src/menu.rs`, `AppState::Title`); `menu` screen scenario.
 - `feat/mission-phones`: a mission names its phone (`rings_at("harbour")`, names and rough spots in `assets/defs/missions.json`), every chain with a mission waiting rings at once; Jake cyan, Lola pink (`callers` in the same file) on their phone's ring, arrow and dialog name; an arrow per ringing phone; arrows stand beside the player and glide over to the target once it's close; `arrows` screen scenario.
@@ -93,6 +90,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- Screen scenarios: a screenshot is now and then taken before the world is drawn (seen once in 7 runs of `decorations`: only HUD and clear colour); `wrap_up` in `scenario.rs` accepts any second colour, and the HUD is one.
 - Menus: no click sounds; the chosen player look isn't kept between runs; Quit doesn't warn about unsaved map edits; nobody has checked that sound stops while paused.
 - A phone's ring looks duller than its arrow and sits a little beside the phone near the edge of the screen.
 - Churches: none on the west and east islands (no free plot in the west without removing houses).
