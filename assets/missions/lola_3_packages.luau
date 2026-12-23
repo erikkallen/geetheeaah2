@@ -1,9 +1,20 @@
--- Party favours: four of Lola's regulars wait at kerbs nearby, each for a package. Walk up to
+-- Party favours: four of Lola's regulars wait near the hospital, each for a package. Walk up to
 -- them or stop beside them in a car, before the time runs out. Someone dying fails it.
 rings_at("hospital")
 
--- `n` kerbs near the player, at least `apart` from each other
+-- where they wait, at the kerb facing the street
+local PLACES = {
+    { at = vec(21.5, 1, 37.2), heading = 0 }, -- the hospital's door
+    { at = vec(29.8, 1, 39.5), heading = math.pi / 2 }, -- the gun shop's
+    { at = vec(33.5, 1, 37.2), heading = 0 }, -- the church's
+    { at = vec(25.2, 1, 27.5), heading = -math.pi / 2 }, -- the garage's
+}
+
+-- PLACES; on a map without them, `n` kerbs near the player at least `apart` from each other
 local function kerbs(n, apart)
+    if kerb_near(PLACES[1].at, 0, 0) then
+        return PLACES
+    end
     local found = {}
     while #found < n do
         local k = kerb_near(player_pos(), 4, 16)
@@ -22,7 +33,7 @@ end
 
 dialog("Lola", {
     "Four regulars of mine are waiting for a little package each. Party favours, sugar. Don't open them.",
-    "They're on the street around you, waving. Walk up to each one, or pull up beside them.",
+    "They're outside the hospital, the gun shop, the church and the garage, waving. Walk up to each one, or pull up beside them.",
     "Two and a half minutes. My regulars don't like to wait.",
 })
 
