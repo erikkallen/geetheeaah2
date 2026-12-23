@@ -1,0 +1,5 @@
+{
+  "objects": {
+    "church": { "sprite": "church", "size": 0.4, "lift": 0.02 }
+  }
+}
