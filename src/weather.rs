@@ -667,8 +667,7 @@ fn sheets(
     atlas: Option<Res<MapMaterial>>,
     images: Option<Res<Assets<Image>>>,
     player: Single<&Player>,
-    driving: Res<Driving>,
-    cars: Query<&Car>,
+    (driving, cars, mut shown): (Res<Driving>, Query<&Car>, Query<&mut Visibility>),
     mut drawn: ResMut<Drawn>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -692,6 +691,15 @@ fn sheets(
             && let Some(mut m) = materials.get_mut(&looks[i])
         {
             m.base_color = colour;
+        }
+    }
+    // an empty sheet costs as much to draw as a thick one
+    let vis = amounts.map(|a| if a > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
+    for sheets in d.chunks.values() {
+        for (e, v) in sheets.iter().zip(vis) {
+            if let Some(mut shown) = e.and_then(|e| shown.get_mut(e).ok()) {
+                shown.set_if_neq(v);
+            }
         }
     }
     let at = focus(&player, &driving, &cars);
@@ -735,7 +743,7 @@ fn sheets(
         let mut i = 0;
         let entities = made.map(|s| {
             i += 1;
-            (!s.idx.is_empty()).then(|| commands.spawn((InPlay, Mesh3d(meshes.add(s.mesh())), MeshMaterial3d(looks[i - 1].clone()), Transform::default(), NotShadowCaster)).id())
+            (!s.idx.is_empty()).then(|| commands.spawn((InPlay, Mesh3d(meshes.add(s.mesh())), MeshMaterial3d(looks[i - 1].clone()), Transform::default(), vis[i - 1], NotShadowCaster)).id())
         });
         d.chunks.insert(c, entities);
     }
