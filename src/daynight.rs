@@ -202,7 +202,6 @@ fn lights(tod: Res<TimeOfDay>, mut lights: ResMut<LightsOn>) {
     }
 }
 
-/// Sun, ambient light and sea for the time of day (also in the editor).
 impl Light {
     /// Under New York's grey sky, `g` (0..1) of it: a weaker, colder sun, and a dirty sea.
     fn gloomy(self, g: f32) -> Light {
@@ -223,6 +222,7 @@ impl Light {
     }
 }
 
+/// Sun, ambient light and sea for the time of day (also in the editor).
 fn apply(
     tod: Res<TimeOfDay>,
     gloom: Option<Res<crate::newyork::Gloom>>,

@@ -29,6 +29,9 @@ F5 switches between the map you're editing and playing it.
 - **An island group:** a city island in the middle (with a bank and a
   nightclub by the marina), with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
+- **New York:** a grey, run-down downtown from the 80s across the sea, with its own hospital, gun
+  shop, police station and church. The ferry ($50 out, free back, your car comes along) runs once
+  you start Jake's fourth mission.
 - **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
   the road and whatever passes under them, and headlights light up the road ahead.
 - **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
@@ -54,7 +57,7 @@ F5 switches between the map you're editing and playing it.
 - **Big weapons:** a missile launcher, grenades that bounce before they go off, and petrol bombs
   that leave a fire. They are hidden in places that are hard to reach, some only by jumping from
   the roof of a car. Keep your distance: they hurt you too. Ammo boxes don't refill them.
-- **Churches:** white ones with a neon cross; you'll be able to save your game there.
+- **Churches:** white ones with a neon cross; stand on the mat inside to save your game.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
   missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays;
   half price once Lola's on your side).
@@ -101,9 +104,13 @@ runs smoothly in debug builds. Later builds only recompile the game.
 
 ## Controls
 
+To save, walk into a church and stand on the mat (not during a mission or side job, or while the
+police want you). "Load game" on the title screen goes on from there; "Play" starts over. There is one
+save, `$XDG_DATA_HOME/geetheeaah2/save.json` (usually under `~/.local/share`).
+
 Menus (the title screen, and the pause menu that Esc opens in play): ↑ / ↓ (or W / S) and Enter,
-or the mouse. Esc closes the pause menu. The title screen has play, choose player, map editor and
-quit; the pause menu continue, title screen, map editor and quit.
+or the mouse. Esc closes the pause menu. The title screen has play, load game, choose player, map
+editor and quit; the pause menu continue, title screen, map editor and quit.
 
 F5 goes to the map editor, and from the editor into play, starting where the camera looks. The
 editor's panel has a button back to the title screen.

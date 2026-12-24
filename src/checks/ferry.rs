@@ -112,6 +112,10 @@ fn new_york_and_the_way_there() {
         let o = ny.objects.iter().find(|o| o.sprite == s).unwrap_or_else(|| panic!("no {s}"));
         assert!(open.contains(&IVec2::new(o.pos[0].floor() as i32, o.pos[2].floor() as i32)), "{s} can't be reached");
     }
+    // where a game saved in the church goes on (save.rs)
+    let mat = Vec3::from(ny.objects.iter().find(|o| o.sprite == "church").unwrap().pos);
+    let door = mat + ny.way_out(mat).expect("a way out of the church") * 2.0;
+    assert!(open.contains(&door.xz().floor().as_ivec2()), "loading puts you at {door}, off the streets");
     assert!(ny.blocks.values().any(|b| b.surface == Surface::Garage), "no garage");
     assert!(crate::police::station(&ny, pier.sign).is_some());
     for at in MEN {

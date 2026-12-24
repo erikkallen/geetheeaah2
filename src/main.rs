@@ -38,6 +38,7 @@ mod pickups;
 mod player;
 mod police;
 mod roadblocks;
+mod save;
 mod scenario;
 #[cfg(test)]
 mod checks;
@@ -151,7 +152,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, scenario::ScenarioPlugin));
+        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

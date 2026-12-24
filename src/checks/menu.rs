@@ -91,7 +91,9 @@ fn title_play_pause_and_editor() {
 
     // choose the player and back
     assert!(!clicks(&mut game, KeyCode::KeyX));
-    assert!(clicks(&mut game, KeyCode::ArrowDown) && clicks(&mut game, KeyCode::Enter), "the title clicks");
+    assert!(clicks(&mut game, KeyCode::ArrowDown));
+    game.tap(KeyCode::ArrowDown);
+    assert!(clicks(&mut game, KeyCode::Enter), "the title clicks");
     assert!(!game.all::<CharacterScreen>().is_empty());
     game.tap(KeyCode::Enter);
     game.tap(KeyCode::F5);
@@ -102,6 +104,7 @@ fn title_play_pause_and_editor() {
     assert!(game.all::<CharacterScreen>().is_empty() && state(&game) == AppState::Title && !paused(&game));
 
     // up to Play
+    game.tap(KeyCode::KeyW);
     game.tap(KeyCode::KeyW);
     game.tap(KeyCode::Enter);
     assert_eq!(state(&game), AppState::Play);

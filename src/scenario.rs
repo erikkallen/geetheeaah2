@@ -1078,11 +1078,12 @@ fn menu(
             shot("title");
             true
         }
-        1 if *frames > 5 => {
+        // past "Load game" to "Choose player"
+        1 if *frames == 6 || *frames == 12 => {
             press(KeyCode::ArrowDown, Key::ArrowDown);
-            true
+            *frames == 12
         }
-        2 => {
+        2 if *frames > 5 => {
             press(KeyCode::Enter, Key::Enter);
             true
         }

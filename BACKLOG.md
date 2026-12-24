@@ -11,11 +11,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
-- `feat/new-york` (ready, waiting for the user's playtest; same session, which owns `tools/gen_map.py`): **New York**, a new area reached by ferry: downtown in the 80s, run-down and gloomy (`assets/newyork.ron`, `tools/newyork.py`). Not merged until the user has played it and says so. When it merges after `feat/swimming`: the water code must skip `common::Ferried` (people on the ferry aren't in the water).
-
 ## Done
 
+- `feat/church-saving`: save on the mat in a church, not during a job, a mission or while wanted; "Load game" on the title screen (`src/save.rs`).
+- `feat/new-york`: New York by ferry, unlocked by Jake's fourth mission (`assets/newyork.ron`, `tools/newyork.py`, `src/newyork.rs`, `src/ferry.rs`; `FERRY=1` runs it without the mission).
 - `feat/bank-heist`: Vince's chain (blue phone by the marina): a stick-up at the video store, then the bank with a crew of three ($2,000 per bag); `walk_to`, `let_out(towards)`, `carry`, `set_look`, `position`, `crashes`, `road_block`, `alarm`, `spawn_object` for scripts.
 - `feat/swimming`: swimming within 3 cells of land, a shark in the deep, cars sink in 3 s with time to get out (`src/water.rs`, numbers in `water.json`). You can swim to every island beside its bridge, not across the open channels. No swim, splash or shark sounds yet.
 - `feat/roadblocks`: road blocks from 3 stars, 12 to 18 road cells ahead (`src/roadblocks.rs`, numbers in `roadblocks.json`); from 4 stars more often and two at once. A mission gets one soon with `RoadBlocks::wait = 0`. AI traffic waits at one until it goes (60 s at most).
