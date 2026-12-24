@@ -750,3 +750,78 @@ fn the_story_in_new_york() {
     let map = &*NEW_YORK;
     places_are_there(map, &super::map_data::on_foot_from(map, Vec3::new(24.5, 1.0, 24.5)));
 }
+
+/// The real map with its traffic, too much for every run: `cargo test in_the_real_streets -- --ignored --nocapture`.
+/// Rourke gets to the docks through it, a few lengths ahead of you; and the side jobs work there: fares
+/// and patients within reach of their time in a New York cab and ambulance.
+#[test]
+#[ignore]
+fn in_the_real_streets() {
+    let mut game = Game::build(NEW_YORK.clone(), SpawnSettings { police_patrols: false, ..default() }, |app| {
+        app.insert_resource(level()).insert_resource(crate::shops::ShopDefs::load(crate::shops::SHOPS_FILE).unwrap()).init_resource::<crate::character::PlayerLook>().add_plugins((
+            crate::missions::MissionsPlugin,
+            crate::guards::GuardsPlugin,
+            crate::dialog::DialogPlugin,
+            crate::taxis::TaxisPlugin,
+            crate::ambulance::AmbulancePlugin,
+            crate::sim_area::SimAreaPlugin,
+        ));
+    });
+    for seed in 1..=6 {
+        call(&mut game, "quill_1_tail", "East Side");
+        game.res_mut::<crate::common::Rng>().0 = seed * 7919;
+        let sedan = marked(&mut game)[0];
+        let van = game.car("ny_van", Vec3::new(31.5, 1.0, 10.3), -std::f32::consts::FRAC_PI_2, true);
+        game.drive(Some(van));
+        step(&mut game, DT);
+        // where he was: the van goes the same way, four cells behind
+        let (mut trail, mut frames) = (Vec::<Vec3>::new(), 0);
+        while !objective(&game).starts_with("See who") && frames < 60 * 240 {
+            game.frame();
+            frames += 1;
+            assert!(game.res::<Missions>().run.is_some(), "{:?} after {} s", game.res::<Guidance>().banner, frames / 60);
+            let at = game.get::<Car>(sedan).pos;
+            if trail.last().is_none_or(|l| l.distance(at) > 0.1) {
+                trail.push(at);
+            }
+            if trail.len() > 40 {
+                let mut c = game.get_mut::<Car>(van);
+                (c.pos, c.vel) = (trail[trail.len() - 40], Vec2::ZERO);
+            }
+        }
+        println!("seed {seed}: Rourke is at the docks after {} s, {} cars about", frames / 60, game.all::<CarAi>().len());
+        assert!(frames < 60 * 240, "stuck at {}", game.get::<Car>(sedan).pos);
+        game.res_mut::<Missions>().run = None;
+    }
+    let speed = |kind: &str| 0.7 * DEFS.vehicles[kind].handling.max_speed;
+    for (kind, script) in [("ny_cab", "taxi"), ("ny_ambulance", "ambulance")] {
+        for phone in ["ferry", "Harlem", "docks", "Brooklyn waterfront", "under the el"] {
+            call(&mut game, "moe_1_fare", phone);
+            game.res_mut::<Missions>().run = None;
+            let at = road_near(&NEW_YORK, game.player_pos(), 4).unwrap();
+            let car = game.car(kind, at, 0.0, true);
+            game.drive(Some(car));
+            game.frames(2);
+            game.tap(crate::taxis::DUTY_KEY);
+            assert_eq!(game.res::<Missions>().side_job(), Some(script), "{kind} at {phone}");
+            for _ in 0..2 {
+                // to whoever waits, then to the marker
+                assert!(within(&mut game, 5.0, STEP, |g| objective(g).starts_with("Pick up")), "{phone}: {}", objective(&game));
+                game.frames(2);
+                while objective(&game).starts_with("Pick up") {
+                    let was = objective(&game);
+                    drive_to_target(&mut game, car);
+                    assert!(within(&mut game, 2.0, STEP, |g| objective(g).split("  ").next() != was.split("  ").next()), "{phone}: nobody gets in: {was}");
+                    game.frames(1);
+                }
+                let (from, to) = (game.get::<Car>(car).pos, game.res::<Guidance>().target.expect("no marker"));
+                let (cells, left) = (crate::kerbs::route_cells(&NEW_YORK, from, &[to]), game.res::<Missions>().run.as_ref().unwrap().time_left.unwrap());
+                println!("{script} from {phone}: {cells} cells in {left:.0} s");
+                assert!(cells as f32 / speed(kind) + 3.0 < left, "{script} at {phone}: {cells} cells in {left:.0} s");
+                let before = money(&game);
+                drive_to_target(&mut game, car);
+                assert!(money(&game) > before, "{script} at {phone}: not paid");
+            }
+        }
+    }
+}
