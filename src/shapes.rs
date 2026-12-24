@@ -525,6 +525,110 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             image(64.0, 64.0);
             f.layers(top - 1.0, top + 5.0, 7);
         }
+        // New York's (tools/textures/newyork.py)
+        "water_tower" => {
+            image(128.0, 128.0);
+            for (x, y) in [(12.0, 12.0), (116.0, 12.0), (12.0, 116.0), (116.0, 116.0)] {
+                f.block([x - 4.0, x + 4.0], [y - 4.0, y + 4.0], [0.0, 44.0], None);
+            }
+            f.disc(mid, v(55.0, 55.0), [40.0, 92.0], 1.0, 14);
+            f.disc(mid, v(56.0, 56.0), [92.0, 112.0], 0.1, 14);
+        }
+        "hot_dog_cart" => {
+            image(128.0, 96.0);
+            for x in [30.0, 94.0] {
+                f.block([x - 10.0, x + 10.0], [12.0, 84.0], [0.0, 9.0], None);
+            }
+            f.block([0.0, 128.0], [20.0, 76.0], [7.0, 20.0], None);
+            f.disc(v(43.5, 47.5), v(43.0, 43.0), [36.0, 47.0], 0.1, 8);
+        }
+        "news_stand" => {
+            image(128.0, 80.0);
+            f.block([0.0, 128.0], [0.0, 60.0], [0.0, 38.0], None);
+            f.block([0.0, 128.0], [60.0, 80.0], [0.0, 15.0], None);
+        }
+        "traffic_light" => {
+            image(128.0, 128.0);
+            f.disc(mid, v(9.0, 9.0), [0.0, 92.0], 0.7, 6);
+            f.block([60.0, 68.0], [30.0, 64.0], [84.0, 89.0], None); // the arm
+            f.block([40.0, 88.0], [0.0, 36.0], [68.0, 90.0], None);
+        }
+        "parking_meter" => {
+            image(32.0, 32.0);
+            f.disc(v(16.0, 16.0), v(5.0, 5.0), [0.0, 17.0], 1.0, 6);
+            f.disc(v(16.0, 16.0), v(14.0, 14.0), [17.0, 25.0], 0.8, 8);
+        }
+        "fire_escape" => {
+            // three landings, a floor apart, the first over a doorway; a ladder up to each next one
+            image(128.0, 48.0);
+            for floor in [10.0, 138.0, 266.0] {
+                let c = [(0.0, 0.0), (128.0, 0.0), (128.0, 48.0), (0.0, 48.0)].map(|(x, y)| Vec3::new(x, floor, y));
+                f.face(Vec3::new(64.0, floor - 1.0, 24.0), c, None);
+                let iron = Some(v(64.0, 46.0));
+                f.block([0.0, 128.0], [45.0, 48.0], [floor + 24.0, floor + 28.0], iron); // the rail
+                for x in [1.5, 126.5] {
+                    f.block([x - 1.5, x + 1.5], [44.0, 47.0], [floor, floor + 24.0], iron);
+                }
+            }
+            for floor in [10.0, 138.0] {
+                f.limb(Vec3::new(80.0, floor, 26.0), Vec3::new(20.0, floor + 128.0, 26.0), 4.0, Some(v(64.0, 46.0)));
+            }
+        }
+        "subway_car" => {
+            image(48.0, 280.0);
+            f.block([5.0, 43.0], [6.0, 274.0], [0.0, 10.0], Some(v(22.0, 20.0)));
+            f.hull(9.0, &[(1.0, 21.0, 52.0), (6.0, 23.0, 56.0), (274.0, 23.0, 56.0), (279.0, 21.0, 52.0)]);
+        }
+        "el_pillar" => {
+            image(32.0, 32.0);
+            f.block([8.0, 24.0], [8.0, 24.0], [0.0, 128.0], None);
+            f.block([1.0, 31.0], [1.0, 31.0], [0.0, 8.0], None);
+            f.block([1.0, 31.0], [1.0, 31.0], [112.0, 128.0], None);
+        }
+        "bridge_cable" => {
+            // hanging between two towers, with ropes down to the deck
+            image(16.0, 512.0);
+            const N: usize = 6;
+            let at = |i: usize| {
+                let t = i as f32 / N as f32;
+                Vec3::new(8.0, 60.0 + 300.0 * (2.0 * t - 1.0).powi(2), 512.0 * t)
+            };
+            for i in 0..N {
+                f.limb(at(i), at(i + 1), 5.0, None);
+            }
+            for p in (1..N).map(at) {
+                f.block([6.0, 10.0], [p.z - 1.5, p.z + 1.5], [8.0, p.y], None);
+            }
+        }
+        "dock_crane" => {
+            image(256.0, 640.0);
+            for x in [[16.0, 48.0], [208.0, 240.0]] {
+                for y in [332.0, 580.0] {
+                    f.block(x, [y, y + 28.0], [0.0, 150.0], None);
+                }
+                f.block(x, [320.0, 624.0], [150.0, 166.0], None);
+            }
+            for y in [332.0, 580.0] {
+                f.block([16.0, 240.0], [y, y + 28.0], [166.0, 180.0], None);
+            }
+            f.block([88.0, 168.0], [420.0, 516.0], [180.0, 226.0], None);
+            f.block([104.0, 152.0], [0.0, 600.0], [226.0, 236.0], None);
+        }
+        "park_statue" => {
+            image(128.0, 128.0);
+            f.block([24.0, 104.0], [4.0, 124.0], [0.0, 32.0], None);
+            f.disc(v(64.0, 66.0), v(12.0, 37.0), [44.0, 62.0], 0.8, 10); // the horse
+            f.block([58.0, 70.0], [14.0, 40.0], [54.0, 74.0], None);
+            for y in [40.0, 92.0] {
+                f.block([56.0, 72.0], [y - 3.0, y + 3.0], [32.0, 48.0], Some(v(64.0, 90.0)));
+            }
+            f.disc(v(64.0, 60.0), v(10.0, 11.0), [60.0, 86.0], 0.5, 8);
+        }
+        "harbour_buoy" => {
+            image(64.0, 64.0);
+            f.disc(v(32.0, 32.0), v(27.0, 27.0), [0.0, 12.0], 0.8, 10);
+            f.disc(v(32.0, 32.0), v(15.0, 15.0), [12.0, 34.0], 0.4, 8);
+        }
         _ => return sprite::quad(size[0], size[1], 0.0, 1.0),
     }
     f.mesh()

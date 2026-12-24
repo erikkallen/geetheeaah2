@@ -203,6 +203,31 @@ def edge_obj(x, z, side, sprite, w, l, y=1.0, lift=0.0, out=None):
     barrier(x, z, side, sprite, y, -l / 2 if out is None else out)
 
 
+def church(x0, z0, side):
+    """3 cells wide and 4 deep from (x0, z0), its door on `side` ("n" or "s"): a gable roof, a tower with a
+    cross over the door, and behind that a room with the mat for saving (assets/defs/churches.json)."""
+    rows = range(z0, z0 + 4) if side == "n" else range(z0 + 3, z0 - 1, -1)  # from the door to the back
+    mid, door, room, front = x0 + 1, rows[0], rows[1], rows[0] + SIDES[side][1]
+    site = {(x, z) for x in range(x0, x0 + 3) for z in rows}
+    ground(mid, front, IDX["sidewalk"])
+    ground(mid, door, IDX["planks"])
+    ground(mid, room, IDX["planks"])
+    for x, z in sorted(site):
+        if (x, z) not in ((mid, door), (mid, room)):
+            box(x, z, 1, "wall_church_plain", "wall_church")
+        if x == mid:
+            box(x, z, 1, "roof_church_ridge", "wall_church_plain", 2)
+        else:  # the roof slopes up to the middle, a gable at either end
+            slope = [tile(IDX["roof_church"], flip=x > mid)] + ["None"] * 4
+            for z_, face in ((z0, "n"), (z0 + 3, "s")):
+                if z == z_:
+                    slope["nesw".index(face) + 1] = tile(IDX["wall_church_plain"])
+            blocks[(x, 2, z)] = (slope, "true")
+            corners[(x, 2, z)] = (0, 8, 8, 0) if x < mid else (8, 0, 0, 8)
+    box(mid, door, 2, "roof_church_cross", "wall_church_tower", 2, faces={(2, s): "wall_church" for s in "nesw"})
+    obj(mid + 0.5, room + 0.5, "church", 0.4, angle=0.0, lift=0.02)
+
+
 POST_R = 0.2  # radius of a barrier post: posts a third of a cell apart leave no gap a car or a person gets through
 
 
@@ -249,12 +274,15 @@ def border_roofs():
             continue
         open_sides = {d for d, (dx, dz) in SIDES.items() if (x + dx, lvl, z + dz) not in blocks}
         if open_sides:
+            assert len(open_sides) < 3 and open_sides not in ({"n", "s"}, {"e", "w"}), f"the roof at {(x, lvl, z)} is one cell wide"
             blocks[(x, lvl, z)] = ([border_tile(roof_tops[faces[0]], open_sides)] + list(faces[1:]), collides)
             n += 1
     print(f"{n} roof cells with a border")
 
 
-def write_map(name):
+def write_map(name, compact=False):
+    """`compact`: leaves out what map.rs fills in by itself (no turn, no mirroring, solid, the last faces not
+    drawn): loading takes as long as the file is big. The city's file says it all."""
     lines = ["(", "    blocks: {"]
     for (x, y, z), (faces, collides) in sorted(blocks.items()):
         walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
@@ -263,7 +291,11 @@ def write_map(name):
     lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
     # most of a map test is reading this file: leave out spaces and the objects' zeros (map.rs's defaults)
     text = "\n".join(re.sub(r", (lift|radius|trunk|angle): 0\.0+(?=[,)])", "", l) if "lift: " in l else l for l in lines)
-    (ROOT / "assets" / name).write_text(re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":"))
+    text = re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":")
+    if compact:
+        text = text.replace(",rot:0", "").replace(",flip:false", "").replace(",collides:true", "")
+        text = re.sub(r"(,None)+\)", ")", text)
+    (ROOT / "assets" / name).write_text(text)
 
 
 def preview(file, x0, z0, w, h):  # top-down (ground, roofs, objects, cars), 16 px per cell

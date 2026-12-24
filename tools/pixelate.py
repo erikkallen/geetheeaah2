@@ -3,7 +3,7 @@
     python3 tools/pixelate.py          (or: python3 tools/gen_textures.py --8bit)
     python3 tools/pixelate.py pill     (only these textures)
 
-assets/textures/*.png -> assets/textures_8bit/*.png, assets/tiles.png -> assets/tiles_8bit.png.
+assets/textures/*.png -> assets/textures_8bit/*.png, assets/tiles.png -> assets/tiles_8bit.png (and New York's tiles_newyork.png).
 Each image is averaged down in BLOCK x BLOCK pixel blocks, mapped to the game's
 palette (tools/textures/_palette.py) with light ordered (Bayer) dithering on the map tiles, alpha cut to on/off, and scaled back up
 nearest-neighbour: same size as the original, so the game swaps them in place (src/graphics.rs)
@@ -68,21 +68,21 @@ def pixelate(img, block, dither=0, tinted=False):
     return small.resize((w * block, h * block), Image.NEAREST)
 
 
-def atlas():
-    src = np.asarray(Image.open(ROOT / "assets/tiles.png").convert("RGBA")).copy()
-    old = np.asarray(Image.open(ROOT / "assets/tiles_8bit.png").convert("RGBA")) if NEW else None
+def atlas(name):
+    src = np.asarray(Image.open(ROOT / f"assets/{name}.png").convert("RGBA")).copy()
+    old = np.asarray(Image.open(ROOT / f"assets/{name}_8bit.png").convert("RGBA")) if NEW and (ROOT / f"assets/{name}_8bit.png").exists() else None
     for i in range(ATLAS_TILES * ATLAS_TILES):
         x, y = i % ATLAS_TILES * SLOT, i // ATLAS_TILES * SLOT
         tile = src[y + GUTTER : y + GUTTER + TILE, x + GUTTER : x + GUTTER + TILE]
         if (tile[..., :3] == MAGENTA).all():  # empty slot
             continue
-        if NEW and not (old[y + GUTTER : y + GUTTER + TILE, x + GUTTER : x + GUTTER + TILE, :3] == MAGENTA).all():
+        if old is not None and not (old[y + GUTTER : y + GUTTER + TILE, x + GUTTER : x + GUTTER + TILE, :3] == MAGENTA).all():
             src[y : y + SLOT, x : x + SLOT] = old[y : y + SLOT, x : x + SLOT]  # keeps its 8-bit version
             continue
         px = np.asarray(pixelate(Image.fromarray(tile), BLOCK, DITHER))
         # gutters: copies of the tile's own edge pixels, as gen_map.py makes them
         src[y : y + SLOT, x : x + SLOT] = np.pad(px, ((GUTTER, GUTTER), (GUTTER, GUTTER), (0, 0)), mode="edge")
-    Image.fromarray(src, "RGBA").save(ROOT / "assets/tiles_8bit.png")
+    Image.fromarray(src, "RGBA").save(ROOT / f"assets/{name}_8bit.png")
 
 
 def texture(f):
@@ -96,7 +96,8 @@ def main():
         if NEW and (DST / f.name).exists():
             continue
         texture(f)
-    atlas()
+    for name in ("tiles", "tiles_newyork"):
+        atlas(name)
 
 
 def selfcheck():

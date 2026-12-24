@@ -1386,8 +1386,8 @@ assert beach >= 20, "hardly any umbrellas on the beaches"
 # in CHURCHES, placed last: only the trees, benches and fences there go.
 for x0, z0, side in CHURCHES:
     dz = SIDES[side][1]
-    rows = range(z0, z0 + 4) if side == "n" else range(z0 + 3, z0 - 1, -1)  # from the door to the back
-    mid, door, room, front = x0 + 1, rows[0], rows[1], rows[0] + dz
+    rows = range(z0, z0 + 4)
+    mid, front = x0 + 1, z0 - 1 if side == "n" else z0 + 4
     street = (mid, front + dz)
     site = {(x, z) for x in range(x0, x0 + 3) for z in rows}
     assert not any((x + a, 1, z + b) in blocks for x, z in site for a in (-1, 0, 1) for b in (-1, 0, 1)), f"the church at {(x0, z0)} touches a building"
@@ -1405,23 +1405,7 @@ for x0, z0, side in CHURCHES:
         for z in range(z0 - 1, z0 + 5):
             if top(x, z) in (tile(IDX["field_crops"]), tile(IDX["field_wheat"]), tile(IDX["field_crops"], 1), tile(IDX["field_wheat"], 1)):
                 ground(x, z, IDX["grass"])
-    ground(mid, front, IDX["sidewalk"])
-    ground(mid, door, IDX["planks"])
-    ground(mid, room, IDX["planks"])
-    for x, z in sorted(site):
-        if (x, z) not in ((mid, door), (mid, room)):
-            box(x, z, 1, "wall_church_plain", "wall_church")
-        if x == mid:
-            box(x, z, 1, "roof_church_ridge", "wall_church_plain", 2)
-        else:  # the roof slopes up to the middle, a gable at either end
-            slope = [tile(IDX["roof_church"], flip=x > mid)] + ["None"] * 4
-            for z_, face in ((z0, "n"), (z0 + 3, "s")):
-                if z == z_:
-                    slope["nesw".index(face) + 1] = tile(IDX["wall_church_plain"])
-            blocks[(x, 2, z)] = (slope, "true")
-            corners[(x, 2, z)] = (0, 8, 8, 0) if x < mid else (8, 0, 0, 8)
-    box(mid, door, 2, "roof_church_cross", "wall_church_tower", 2, faces={(2, s): "wall_church" for s in "nesw"})
-    obj(mid + 0.5, room + 0.5, "church", 0.4, angle=0.0, lift=0.02)
+    church(x0, z0, side)
 print("churches at", ", ".join(f"{(x + 1, z + (0 if s == 'n' else 3))}" for x, z, s in CHURCHES))
 
 # the big weapons (assets/defs/weapons.json), hidden where it takes effort to get: up on roofs you can only
