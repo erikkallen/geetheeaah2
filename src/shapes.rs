@@ -529,7 +529,7 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
         }
         "tree_bare" => {
             image(128.0, 128.0);
-            f.layers(top - 9.0, top + 7.0, 5);
+            f.bare_tree(top);
         }
         "umbrella_pink" | "umbrella_cyan" => {
             image(64.0, 64.0);
@@ -866,6 +866,48 @@ impl Faces {
         }
         self.face(inside, r, ink);
         self.face(inside, q, ink);
+    }
+
+    /// A branch from `a` to `b`, three-sided, `half` px thick at its foot; to a point, or half as
+    /// thick at its end if more grows there.
+    fn branch(&mut self, a: Vec3, b: Vec3, half: f32, on: bool, ink: Vec2) {
+        let along = (b - a).normalize();
+        let side = along.cross(Vec3::Y).normalize_or(Vec3::X);
+        let up = side.cross(along);
+        let ring = |p: Vec3, r: f32| [up, side * 0.87 - up * 0.5, -side * 0.87 - up * 0.5].map(|o| p + o * r);
+        let (r, q) = (ring(a, half), ring(b, if on { half * 0.55 } else { 0.0 }));
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            self.face((a + b) / 2.0, [r[i], r[j], q[j], q[i]], Some(ink));
+        }
+    }
+
+    /// The crown of a tree without leaves (128 x 128 px) on a trunk `top` high: limbs of
+    /// different lengths, going up more than out, each with branches and twigs along it.
+    fn bare_tree(&mut self, top: f32) {
+        // (turn, how far out, how far up): no two alike
+        const LIMBS: [(f32, f32, f32); 5] = [(0.2, 36.0, 34.0), (1.35, 27.0, 46.0), (2.75, 40.0, 26.0), (3.9, 24.0, 52.0), (5.2, 33.0, 38.0)];
+        // on a limb: (how far along, turn from its way, how long, going up by, its own twig's turn)
+        const BRANCHES: [(f32, f32, f32, f32, f32); 3] = [(0.55, 0.85, 22.0, 9.0, -0.7), (0.8, -0.8, 19.0, 10.0, 0.6), (1.0, 0.25, 23.0, 14.0, -0.65)];
+        let bark = Vec2::splat(64.0);
+        let out = |turn: f32, r: f32, up: f32| Vec3::new(turn.cos() * r, up, turn.sin() * r);
+        let foot = Vec3::new(64.0, top - 5.0, 64.0);
+        for (i, (turn, far, up)) in LIMBS.into_iter().enumerate() {
+            let end = foot + out(turn, far, up);
+            self.branch(foot, end, 5.0, true, bark);
+            for (k, (at, bend, long, rise, twig)) in BRANCHES.into_iter().enumerate() {
+                // left and right by turns, longer and shorter
+                let hand = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let long = long * (0.8 + 0.12 * ((i * 2 + k) % 4) as f32);
+                let (a, way) = (foot.lerp(end, at), turn + bend * hand);
+                let b = a + out(way, long, rise);
+                self.branch(a, b, 2.6, false, bark);
+                if (i, k) != (1, 0) {
+                    let c = a.lerp(b, 0.45);
+                    self.branch(c, c + out(way + twig * hand, long * 0.55, rise * 0.8), 1.7, false, bark);
+                }
+            }
+        }
     }
 
     /// A boat of vehicles.py's `boat` (40x96, bow up): a flared hull rising to the bow, a deck

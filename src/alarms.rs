@@ -28,7 +28,8 @@ pub struct AlarmDefs {
     pub secs: f32,
 }
 
-/// The player has taken this car before: getting back in is no crime.
+/// The player has taken this car before, or a mission put it there (`spawn_car`): getting in is no
+/// crime and sets off no alarm.
 #[derive(Component)]
 pub struct Stolen;
 

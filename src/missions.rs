@@ -1357,6 +1357,8 @@ impl Ctx<'_, '_> {
                     return Err(mlua::Error::runtime(format!("no car sprite {sprite:?}")));
                 }
                 let e = crate::vehicles::spawn_car(&mut self.commands, CarSpawn { pos: v3(at).into(), angle: angle.unwrap_or(0.0), sprite, parked: true, driver: false });
+                // put there for the player: no alarm, no crime
+                self.commands.entity(e).insert(crate::alarms::Stolen);
                 ret(Ent(e).into_lua(lua)?)
             }
             "spawn_guard" => {
@@ -2081,6 +2083,7 @@ mod app_tests {
         game.frames(2);
         let cars: Vec<Vec3> = game.world().query::<&Car>().iter(game.app.world()).map(|c| c.pos).collect();
         assert_eq!(cars.len(), 1);
+        assert_eq!(game.world().query::<&crate::alarms::Stolen>().iter(game.app.world()).count(), 1, "it has no alarm");
         assert!(cars[0].distance(Vec3::new(6.5, 1.0, 6.5)) < 0.01 && game.guidance().target == Some(cars[0]), "{cars:?} {:?}", game.guidance().target);
     }
 }

@@ -1139,10 +1139,8 @@ done()
 img, d, done = obj("traffic_light")  # a yellow box at the end of an arm over the road (image top), its post in the middle
 rect(d, 60, 24, 8, 40, SLATE)
 d.ellipse([52, 52, 75, 75], fill=INK)
-rect(d, 40, 0, 48, 36, YELLOW)
-rect(d, 44, 4, 40, 28, ORANGE)
-for x, c in ((44, RED), (60, LEMON), (76, LEAF)):
-    rect(d, x, 8, 8, 20, c)
+rect(d, 40, 0, 48, 36, ORANGE)  # its lid: the lamps are on its sides (src/newyork.rs)
+rect(d, 44, 4, 40, 28, YELLOW)
 done()
 
 img, d, done = obj("parking_meter", 32, 32)
