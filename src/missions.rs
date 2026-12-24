@@ -1801,7 +1801,7 @@ mod app_tests {
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
         assert_eq!((game.missions().done[0], game.on()), (1, None));
         // the phone rings for the next one, but not while you're still standing at it
-        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0), (2, 0)]);
+        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0), (2, 0), (3, 0)]);
         game.frames(30);
         assert_eq!(game.on(), None);
         game.walk_to(AWAY);
@@ -1886,7 +1886,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 4000));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting(), [(1, 0), (2, 0)], "Jake's chain is done, the others ring");
+        assert_eq!(game.missions().waiting(), [(1, 0), (2, 0), (3, 0)], "Jake's chain is done, the others ring");
     }
 
     #[test]

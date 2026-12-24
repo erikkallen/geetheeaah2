@@ -20,6 +20,7 @@ use crate::map::{Dir, Map, Surface};
 use crate::schedule::Stage;
 use crate::shapes::{self, PERSON_LIFT};
 use crate::sprite;
+use crate::water::Swimming;
 use bevy::prelude::*;
 use serde::Deserialize;
 
@@ -280,14 +281,15 @@ fn walk(
         }
     }
     **t = sprite::transform(p.pos, p.heading, PERSON_LIFT);
-    if map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
-        commands.entity(*e).insert(Sinking(0.0));
+    // in the water (not jumping over it): water.rs takes over
+    if p.vy == 0.0 && map.map.water_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP) {
+        commands.entity(*e).insert((Swimming::default(), Sinking(0.0)));
     }
 }
 
 /// The walking direction for `movement`'s (up/down, right/left): x east, y south (+z), length
 /// 1 or 0. Up on screen is north (-z).
-fn walk_dir((ahead, side): (f32, f32)) -> Vec2 {
+pub fn walk_dir((ahead, side): (f32, f32)) -> Vec2 {
     Vec2::new(side, -ahead).normalize_or_zero()
 }
 
@@ -314,7 +316,7 @@ fn landing(map: &Map, c: &Car, door: Vec3) -> Vec3 {
 }
 
 /// E: get into the nearest car in reach (pulling its driver out first), or out of the one
-/// you're driving.
+/// you're driving (also while it sinks).
 #[allow(clippy::too_many_arguments)]
 fn enter_exit(
     mut commands: Commands,
@@ -324,7 +326,7 @@ fn enter_exit(
     mut crimes: MessageWriter<Crime>,
     mut broke_in: MessageWriter<BrokeIn>,
     player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>)>,
-    cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>), (Without<Sinking>, Without<crate::damage::Wreck>)>,
+    cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>, Has<Sinking>), Without<crate::damage::Wreck>>,
 ) {
     if !keys.just_pressed(ENTER_KEY) {
         return;
@@ -332,7 +334,7 @@ fn enter_exit(
     let (pe, mut p, mut vis) = player.into_inner();
     match driving.0 {
         Some(e) => {
-            let Ok((_, c, _, _)) = cars.get(e) else { return };
+            let Ok((_, c, ..)) = cars.get(e) else { return };
             if let Some(spot) = doors(&map.map, c).next() {
                 p.pos = spot;
                 p.heading = c.heading;
@@ -344,9 +346,9 @@ fn enter_exit(
         None => {
             let near = cars
                 .iter()
-                .filter(|(_, c, _, _)| c.covers(p.pos.xz(), ENTER_RANGE))
+                .filter(|(_, c, _, _, sinking)| !sinking && c.covers(p.pos.xz(), ENTER_RANGE))
                 .min_by(|a, b| a.1.pos.distance(p.pos).total_cmp(&b.1.pos.distance(p.pos)));
-            let Some((e, c, driver, police)) = near else { return };
+            let Some((e, c, driver, police, _)) = near else { return };
             if driver {
                 // carjacking: a crime (when a cop sees it); a parked car only if its alarm goes off
                 crimes.write(Crime { by: pe, kind: CrimeKind::CarTheft, at: p.pos });
@@ -430,7 +432,7 @@ fn player_death(
     h.hp = h.max;
     (stamina.left, stamina.spent) = (stamina.max, false);
     *vis = Visibility::Inherited;
-    commands.entity(e).remove::<(Sinking, Jacking)>();
+    commands.entity(e).remove::<(Sinking, Swimming, Jacking)>();
     died.write(Died { entity: e, source: None, at });
 }
 

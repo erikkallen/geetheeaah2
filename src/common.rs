@@ -152,7 +152,8 @@ pub struct Driver;
 #[derive(Resource)]
 pub struct RespawnPoint(pub Vec3);
 
-/// In the water, going under; seconds so far (world.rs).
+/// In the water: a car going under, seconds so far; on the player it goes with
+/// `water::Swimming` and keeps their hands off everything else (water.rs).
 #[derive(Component)]
 pub struct Sinking(pub f32);
 

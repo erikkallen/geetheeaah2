@@ -23,9 +23,9 @@ local function kerb(min, max)
     end
 end
 
-local clock = defs("mission_timers").mission_timers.doyle_2_bank
+local clock = defs("mission_timers").mission_timers.vince_2_bank
 
-dialog("Doyle", {
+dialog("Vince", {
     "{name}. The bank on the main street. I've been looking at that door for eleven years.",
     "You need a car with four seats. An ordinary one: no sports car, no truck, no bike. In good shape, because you're not changing it.",
     "Eddie's at the video store again, he thinks that's funny. Tina's by the pond, Dutch is at the diner.",
@@ -136,7 +136,7 @@ wait_stop(hideout, 1.0)
 let_out()
 local pay = bags * BAG
 pay = math.max(pay / 2, pay - BUMP * math.max(0, crashes() - before)) -- (a repair takes the bumps away)
-dialog("Doyle", {
+dialog("Vince", {
     bags == 3 and "Three bags, three people. Eleven years, {name}, and it took you one afternoon." or "Not everybody came home. Neither did their bags. We'll drink to them.",
     "You never saw me, I never saw you. Best driver I never met.",
 })

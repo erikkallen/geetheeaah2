@@ -1,4 +1,4 @@
-"""Texture group: Doyle's bank heist (assets/missions/doyle_*.luau). Run through ../gen_textures.py.
+"""Texture group: Vince's bank heist (assets/missions/vince_*.luau). Run through ../gen_textures.py.
 
 robber: a violet jumpsuit, black gloves and a black ski mask with a slit for the eyes, in the poses of
 people.py and melee.py (robber_walk 128x32, _down, _beaten and _dead 48x48). money_bag.png, 64x64: a

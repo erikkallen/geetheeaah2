@@ -1,4 +1,4 @@
-//! Doyle's chain (assets/missions/doyle_*.luau): the stick-up and the bank job played through on a
+//! Vince's chain (assets/missions/vince_*.luau): the stick-up and the bank job played through on a
 //! road strip, and the ways to lose them. Also the game functions they brought: `let_out(place)`,
 //! `walk_to`, `position`, `set_look`, `crashes`, `road_block`, `alarm`, `spawn_object`, `carry`.
 
@@ -69,7 +69,7 @@ fn bump(game: &mut Game, car: Entity) {
 
 /// The stick-up up to where Eddie waits at the diner.
 fn to_eddie(game: &mut Game) -> (Entity, Entity) {
-    start(game, "doyle_1_stickup");
+    start(game, "vince_1_stickup");
     game.frames(1);
     let car = marked(game)[0];
     game.drive(Some(car));
@@ -126,7 +126,7 @@ fn rob(game: &mut Game) -> (Entity, Vec<Entity>) {
     for e in game.all::<Pedestrian>().into_iter().chain(game.all::<Car>()) {
         game.world().entity_mut(e).despawn();
     }
-    start(game, "doyle_2_bank");
+    start(game, "vince_2_bank");
     // a sports car has two seats
     let sports = game.car("car_sport", Vec3::new(30.5, 1.0, 2.5), 0.0, true);
     game.drive(Some(sports));

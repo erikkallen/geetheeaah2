@@ -1,0 +1,10 @@
+{
+  "water": {
+    "shallow": 3.0,
+    "swim": 0.35,
+    "swim_fast": 0.5,
+    "shark_after": 3.5,
+    "shark_beyond": 4.5,
+    "sink": 3.0
+  }
+}

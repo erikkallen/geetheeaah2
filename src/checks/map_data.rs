@@ -872,7 +872,7 @@ fn missions_ring_at_phones_on_the_map() {
     let places = lolas_places_are_on_the_map();
     missions_take_a_drive(&phones, &places);
     ramonas_places_are_on_the_map();
-    doyles_places_are_on_the_map();
+    vinces_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
@@ -926,10 +926,10 @@ fn people_can_wait_at(places: &[(&str, Vec3)]) {
     }
 }
 
-/// The fixed places in Doyle's missions: where people wait and cars stop; the way in at the bank and
+/// The fixed places in Vince's missions: where people wait and cars stop; the way in at the bank and
 /// the video store (2.3 cells east of the kerb, as the scripts walk it) is open, with room for a
 /// guard; the timers suit the drive there; and the hideout is a long way from the bank.
-fn doyles_places_are_on_the_map() {
+fn vinces_places_are_on_the_map() {
     use crate::kerbs::route_cells;
     let map = &*MAP;
     let places = |script: &'static str| -> Vec<(&'static str, Vec3)> {
@@ -944,7 +944,7 @@ fn doyles_places_are_on_the_map() {
             })
             .collect()
     };
-    let (small, big) = (places("doyle_1_stickup"), places("doyle_2_bank"));
+    let (small, big) = (places("vince_1_stickup"), places("vince_2_bank"));
     assert_eq!((small.len(), big.len()), (3, 5));
     people_can_wait_at(&small);
     people_can_wait_at(&big);
@@ -964,7 +964,7 @@ fn doyles_places_are_on_the_map() {
 
     let timers: BTreeMap<String, BTreeMap<String, f32>> = crate::defs::settings(crate::defs::DEFS_DIR, "mission_timers.json", "mission_timers").unwrap();
     // from whoever got in last; the slowest car that will do
-    let legs = big[2..].iter().map(|p| ("doyle_2_bank", p.1, bank, "old")).chain([("doyle_1_stickup", small[0].1, store, "car")]);
+    let legs = big[2..].iter().map(|p| ("vince_2_bank", p.1, bank, "old")).chain([("vince_1_stickup", small[0].1, store, "car")]);
     for (script, from, to, kind) in legs {
         let cells = route_cells(map, from, &[to]) as f32;
         let need = cells / (0.7 * DEFS.vehicles[kind].handling.max_speed) + 3.0;

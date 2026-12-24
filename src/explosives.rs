@@ -323,11 +323,11 @@ fn show_held(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    player: Single<(&Player, Option<&Weapon>)>,
+    player: Single<(&Player, Option<&Weapon>, Has<Sinking>)>,
     mut held: Query<(Entity, &Held, &mut Transform)>,
 ) {
-    let (p, weapon) = *player;
-    let want = weapon.filter(|w| w.ammo > 0 && driving.0.is_none()).and_then(|w| Some((&w.kind, defs.weapons.get(&w.kind)?.projectile.as_ref()?)));
+    let (p, weapon, swimming) = *player;
+    let want = weapon.filter(|w| w.ammo > 0 && !swimming && driving.0.is_none()).and_then(|w| Some((&w.kind, defs.weapons.get(&w.kind)?.projectile.as_ref()?)));
     let side = forward(p.heading) * HELD_AT.x + right(p.heading) * HELD_AT.y;
     let at = sprite::transform(p.pos + Vec3::new(side.x, HELD_AT.z, side.y), p.heading, 0.0);
     if let Ok((e, h, mut t)) = held.single_mut() {

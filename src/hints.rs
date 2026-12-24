@@ -97,6 +97,15 @@ impl Hints {
             self.queue.push_back(id.into());
         }
     }
+
+    /// `first`, for a danger that can't wait: straight on screen, instead of the hint there now.
+    pub fn now(&mut self, id: &str) {
+        if self.texts.contains_key(id) && !self.seen.contains(id) {
+            self.queue.retain(|q| q != id);
+            self.queue.push_front(id.into());
+            self.showing = None;
+        }
+    }
 }
 
 /// A key's name as the box shows it: "W", "Up", "1", "Shift", "Ctrl".

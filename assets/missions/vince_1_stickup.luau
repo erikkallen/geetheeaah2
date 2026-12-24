@@ -1,4 +1,4 @@
--- Doyle calls: his nephew Eddie robs the video store, you're at the wheel. The bank job in small:
+-- Vince calls: his nephew Eddie robs the video store, you're at the wheel. The bank job in small:
 -- pick him up, stop in front, wait, two stars, lose them, drop him off. Out of the car, a wreck or
 -- a dead Eddie fails it; every bump costs money.
 rings_at("marina")
@@ -17,10 +17,10 @@ local function kerb(min, max)
     end
 end
 
-local clock = defs("mission_timers").mission_timers.doyle_1_stickup
+local clock = defs("mission_timers").mission_timers.vince_1_stickup
 
-dialog("Doyle", {
-    "{name}? Doyle. I plan things, other people carry them out. I hear you drive.",
+dialog("Vince", {
+    "{name}? Vince. I plan things, other people carry them out. I hear you drive.",
     "My nephew Eddie is going to rob the video store, before it closes. My wagon's around the corner from you, with a ring round it.",
     "Pick him up at the diner and stop right in front of the store. He goes in, you stay at the wheel. You never leave the wheel.",
     { by = "{name}", text = "And the cops?" },
@@ -30,7 +30,7 @@ dialog("Doyle", {
 local k = kerb(3, 8)
 local car = spawn_car("car_wagon", k.road + vector.normalize(k.at - k.road) * 0.25, k.heading + math.pi / 2)
 mark(car)
-objective("Get in Doyle's wagon")
+objective("Get in Vince's wagon")
 wait_enter(car)
 unmark(car)
 stay_in_car("You left the wheel")
@@ -80,7 +80,7 @@ objective("Take Eddie home")
 wait_stop(home, 1.0)
 let_out()
 dialog("Eddie", {
-    "Four hundred bucks and a copy of every Bronson picture they had. Uncle Doyle's gonna love you.",
+    "Four hundred bucks and a copy of every Bronson picture they had. Uncle Vince's gonna love you.",
     "He's got something bigger. Stone walls, a steel door. You didn't hear it from me.",
 })
 reward(math.max(750, 1500 - 50 * math.max(0, crashes() - before))) -- (a repair takes the bumps away)

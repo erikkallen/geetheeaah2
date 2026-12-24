@@ -100,7 +100,7 @@ pub enum Surface {
     Road,
     /// A road pedestrians may cross (zebra crossing).
     Crossing,
-    /// You can go in, but people and cars sink and drown.
+    /// You can swim in it near land, cars sink (water.rs).
     Water,
     /// Inside a garage: a car stopping here gets the repair and upgrade menu (garage.rs).
     Garage,

@@ -10,7 +10,7 @@ until the player has done it, and then the next line runs.
 | What you want | What to do |
 |---|---|
 | A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, the phone it names with `rings_at` rings for it (see [Which phone rings](#which-phone-rings)). |
-| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`), Ramona's (`ramona_*`) and Doyle's (`doyle_*`) chains run side by side. |
+| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`), Ramona's (`ramona_*`) and Vince's (`vince_*`) chains run side by side. |
 | A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
 | A new game function | See [Adding a game function](#adding-a-game-function). |
 
@@ -59,7 +59,7 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 | Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun) |
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
-| Doyle, who plans robberies | `doyle_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `doyle_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
+| Vince, who plans robberies | `vince_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `vince_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
 
 ## An example
 
@@ -113,7 +113,7 @@ objective("Kill Nando Salazar before he drives off")
 if not wait_kill(man) then fail("Nando got away") end
 ```
 
-A robbery with you at the wheel (`assets/missions/doyle_1_stickup.luau`, shortened):
+A robbery with you at the wheel (`assets/missions/vince_1_stickup.luau`, shortened):
 
 ```lua
 wait_stop(store, 1.0)
@@ -233,8 +233,8 @@ the slowest vehicle meant for it. `cargo test each_island` checks that on the re
 | `lola_2_singer` | the west side to the club | 30 | 27 s | 40 s |
 | `lola_3_packages` | the hospital, past all four | 60 | 76 s (15 s to find a car) | 95 s |
 | `lola_4_icecream` | the gun shop, past all three | 46 | 66 s (truck) | 84 s |
-| `doyle_1_stickup` | the diner to the video store | 18 | 18 s | 26 s |
-| `doyle_2_bank` | the last of the crew to the bank | 12 to 18 | 16 to 23 s (old car) | 22 to 29 s |
+| `vince_1_stickup` | the diner to the video store | 18 | 18 s | 26 s |
+| `vince_2_bank` | the last of the crew to the bank | 12 to 18 | 16 to 23 s (old car) | 22 to 29 s |
 
 ## When a mission fails
 
