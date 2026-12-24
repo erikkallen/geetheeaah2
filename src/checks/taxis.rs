@@ -99,7 +99,7 @@ fn a_whole_fare() {
 #[test]
 fn a_dead_fare_fails_the_next_waves_and_getting_out_ends_duty() {
     let mut game = mission_game(maps::strip(80));
-    let taxi = game.car("car_yellow", Vec3::new(5.5, 1.0, 2.69), std::f32::consts::FRAC_PI_2, true);
+    let taxi = game.car("ny_cab", Vec3::new(5.5, 1.0, 2.69), std::f32::consts::FRAC_PI_2, true);
     game.frames(2);
     game.drive(Some(taxi));
     game.tap(DUTY_KEY);

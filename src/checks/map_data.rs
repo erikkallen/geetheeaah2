@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 static MAP: LazyLock<Map> =
-    LazyLock::new(|| Map::load(crate::editor::MAP_FILE).expect("assets/map.ron"));
-pub static DEFS: LazyLock<crate::defs::Defs> =
+    LazyLock::new(|| Map::load(&crate::levels::Level::default().map).expect("assets/map.ron"));
+pub(super) static DEFS: LazyLock<crate::defs::Defs> =
     LazyLock::new(|| crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap());
 
 /// What's wrong with the map's decorations (objects drawn with a sprite in `decorations.json`):
@@ -367,7 +367,7 @@ pub fn parking_is_in_order(map: &Map, on_foot: &HashSet<IVec2>) {
     let road = (desk + out * 3.0).xz();
     let cops = parked
         .iter()
-        .filter(|c| c.sprite == "police_car" && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
+        .filter(|c| c.sprite.ends_with("police_car") && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
         .count();
     assert_eq!(
         cops, 2,
@@ -877,7 +877,7 @@ fn a_decoration_across_a_corridor_cuts_it() {
 /// load the map once more (tools/test-times.sh).
 fn missions_ring_at_phones_on_the_map() {
     use crate::missions::{MISSIONS_DIR, Phones, chains};
-    let spots = Phones::spots();
+    let spots = Phones::spots(&crate::levels::Level::default());
     let phones = Phones::find(&MAP, &spots);
     let mut taken: HashMap<usize, &String> = HashMap::new();
     for (name, &spot) in &spots {
@@ -1002,7 +1002,7 @@ fn vinces_places_are_on_the_map() {
 /// numbers with `cargo test pickups_of_every -- --nocapture`.
 fn missions_take_a_drive() {
     let places = lolas_places_are_on_the_map();
-    let phones = crate::missions::Phones::find(&MAP, &crate::missions::Phones::spots());
+    let phones = crate::missions::Phones::find(&MAP, &crate::missions::Phones::spots(&crate::levels::Level::default()));
     use crate::kerbs::{FAR_GARAGE, far_garage, route_cells};
     let map = &*MAP;
     let garages: Vec<Vec3> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::from(IVec3::from(*k).as_vec3()) + Vec3::new(0.5, 1.0, 0.5)).collect();
@@ -1060,23 +1060,13 @@ fn ramonas_places_are_on_the_map() {
     }
 }
 
-/// The city's end of the ferry's way (New York's is in checks/ferry.rs), and its pier on foot.
+/// The ferry's way out of the city (New York's is in checks/ferry.rs), and its pier on foot.
 fn the_ferry_can_leave(map: &Map) {
-    let [pier] = crate::ferry::docks(map)[..] else {
-        panic!("one pier")
-    };
+    let pier = crate::ferry::dock(map).expect("a pier");
     assert!(
         on_foot_from(map, pier.sign - Vec3::new(pier.out.x, 0.0, pier.out.y))
             .contains(&IVec2::new(24, 24)),
         "no way to the pier from the city"
     );
-    let ny = crate::ferry::Dock {
-        sign: Vec3::new(85.7, 1.0, -45.0),
-        out: Vec2::NEG_X,
-    };
-    super::ferry::clear(&crate::ferry::course(pier, ny), |p| {
-        map.blocks
-            .get(&[p.x.floor() as i32, 0, p.y.floor() as i32])
-            .is_none_or(|b| b.surface == Surface::Water)
-    });
+    super::ferry::clear(map, pier);
 }

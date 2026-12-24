@@ -711,8 +711,8 @@ for name, (x, street, side) in PHONES.items():
     phone(name, x, street, side)
 
 # ---------------------------------------------------------------- parking bays, cars, lamps, traffic lights
-CARS = ("car_yellow",) * 6 + ("car_old", "car_old", "car_old_cream", "car_wagon", "car_black", "truck_cargo")
-PARKED = ("car_old", "car_old_cream", "car_wagon", "car_black", "car_yellow", "car_wagon", "car_old")
+CARS = ("ny_cab",) * 6 + ("ny_sedan_brown", "ny_sedan_green", "ny_sedan_blue", "ny_wagon", "ny_van", "ny_truck")
+PARKED = ("ny_sedan_brown", "ny_sedan_green", "ny_wagon", "ny_sedan_blue", "ny_cab", "ny_van", "ny_muscle")
 BUSY = {"midtown": 0.05, "downtown": 0.035, "Harlem": 0.02, "East Side": 0.03, "West Side": 0.025, "Brooklyn": 0.022, "docks": 0.02, "park": 0.02, "river": 0.04}
 
 
@@ -744,7 +744,7 @@ for x, z in sorted(rd):  # every fifth cell of a straight road a lamp, sides alt
 
 station = tuple(math.floor(v) for v in places["police station"])
 for x in (station[0] - 1, station[0] + 1):
-    bay(x, station[1], "n", "police_car")
+    bay(x, station[1], "n", "ny_police_car")
 assert len(bays) == 2, "the police station's bays"
 free_of_bays = keep_clear | door_front | {(x + a, z) for x, z in door_front for a in (-1, 1) if (x, z) == station}
 for x, z in sorted(ringed):

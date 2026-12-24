@@ -35,6 +35,8 @@ fn new_york_is_all_there() {
     let garages: BTreeSet<(i32, i32)> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| (k[0], k[2] / 4)).collect();
     assert!(garages.len() >= 5, "garages at {garages:?}");
 
+    super::ferry::clear(map, crate::ferry::dock(map).expect("a pier"));
+
     // up to where the big guns are: the parking deck, the el and the roof beside it, the containers, the freighter
     let climbs: [(&[[f32; 2]], f32); 4] = [
         (&[[-20.9, 34.5], [-14.5, 34.5]], 3.0),

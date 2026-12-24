@@ -1,9 +1,10 @@
 //! In-game level editor. Build mode: stack and remove boxes and ramps. Paint mode: paint the face
-//! under the mouse, with rotate/flip. Save/load to RON.
+//! under the mouse, with rotate/flip. Save/load to RON: the map of the level picked in the panel.
 
 use crate::AppState;
 use crate::map::{ATLAS_GUTTER, ATLAS_TILE_PX, ATLAS_TILES, Block, Dir, FULL, Hit, MAX_LEVELS, Map, Object, ParkingSpace, Surface, Tile, build_mesh, changed_cells, chunk_cells, chunk_of, chunks_touched, raycast};
 use crate::daynight::{EditorClock, TimeOfDay, clock_text};
+use crate::levels::{Edited, GoTo, Level, Levels};
 use crate::sprite;
 use bevy::light::NotShadowCaster;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,10 +14,8 @@ use bevy::window::PrimaryWindow;
 use bevy_egui::input::{egui_wants_any_keyboard_input, egui_wants_any_pointer_input};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, EguiTextureHandle, egui};
 
-pub const MAP_FILE: &str = "assets/map.ron";
-
-/// The map file to load at startup instead of `MAP_FILE` (scenarios pick a test map with it).
-// ponytail: only setup reads it; the editor's Save/Load buttons stay on MAP_FILE
+/// The map file to load at startup instead of the level's (scenarios pick a test map with it).
+// ponytail: only setup reads it; the editor's Save/Load buttons stay on the level's
 #[derive(Resource)]
 pub struct MapFile(pub String);
 
@@ -175,12 +174,31 @@ pub struct Editor {
     hover: Option<Hit>,
     /// Where a build click would add a block.
     place: Option<IVec3>,
-    status: String,
+    pub status: String,
+    /// Another level was picked with unsaved edits (at this generation): it said so, the next time it goes.
+    warned: Option<(String, u64)>,
     atlas: Handle<Image>,
     atlas_tex: Option<egui::TextureId>,
 }
 
 impl Editor {
+    /// Another level is picked, the map now at `generation`: with unsaved edits it warns first.
+    fn pick(&mut self, level: &Level, generation: u64, edited: &mut Edited) -> Option<GoTo> {
+        let ask = Some((level.name.clone(), generation));
+        if generation != self.saved && self.warned != ask {
+            self.status = format!("unsaved edits: Save first, or click {} again to lose them", level.title);
+            self.warned = ask;
+            return None;
+        }
+        match GoTo::new(level, edited) {
+            Ok(go) => Some(GoTo { lose_edits: true, ..go }),
+            Err(e) => {
+                self.status = format!("load failed: {e}");
+                None
+            }
+        }
+    }
+
     /// New block in the current shape. Copies the textures of `like` (the block it was built
     /// against, so stacking a building keeps its walls); faces it lacks get the paint tile.
     fn new_block(&self, like: Option<&Block>) -> Block {
@@ -218,9 +236,9 @@ fn setup(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    file: Option<Res<MapFile>>,
+    (file, level): (Option<Res<MapFile>>, Res<Level>),
 ) {
-    let atlas = assets.load("tiles.png");
+    let atlas = assets.load(&level.atlas);
     let mut names: Vec<String> = std::fs::read_dir("assets/textures")
         .into_iter()
         .flatten()
@@ -230,17 +248,13 @@ fn setup(
         .collect();
     names.sort();
     let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
-    let path = file.map_or(MAP_FILE.to_string(), |f| f.0.clone());
-    let (mut map, status) = match Map::load(&path) {
+    let path = file.map_or(level.map.clone(), |f| f.0.clone());
+    let (map, status) = match Map::load(&path) {
         Ok(m) => (m, format!("loaded {path}")),
         Err(_) => (Map::default(), "new map".into()),
     };
     // start over the middle of the map
-    let n = map.blocks.len().max(1) as f32;
-    let focus = map.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n;
-    if path == MAP_FILE {
-        crate::newyork::join(&mut map);
-    }
+    let focus = map.middle();
     commands.insert_resource(MapRes { map, generation: 1 });
     commands.insert_resource(Editor {
         saved: 1,
@@ -278,6 +292,7 @@ fn setup(
         hover: None,
         place: None,
         status,
+        warned: None,
         atlas: atlas.clone(),
         atlas_tex: None,
     });
@@ -791,12 +806,31 @@ fn sync_objects(
     }
 }
 
-/// Textures on/off: off shows plain shaded blocks, handy to read the shapes.
-fn show_textures(ed: Res<Editor>, mut shown: Local<Option<bool>>, mat: Res<MapMaterial>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    if *shown == Some(ed.textures) {
+/// The level's atlas on the map. Textures off shows plain shaded blocks, handy to read the shapes.
+fn show_textures(
+    (level, assets): (Res<Level>, Res<AssetServer>),
+    mut ed: ResMut<Editor>,
+    mut shown: Local<Option<(bool, AssetId<Image>)>>,
+    mat: Res<MapMaterial>,
+    glass: Query<&MeshMaterial3d<StandardMaterial>, With<MapGlass>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if level.is_changed() {
+        let atlas = assets.load(&level.atlas);
+        if ed.atlas != atlas {
+            (ed.atlas, ed.atlas_tex) = (atlas, None);
+        }
+    }
+    let now = (ed.textures, ed.atlas.id());
+    if *shown == Some(now) {
         return;
     }
-    *shown = Some(ed.textures);
+    *shown = Some(now);
+    for m in &glass {
+        if let Some(mut m) = materials.get_mut(&m.0) {
+            m.base_color_texture = Some(ed.atlas.clone());
+        }
+    }
     if let Some(mut m) = materials.get_mut(&mat.0) {
         m.base_color_texture = ed.textures.then(|| ed.atlas.clone());
     }
@@ -887,10 +921,11 @@ fn ui(
     mut graphics: ResMut<crate::graphics::Graphics>,
     (mut tod, mut clock): (ResMut<TimeOfDay>, ResMut<EditorClock>),
     images: Res<Assets<Image>>,
+    (mut commands, levels, level, mut edited): (Commands, Res<Levels>, Res<Level>, ResMut<Edited>),
 ) -> Result {
     if ed.atlas_tex.is_none() {
-        let handle = ed.atlas.clone();
-        ed.atlas_tex = Some(contexts.add_image(EguiTextureHandle::Strong(handle)));
+        // weak: the atlas of a level you left is dropped
+        ed.atlas_tex = Some(contexts.add_image(EguiTextureHandle::Weak(ed.atlas.id())));
     }
     let atlas = ed.atlas_tex.unwrap();
     if ed.sprite_tex.is_empty() {
@@ -907,6 +942,17 @@ fn ui(
         if ui.button("Title screen").clicked() {
             next.set(AppState::Title);
         }
+        ui.horizontal(|ui| {
+            ui.label("Map:");
+            for l in &levels.0 {
+                if ui.selectable_label(l.name == level.name, &l.title).clicked()
+                    && l.name != level.name
+                    && let Some(go) = ed.pick(l, map.generation, &mut edited)
+                {
+                    commands.insert_resource(go);
+                }
+            }
+        });
         ui.horizontal(|ui| {
             let objects = ed.mode == Mode::Build && ed.tool == BuildTool::Objects;
             if ui.selectable_label(ed.mode == Mode::Build && !objects, "Build").clicked() {
@@ -1139,22 +1185,21 @@ fn ui(
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Save").clicked() {
-                ed.status = match crate::newyork::save(&map.map, MAP_FILE) {
+                ed.status = match map.map.save(&level.map) {
                     Ok(()) => {
                         ed.saved = map.generation;
-                        format!("saved {MAP_FILE}")
+                        format!("saved {}", level.map)
                     }
                     Err(e) => format!("save failed: {e}"),
                 };
             }
             if ui.button("Load").clicked() {
-                ed.status = match Map::load(MAP_FILE) {
-                    Ok(mut m) => {
-                        crate::newyork::join(&mut m);
+                ed.status = match Map::load(&level.map) {
+                    Ok(m) => {
                         map.map = m;
                         map.generation += 1;
                         ed.saved = map.generation;
-                        format!("loaded {MAP_FILE}")
+                        format!("loaded {}", level.map)
                     }
                     Err(e) => format!("load failed: {e}"),
                 };
@@ -1218,7 +1263,29 @@ pub fn test_editor(focus: Vec3) -> Editor {
         hover: None,
         place: None,
         status: String::new(),
+        warned: None,
         atlas: Handle::default(),
         atlas_tex: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picking_another_map_warns_about_unsaved_edits() {
+        let (mut ed, mut edited) = (test_editor(Vec3::ZERO), Edited::default());
+        // (a level with edits kept in memory: no map file to read)
+        let there = |edited: &mut Edited| edited.0.insert("newyork".into(), Map::default());
+        let ny = Level { name: "newyork".into(), title: "New York".into(), ..default() };
+        there(&mut edited);
+        assert!(ed.pick(&ny, 1, &mut edited).is_some(), "nothing to lose");
+        there(&mut edited);
+        assert!(ed.pick(&ny, 2, &mut edited).is_none() && ed.status.contains("unsaved"));
+        assert!(ed.pick(&ny, 3, &mut edited).is_none(), "edited since");
+        let go = ed.pick(&ny, 3, &mut edited).expect("warned");
+        assert!(go.lose_edits && !go.saved);
+        assert!(ed.pick(&Level { map: "nowhere.ron".into(), ..ny }, 3, &mut edited).is_none() && ed.status.contains("load failed"));
     }
 }

@@ -157,8 +157,7 @@ pub struct RespawnPoint(pub Vec3);
 #[derive(Component)]
 pub struct Sinking(pub f32);
 
-/// On the ferry (ferry.rs), the player and the car they drive: it carries them, they don't move by
-/// themselves.
+/// The player, on the ferry (ferry.rs): it carries them, they don't move by themselves.
 #[derive(Component)]
 pub struct Ferried;
 

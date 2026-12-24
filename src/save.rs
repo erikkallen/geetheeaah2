@@ -5,14 +5,20 @@
 //! it, outside that church's door. "Play" starts over, and leaves the save alone until the next
 //! time in a church. Kept: the missions passed and what they unlocked, money, health, armour, guns, the
 //! player's look and the time of day. Not kept: cars, and what was picked up from the map.
+//!
+//! A save knows its level (levels.rs). Each has its own guns, armour and missions (`Kept`), the
+//! other's in `others`; the rest is shared. The ferry (ferry.rs) goes on in the other level from
+//! such a save too (`Save::cross`), one that never sees the disk.
 
 use crate::AppState;
 use crate::character::PlayerLook;
-use crate::common::{Armor, Driving, Health, InPlay, Money, Player, Wanted, Weapon};
+use crate::common::{Armor, Driving, Ferried, Health, InPlay, Money, Player, Wanted, Weapon};
 use crate::daynight::TimeOfDay;
 use crate::defs::Defs;
 use crate::editor::MapRes;
+use crate::ferry::{self, Ferry};
 use crate::hud::PANEL;
+use crate::levels::{CITY, Edited, GoTo, Level, Levels};
 use crate::map::Map;
 use crate::menu::Item;
 use crate::missions::Missions;
@@ -20,6 +26,7 @@ use crate::pickups::ARMOR_MAX;
 use crate::schedule::Stage;
 use crate::taxis::Duty;
 use crate::weapons::WeaponBar;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,22 +51,39 @@ impl Default for SaveFile {
     }
 }
 
-/// A saved game. A field that an older save doesn't have gets its default.
+/// What stays behind in a level when you leave it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
-pub struct Save {
-    /// The church's mat.
-    at: [f32; 3],
+pub struct Kept {
     /// Per chain, by name: how many missions are passed.
     pub missions: BTreeMap<String, usize>,
-    unlocked: BTreeSet<String>,
-    pub money: u32,
-    health: f32,
     armor: f32,
     /// Kind and ammo.
     guns: Vec<(String, u32)>,
     /// The weapon bar's slot in hand.
     selected: usize,
+}
+
+/// What you have in the levels you're not in, by name.
+#[derive(Resource, Default)]
+pub struct Elsewhere(pub BTreeMap<String, Kept>);
+
+/// A saved game. A field that an older save doesn't have gets its default: one from before there
+/// were levels is in the first city, its guns and missions that city's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Save {
+    /// Empty: the first city.
+    pub level: String,
+    /// The church's mat.
+    at: [f32; 3],
+    /// This level's.
+    #[serde(flatten)]
+    pub here: Kept,
+    pub others: BTreeMap<String, Kept>,
+    unlocked: BTreeSet<String>,
+    pub money: u32,
+    health: f32,
     look: PlayerLook,
     hours: f32,
 }
@@ -83,15 +107,59 @@ impl Save {
 
     /// For the title screen: "Sam, $1,250, 3 missions".
     pub fn summary(&self) -> String {
-        let n: usize = self.missions.values().sum();
+        let n: usize = self.others.values().chain([&self.here]).flat_map(|k| k.missions.values()).sum();
         let money = crate::hud::money_text(self.money).replace(' ', "");
         format!("{}, {money}, {n} mission{}", self.look.name, if n == 1 { "" } else { "s" })
+    }
+
+    /// The same game in level `to`: what you had there, and what you have here stays here.
+    pub fn cross(mut self, to: &str) -> Save {
+        let there = self.others.remove(to).unwrap_or_default();
+        let left = std::mem::replace(&mut self.here, there);
+        self.others.insert(std::mem::replace(&mut self.level, to.into()), left);
+        self
+    }
+}
+
+/// The game as it is now.
+#[derive(SystemParam)]
+pub struct Now<'w, 's> {
+    level: Res<'w, Level>,
+    pub missions: Res<'w, Missions>,
+    elsewhere: Res<'w, Elsewhere>,
+    money: Res<'w, Money>,
+    look: Res<'w, PlayerLook>,
+    hours: Res<'w, TimeOfDay>,
+    player: Single<'w, 's, (&'static Player, &'static Health, Option<&'static Armor>, Option<&'static WeaponBar>)>,
+}
+
+impl Now<'_, '_> {
+    pub fn save(&self, at: Vec3) -> Save {
+        let (_, health, armor, bar) = *self.player;
+        let mut others = self.elsewhere.0.clone();
+        others.remove(&self.level.name);
+        Save {
+            level: self.level.name.clone(),
+            at: at.into(),
+            here: Kept {
+                missions: self.missions.passed(),
+                armor: armor.map_or(0.0, |a| a.points),
+                guns: bar.iter().flat_map(|b| &b.guns).map(|Weapon { kind, ammo }| (kind.clone(), *ammo)).collect(),
+                selected: bar.map_or(0, |b| b.selected),
+            },
+            others,
+            unlocked: self.missions.unlocked.clone(),
+            money: self.money.0,
+            health: health.hp,
+            look: self.look.clone(),
+            hours: self.hours.hours,
+        }
     }
 }
 
 /// The game to go on with, once play has started.
 #[derive(Resource)]
-struct Loading(Save);
+pub struct Loading(pub Save);
 
 /// The visit to a church's mat so far.
 #[derive(Default, PartialEq, Clone, Copy, Debug)]
@@ -112,6 +180,7 @@ pub struct SavePlugin;
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SaveFile>()
+            .init_resource::<Elsewhere>()
             .add_message::<Item>()
             .add_systems(OnEnter(AppState::Play), spawn_text)
             .add_systems(Update, start_game)
@@ -127,17 +196,30 @@ fn start_game(
     mut commands: Commands,
     mut picked: MessageReader<Item>,
     file: Res<SaveFile>,
-    mut missions: ResMut<Missions>,
+    (mut missions, mut elsewhere): (ResMut<Missions>, ResMut<Elsewhere>),
+    (levels, level, mut edited): (Res<Levels>, Res<Level>, ResMut<Edited>),
     mut next: ResMut<NextState<AppState>>,
 ) {
+    let mut go = |commands: &mut Commands, to: &str| {
+        let to = levels.get(to);
+        if to.name == level.name {
+            return true;
+        }
+        let map = GoTo::new(to, &mut edited).inspect_err(|e| error!("{e}"));
+        map.map(|map| commands.insert_resource(map)).is_ok()
+    };
     for item in picked.read() {
         match item {
             Item::Play => {
                 missions.done.fill(0);
                 missions.unlocked.clear();
+                elsewhere.0.clear();
+                go(&mut commands, CITY);
             }
             Item::Load => {
-                if let Some(save) = file.0.as_deref().and_then(Save::read) {
+                if let Some(save) = file.0.as_deref().and_then(Save::read)
+                    && go(&mut commands, &save.level)
+                {
                     commands.insert_resource(Loading(save));
                     next.set(AppState::Play);
                 }
@@ -152,36 +234,40 @@ fn mats(map: &Map) -> impl Iterator<Item = Vec3> {
 }
 
 /// Puts the saved game into the new one. What the game no longer has (a gun, a chain, a church
-/// that moved) is left out or replaced by the nearest.
+/// that moved) is left out or replaced by the nearest. Off the ferry you stand on its pier.
 fn restore(
     mut commands: Commands,
     loading: Res<Loading>,
-    (map, defs): (Res<MapRes>, Res<Defs>),
+    (map, defs, ferry): (Res<MapRes>, Res<Defs>, Option<Res<Ferry>>),
+    mut elsewhere: ResMut<Elsewhere>,
     (mut missions, mut money, mut look, mut time): (ResMut<Missions>, ResMut<Money>, ResMut<PlayerLook>, ResMut<TimeOfDay>),
     player: Single<(Entity, &mut Player, &mut Health)>,
 ) {
     let s = &loading.0;
     let (e, mut p, mut health) = player.into_inner();
-    let m = &mut *missions;
-    for (chain, done) in m.chains.iter().zip(&mut m.done) {
-        *done = s.missions.get(&chain.name).copied().unwrap_or(0).min(chain.missions.len());
-    }
-    m.unlocked = s.unlocked.clone();
+    missions.set_passed(&s.here.missions);
+    missions.unlocked = s.unlocked.clone();
+    elsewhere.0 = s.others.clone();
     money.0 = s.money;
     *look = s.look.clone().valid();
     time.hours = s.hours.rem_euclid(24.0);
     health.hp = s.health.clamp(1.0, health.max);
     let mut bar = WeaponBar::default();
-    for (kind, ammo) in s.guns.iter().filter(|(k, _)| defs.weapons.contains_key(k)) {
+    for (kind, ammo) in s.here.guns.iter().filter(|(k, _)| defs.weapons.contains_key(k)) {
         bar.add(kind, *ammo);
     }
-    bar.select(s.selected);
+    bar.select(s.here.selected);
     commands.entity(e).insert(bar);
-    if s.armor > 0.0 {
-        commands.entity(e).insert(Armor { points: s.armor.min(ARMOR_MAX), max: ARMOR_MAX });
+    if s.here.armor > 0.0 {
+        commands.entity(e).insert(Armor { points: s.here.armor.min(ARMOR_MAX), max: ARMOR_MAX });
     }
     let at = Vec3::from(s.at);
-    if let Some((mat, out)) = mats(&map.map).min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at))).and_then(|m| Some((m, map.map.way_out(m)?))) {
+    if ferry.is_some_and(|f| f.landing.is_some()) {
+        if let Some(dock) = ferry::dock(&map.map) {
+            (p.pos, p.heading) = dock.ashore();
+            commands.entity(e).insert(Ferried); // until it's light (ferry.rs)
+        }
+    } else if let Some((mat, out)) = mats(&map.map).min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at))).and_then(|m| Some((m, map.map.way_out(m)?))) {
         p.pos = mat + out * 2.0;
         p.heading = out.x.atan2(-out.z);
     }
@@ -192,13 +278,12 @@ fn restore(
 fn visit_church(
     time: Res<Time<Real>>,
     (map, file, driving): (Res<MapRes>, Res<SaveFile>, Res<Driving>),
-    (missions, duty, wanted): (Res<Missions>, Res<Duty>, Res<Wanted>),
-    (money, look, hours): (Res<Money>, Res<PlayerLook>, Res<TimeOfDay>),
-    player: Single<(&Player, &Health, Option<&Armor>, Option<&WeaponBar>)>,
+    (now, duty, wanted): (Now, Res<Duty>, Res<Wanted>),
     mut visit: Local<Visit>,
     mut text: Single<(&mut SaveText, &mut Text, &mut Visibility)>,
 ) {
-    let (p, health, armor, bar) = *player;
+    let (p, health, ..) = *now.player;
+    let missions = &now.missions;
     let (left, line, vis) = &mut *text;
     left.0 -= time.delta_secs();
     vis.set_if_neq(if left.0 > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
@@ -217,26 +302,13 @@ fn visit_church(
     } else {
         None
     };
-    let now = in_the_way.map_or(Visit::Done, Visit::Waiting);
-    if *visit == Visit::Done || *visit == now {
+    let next = in_the_way.map_or(Visit::Done, Visit::Waiting);
+    if *visit == Visit::Done || *visit == next {
         return;
     }
-    *visit = now;
+    *visit = next;
     let message = in_the_way.unwrap_or_else(|| {
-        let guns: Vec<_> = bar.iter().flat_map(|b| &b.guns).map(|Weapon { kind, ammo }| (kind.clone(), *ammo)).collect();
-        let save = Save {
-            at: mat.into(),
-            missions: missions.chains.iter().zip(&missions.done).map(|(c, &n)| (c.name.clone(), n)).collect(),
-            unlocked: missions.unlocked.clone(),
-            money: money.0,
-            health: health.hp,
-            armor: armor.map_or(0.0, |a| a.points),
-            guns,
-            selected: bar.map_or(0, |b| b.selected),
-            look: look.clone(),
-            hours: hours.hours,
-        };
-        match file.0.as_deref().map(|f| save.write(f)) {
+        match file.0.as_deref().map(|f| now.save(mat).write(f)) {
             None | Some(Ok(())) => "Game saved",
             Some(Err(e)) => {
                 error!("saving the game: {e}");

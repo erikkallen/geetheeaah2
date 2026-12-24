@@ -4,7 +4,7 @@
 //! patients and the hospital instead of driven there.
 
 use super::*;
-use crate::ambulance::{Ambulance, AmbulancePlugin, Corpse, DUTY_KEY};
+use crate::ambulance::{AmbulancePlugin, Corpse, DUTY_KEY};
 use crate::common::{Car, Money, Pedestrian, Rng};
 use crate::damage::Wreck;
 use crate::map::Object;
@@ -27,7 +27,6 @@ fn game() -> (Game, Entity) {
     });
     game.res_mut::<Rng>().0 = 7;
     let amb = game.car("ambulance", Vec3::new(5.5, 1.0, 2.69), EAST, true);
-    game.world().entity_mut(amb).insert(Ambulance::default());
     game.drive(Some(amb));
     (game, amb)
 }

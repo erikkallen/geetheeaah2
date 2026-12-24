@@ -27,7 +27,7 @@ use crate::events::{Damage, Died, Exploded, ShotFired};
 use crate::kerbs;
 use crate::map::{Map, Surface};
 use crate::missions::Missions;
-use crate::pedestrians::{Down, PANIC_SPEED, PEDESTRIAN_SPEED, Panic, look, set_look, spawn_pedestrian};
+use crate::pedestrians::{Down, PANIC_SPEED, PEDESTRIAN_SPEED, Panic, cast_look, set_look, spawn_pedestrian};
 use crate::pickups::{GlowLook, in_reach, make_glow};
 use crate::police::{Gunfire, TURNS, clear_shot, walk_step};
 use crate::schedule::Stage;
@@ -178,7 +178,7 @@ pub(crate) fn free_spot(map: &Map, at: Vec3) -> Vec3 {
 pub fn spawn(commands: &mut Commands, map: &Map, at: Vec3, heading: f32, role: Role, boss: Option<Entity>) -> Entity {
     let pos = free_spot(map, at);
     let e = spawn_pedestrian(commands, pos, heading);
-    set_look(commands, e, look(if role == Role::Guard { "guard" } else { "mobster" }).expect("in pedestrians.rs CAST"));
+    set_look(commands, e, cast_look(if role == Role::Guard { "guard" } else { "mobster" }));
     commands.queue(move |world: &mut World| {
         let boss_at = boss.and_then(|b| Some((b, world.get::<Pedestrian>(b)?.pos)));
         let (boss, home) = boss_at.map_or((None, pos), |(b, at)| (Some(b), pos - at));
@@ -435,7 +435,7 @@ fn ride(
                     let side = right(c.heading) * (c.half.y + 0.2);
                     let pos = free_spot(&map.map, c.pos + Vec3::new(side.x, 0.0, side.y));
                     g.car = None;
-                    let ped = Pedestrian { pos, heading: c.heading, turn_in: 0.0, look: 0 };
+                    let ped = Pedestrian { pos, heading: c.heading, turn_in: 0.0, look: cast_look("mobster") };
                     commands.entity(e).remove::<Aboard>().insert((ped, sprite::transform(pos, c.heading, PERSON_LIFT), Visibility::Inherited));
                 }
             }

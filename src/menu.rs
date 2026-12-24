@@ -11,6 +11,7 @@ use crate::AppState;
 use crate::character::{CharacterScreen, CharacterSelect};
 use crate::dialog::Dialog;
 use crate::editor::{Editor, MapRes, MeshView};
+use crate::levels::Edited;
 use crate::save::{Save, SaveFile};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
@@ -138,7 +139,7 @@ fn act(
     mut picked: MessageReader<Item>,
     mut menus: Query<(Entity, &mut Menu)>,
     (lines, mut texts): (Query<(&Line, &Children)>, Query<&mut Text>),
-    (map, ed): (Option<Res<MapRes>>, Option<Res<Editor>>),
+    (map, ed, edited): (Option<Res<MapRes>>, Option<Res<Editor>>, Option<Res<Edited>>),
     mut next: ResMut<NextState<AppState>>,
     mut time: ResMut<Time<Virtual>>,
     mut select: ResMut<CharacterSelect>,
@@ -153,7 +154,7 @@ fn act(
             Item::Load => {} // save.rs
             Item::Player => select.pending = true,
             Item::Quit => {
-                let unsaved = map.as_ref().zip(ed.as_ref()).is_some_and(|(m, e)| m.generation != e.saved);
+                let unsaved = map.as_ref().zip(ed.as_ref()).is_some_and(|(m, e)| m.generation != e.saved) || edited.as_ref().is_some_and(|e| !e.0.is_empty());
                 if unsaved
                     && let Ok((_, mut menu)) = menus.single_mut()
                     && !menu.warned

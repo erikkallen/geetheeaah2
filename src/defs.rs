@@ -81,6 +81,19 @@ pub struct VehicleDef {
     #[serde(default)]
     pub shape: crate::shapes::Shape,
     pub parts: Parts,
+    /// Which of its sprites are service vehicles, and what for.
+    #[serde(default)]
+    pub service: BTreeMap<String, Service>,
+}
+
+/// What you can do on duty in a vehicle.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    /// Wears a roof sign and takes fares (taxis.rs).
+    Taxi,
+    /// Fetches the injured (ambulance.rs).
+    Ambulance,
 }
 
 /// Where a vehicle's lights and wheels are on its sprite, in sprite pixels from the sprite's
@@ -263,7 +276,7 @@ fn one() -> u32 {
     1
 }
 
-#[derive(Debug, Resource)]
+#[derive(Clone, Debug, Resource)]
 pub struct Defs {
     pub vehicles: BTreeMap<String, VehicleDef>,
     pub objects: BTreeMap<String, ObjectDef>,
@@ -302,6 +315,10 @@ impl Defs {
             let doc: Value = serde_json::from_str(text).map_err(|e| format!("{name}: {e}"))?;
             let Value::Object(sections) = doc else { return Err(format!("{name}: expected an object")) };
             for (section, entries) in sections {
+                // each level has its own (levels.rs), with the same names
+                if ["phones", "callers"].contains(&section.as_str()) {
+                    continue;
+                }
                 let Value::Object(entries) = entries else { return Err(format!("{name}: {section} must be an object")) };
                 let merged = root.entry(section.clone()).or_insert_with(|| Value::Object(Map::new()));
                 let merged = merged.as_object_mut().unwrap();
@@ -335,6 +352,11 @@ impl Defs {
     /// The vehicle kind using this sprite; "car" when none lists it.
     pub fn vehicle(&self, sprite: &str) -> &VehicleDef {
         self.vehicles.values().find(|v| v.sprites.iter().any(|s| s == sprite)).unwrap_or(&self.vehicles["car"])
+    }
+
+    /// The service vehicle a car with this sprite is, if any.
+    pub fn service(&self, sprite: &str) -> Option<Service> {
+        self.vehicle(sprite).service.get(sprite).copied()
     }
 
     /// The pickup that map objects with this sprite are, if any.
@@ -401,6 +423,9 @@ mod tests {
         let top = |k: &str| d.vehicles[k].handling.max_speed;
         assert!(top("car") < top("police") && top("police") < top("sports"), "a sports car outruns the police, a car doesn't");
         assert!(top("old") < top("car") && top("truck") < top("car") && top("car") < top("motorbike"));
+        // New York's likewise: its police outrun everything but what is worth stealing
+        assert!(top("ny_cab") < top("ny_police_car") && top("ny_police_car") < top("ny_motorbike") && top("ny_motorbike") < top("ny_muscle"));
+        assert_eq!(["ny_cab", "car_yellow", "ambulance", "ny_ambulance", "car_red", "ny_police_car"].map(|s| d.service(s)), [Some(Service::Taxi), Some(Service::Taxi), Some(Service::Ambulance), Some(Service::Ambulance), None, None]);
         for (k, v) in &d.vehicles {
             assert!(v.handling.accel / v.handling.drag > v.handling.max_speed * 1.1, "{k} never reaches its top speed");
         }

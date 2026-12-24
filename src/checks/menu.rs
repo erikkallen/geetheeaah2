@@ -36,7 +36,7 @@ fn held(game: &Game) -> [bool; 3] {
 fn title_play_pause_and_editor() {
     let mut game = Game::build(maps::plain(), SpawnSettings::none(), |app| {
         // (the callers: the dialog colours its speaker, without the missions here)
-        app.insert_resource(crate::missions::Callers::load()).add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin, SoundPlugin));
+        app.insert_resource(crate::missions::Callers::load(&crate::levels::Level::default())).add_message::<KeyboardInput>().add_plugins((crate::character::CharacterPlugin, DialogPlugin, MenuPlugin, SoundPlugin));
     });
     assert!(game.all::<Menu>().is_empty() && game.all::<CharacterScreen>().is_empty(), "play starts at once");
 

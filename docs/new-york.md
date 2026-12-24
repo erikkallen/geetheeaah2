@@ -1,8 +1,6 @@
 # New York, level 2
 
 New York is a second level: its own full map, art, people and story, not a corner of the first city's map.
-What is there now (`assets/newyork.ron` joined to the city's map, `newyork::there`, the ferry sailing across
-one map) gets replaced by this.
 
 ## What the player gets
 
@@ -31,8 +29,12 @@ one map) gets replaced by this.
 | `phones`, `callers` | in `missions.json` | the same sections in `assets/defs/newyork_missions.json` |
 | `traffic` | the mix in `traffic.json` | a mix of `ny_*` cars |
 | `police_car`, `officer` | `police_car`, `officer` | `ny_police_car`, `ny_officer` (sprites `ny_officer_walk`, `_down`, `_dead`) |
+| `ambulance` | `ambulance` | `ny_ambulance` |
 | `people` | `person_1` to `person_9` | `ny_person_1` to `ny_person_10` |
 | `weather` | none | rain and snow |
+| `grey` | 0 | 1: the colder light (`daynight.rs`) |
+
+What New York names and isn't there yet is the city's; without its missions or its phones it has no story.
 
 - One level is loaded at a time. Nothing looks up which side of the water something is on.
 - New York's map has its own coordinates, its middle near (24, 24) like the city's.

@@ -159,6 +159,7 @@ mod tests {
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / FPS)))
             .configure_sets(Update, (Stage::Input, Stage::Ai, Stage::Movement).chain())
             .add_systems(Update, crate::pedestrians::wander.in_set(Stage::Movement))
+            .init_resource::<crate::levels::Level>()
             .insert_resource(MapRes { map, generation: 0 })
             .insert_resource(crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap())
             .insert_resource(Rng(7))

@@ -350,6 +350,12 @@ impl Map {
         std::fs::write(path, text).map_err(|e| e.to_string())
     }
 
+    /// The middle of its blocks, on the ground.
+    pub fn middle(&self) -> Vec3 {
+        let n = self.blocks.len().max(1) as f32;
+        self.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n
+    }
+
     /// Call after changing an object of `objects` in place (adding or removing is noticed).
     pub fn objects_changed(&mut self) {
         *self.blocking.0.get_mut().unwrap() = None;
