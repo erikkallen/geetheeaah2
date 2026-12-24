@@ -27,6 +27,7 @@ mod guidance;
 mod hints;
 mod hud;
 mod kerbs;
+mod levels;
 mod map;
 mod melee;
 mod menu;
@@ -90,9 +91,9 @@ fn main() -> AppExit {
         println!("{USAGE}");
         return AppExit::Success;
     }
-    let start = match start_state(std::env::args().skip(1)) {
+    let (start, level) = match start_state(std::env::args().skip(1)) {
         // scenarios load the map in the editor and go on from there
-        Ok(_) if std::env::var("SCENARIO").is_ok() => AppState::Editor,
+        Ok((_, level)) if std::env::var("SCENARIO").is_ok() => (AppState::Editor, level),
         Ok(start) => start,
         Err(e) => {
             eprintln!("{e}\n{USAGE}");
@@ -115,7 +116,7 @@ fn main() -> AppExit {
         .insert_resource(ClearColor(Color::srgb_u8(78, 170, 183)))
         // set in Startup, so it's entered right after: play needs the map that Startup loads
         .add_systems(Startup, move |mut next: ResMut<NextState<AppState>>| next.set(start))
-        .add_plugins((schedule::CorePlugin, editor::EditorPlugin))
+        .add_plugins((levels::LevelsPlugin(level), schedule::CorePlugin, editor::EditorPlugin))
         .add_plugins(graphics::GraphicsPlugin)
         // gameplay features, one plugin each
         .add_plugins((
@@ -160,19 +161,28 @@ fn main() -> AppExit {
     app.run()
 }
 
-const USAGE: &str = "usage: geetheeaah2 [--play | --editor]
+const USAGE: &str = "usage: geetheeaah2 [--play | --editor] [--level city | newyork]
   (nothing)  start on the title screen
   --play     skip it: straight into play, with the player you chose last
   --editor   start in the map editor
+  --level    with one of those: the level to start in
   --help     this text";
 
-/// Where the command line (without the program's name) says to start; `Err`: what's wrong.
-fn start_state(args: impl Iterator<Item = String>) -> Result<AppState, String> {
-    let mut start = AppState::Title;
-    for arg in args {
+/// Where the command line (without the program's name) says to start, and in which level; `Err`:
+/// what's wrong.
+fn start_state(mut args: impl Iterator<Item = String>) -> Result<(AppState, String), String> {
+    let (mut start, mut level) = (AppState::Title, None);
+    while let Some(arg) = args.next() {
         let to = match arg.as_str() {
             "--play" => AppState::Play,
             "--editor" => AppState::Editor,
+            "--level" => match args.next() {
+                Some(l) if ["city", "newyork"].contains(&l.as_str()) => {
+                    level = Some(l);
+                    continue;
+                }
+                l => return Err(format!("--level {}: city or newyork", l.unwrap_or_default())),
+            },
             _ => return Err(format!("unknown argument {arg}")),
         };
         if start != AppState::Title && start != to {
@@ -180,7 +190,10 @@ fn start_state(args: impl Iterator<Item = String>) -> Result<AppState, String> {
         }
         start = to;
     }
-    Ok(start)
+    if level.is_some() && start == AppState::Title {
+        return Err("--level goes with --play or --editor: the title screen starts in the city".into());
+    }
+    Ok((start, level.unwrap_or(levels::CITY.into())))
 }
 
 #[cfg(test)]
@@ -190,9 +203,12 @@ mod tests {
     #[test]
     fn the_flags_pick_where_the_game_starts() {
         let start = |args: &str| start_state(args.split_whitespace().map(String::from));
-        assert_eq!(start(""), Ok(AppState::Title));
-        assert_eq!(start("--play"), Ok(AppState::Play));
-        assert_eq!(start("--editor"), Ok(AppState::Editor));
+        let city = |s| Ok((s, "city".to_string()));
+        assert_eq!(start(""), city(AppState::Title));
+        assert_eq!(start("--play"), city(AppState::Play));
+        assert_eq!(start("--editor"), city(AppState::Editor));
+        assert_eq!(start("--level newyork --play"), Ok((AppState::Play, "newyork".into())));
+        assert!(start("--play --level").is_err() && start("--play --level atlantis").is_err() && start("--level newyork").is_err());
         assert!(start("--paly").is_err_and(|e| e.contains("--paly")));
         assert!(start("--play extra").is_err());
         assert!(start("--play --editor").is_err());

@@ -27,7 +27,7 @@ fn wasted_clears_wanted_and_weapon() {
 fn every_kind_of_car_burns_out() {
     let mut game = Game::new(maps::plain());
     let sprites: Vec<String> = game.res::<crate::defs::Defs>().vehicles.values().map(|v| v.sprites[0].clone()).collect();
-    let cars: Vec<Entity> = sprites.iter().enumerate().map(|(i, s)| game.car(s, Vec3::new(3.0 + i as f32 * 2.5, 1.0, 5.5), 0.0, true)).collect();
+    let cars: Vec<Entity> = sprites.iter().enumerate().map(|(i, s)| game.car(s, Vec3::new(3.0 + (i % 9) as f32 * 2.5, 1.0, 5.5 + (i / 9) as f32 * 3.0), 0.0, true)).collect();
     game.frame();
     for &c in &cars {
         game.get_mut::<Health>(c).hp = 1.0;

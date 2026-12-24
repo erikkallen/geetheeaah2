@@ -24,6 +24,7 @@ mod hud;
 mod lola;
 mod map_data;
 mod menu;
+mod newyork_map;
 mod on_foot;
 mod pickups;
 mod sound;
@@ -83,7 +84,7 @@ impl Game {
             .register_required_components::<Mesh3d, Visibility>()
             .init_state::<AppState>()
             .insert_resource(spawn)
-            .insert_resource(crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap())
+            .insert_resource(map_data::DEFS.clone())
             .insert_resource(crate::editor::MapRes { map, generation: 1 })
             .insert_resource(crate::editor::test_editor(focus))
             .init_resource::<crate::editor::MeshView>()

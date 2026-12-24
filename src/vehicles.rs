@@ -109,6 +109,9 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked || c.driver {
             car.insert(crate::common::Driver);
         }
+        if def.service.get(&c.sprite) == Some(&crate::defs::Service::Ambulance) {
+            car.insert(crate::ambulance::Ambulance::default());
+        }
         crate::car_lights::fit(world, e, &def);
     });
     e
@@ -128,14 +131,18 @@ fn seat_riders(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    level: Res<crate::levels::Level>,
     mut looks: Local<Option<(Handle<Mesh>, Vec<Handle<StandardMaterial>>)>>,
 ) {
+    if level.is_changed() {
+        *looks = None;
+    }
     for (e, c, driver, police, wreck, rider) in &cars {
         let wanted = c.rider && driver && !wreck;
         match (wanted, rider) {
             (true, None) => {
                 let (mesh, mats) = looks.get_or_insert_with(|| {
-                    let names = crate::pedestrians::PEDESTRIAN_SPRITES.iter().chain(&["officer"]);
+                    let names = level.people.iter().chain([&level.officer]);
                     let mats = names.map(|n| materials.add(sprite::material(assets.load(format!("textures/{n}_walk.png"))))).collect();
                     (meshes.add(shapes::rider(shapes::BODY_HALF)), mats)
                 });
@@ -214,7 +221,7 @@ fn drive(
         (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>, Option<&crate::traffic::CarAi>, Has<crate::common::Driver>),
         Without<Sinking>,
     >,
-    frozen: Query<(), Or<(With<crate::sim_area::Frozen>, With<crate::common::Ferried>)>>,
+    frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
     player: Query<Entity, With<Player>>,
     weather: Option<Res<crate::weather::Effects>>,
@@ -233,7 +240,7 @@ fn drive(
     let passable: Vec<&str> = defs.objects.values().filter(|d| d.cars_pass).map(|d| d.sprite.as_str()).collect();
     let pass = |o: &Object| passable.contains(&o.sprite.as_str());
     for (e, mut c, mut t, d, police, lamps, tyres, ai, manned) in &mut cars {
-        // far off, or on the ferry: stands where it is (still in the way of others)
+        // far off: stands where it is (still in the way of others)
         if frozen.contains(e) {
             continue;
         }
@@ -254,7 +261,7 @@ fn drive(
         if throttle > 0.0 {
             speed += h.accel * throttle * dt;
         } else if throttle < 0.0 {
-            speed += if speed > 0.1 { h.brake * grip } else { h.accel * 0.6 } * throttle * dt;
+            speed += if speed > 0.1 { h.brake * grip.sqrt() } else { h.accel * 0.6 } * throttle * dt;
         }
         if let Some(mut l) = lamps {
             use crate::car_lights::Indicate;

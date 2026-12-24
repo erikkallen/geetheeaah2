@@ -8,6 +8,18 @@
     "manhole": { "sprite": "manhole", "size": 0.3, "lift": 0.012 },
     "crates": { "sprite": "crates", "size": 0.3, "lift": 0.02, "radius": 0.12 },
     "wrecked_car": { "sprite": "wreck_car", "size": 0.25, "lift": 0.02, "radius": 0.18 },
-    "ferry_dock": { "sprite": "ferry_dock", "size": 0.6, "lift": 0.02 }
+    "ferry_dock": { "sprite": "ferry_dock", "size": 0.6, "lift": 0.02 },
+    "water_tower": { "sprite": "water_tower", "size": 0.55, "lift": 0.02, "radius": 0.24 },
+    "hot_dog_cart": { "sprite": "hot_dog_cart", "size": 0.32, "lift": 0.02, "radius": 0.13 },
+    "news_stand": { "sprite": "news_stand", "size": 0.42, "lift": 0.02, "radius": 0.16 },
+    "traffic_light": { "sprite": "traffic_light", "size": 0.3, "lift": 0.0, "radius": 0.03, "cars_pass": true },
+    "parking_meter": { "sprite": "parking_meter", "size": 0.07, "lift": 0.0, "radius": 0.025, "cars_pass": true },
+    "fire_escape": { "sprite": "fire_escape", "size": 0.8, "lift": 0.0 },
+    "subway_car": { "sprite": "subway_car", "size": 0.375, "lift": 0.02 },
+    "el_pillar": { "sprite": "el_pillar", "size": 0.12, "lift": 0.0, "radius": 0.04, "cars_pass": true },
+    "bridge_cable": { "sprite": "bridge_cable", "size": 0.1, "lift": 0.0 },
+    "dock_crane": { "sprite": "dock_crane", "size": 2.0, "lift": 0.0 },
+    "park_statue": { "sprite": "park_statue", "size": 0.6, "lift": 0.0, "radius": 0.28 },
+    "harbour_buoy": { "sprite": "harbour_buoy", "size": 0.3, "lift": 0.0, "radius": 0.12 }
   }
 }

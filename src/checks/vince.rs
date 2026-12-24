@@ -35,7 +35,7 @@ fn aboard(game: &Game) -> u32 {
 /// Those with this look.
 fn who(game: &mut Game, name: &str) -> Vec<Entity> {
     let all = game.all::<Pedestrian>();
-    all.into_iter().filter(|&e| Some(game.get::<Pedestrian>(e).look) == look(name) && !game.has::<Dead>(e)).collect()
+    all.into_iter().filter(|&e| Some(game.get::<Pedestrian>(e).look) == look(&crate::levels::Level::default(), name) && !game.has::<Dead>(e)).collect()
 }
 
 /// The car standing in the road beside `to`.

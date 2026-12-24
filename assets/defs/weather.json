@@ -1,8 +1,6 @@
 {
   "weather": {
-    "climates": {
-      "newyork": { "dry": 4, "rain": 3, "snow": 3, "lasts": [120, 300], "change": 35 }
-    },
+    "changes": { "dry": 4, "rain": 3, "snow": 3, "lasts": [120, 300], "change": 35 },
     "rain": { "grip": 0.88, "hurry": 1.5, "grey": 0.75, "falls": 9.0, "thunder_from": 0.7, "thunder_every": [15, 45] },
     "snow": { "grip": 0.75, "hurry": 1.2, "grey": 0.55, "falls": 0.8, "thunder_from": 2.0, "thunder_every": [60, 60] },
     "ground": { "wets": 20, "dries": 80, "covers": 90, "melts": 150, "washes": 40, "road_most": 0.6, "road_changes": 30 },

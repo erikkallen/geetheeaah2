@@ -16,6 +16,17 @@ until the player has done it, and then the next line runs.
 
 No Rust change is needed for a new mission or chain. Scripts are loaded at startup.
 
+## Two levels
+
+The first city's scripts are in `assets/missions/`, with their phones and callers in
+`assets/defs/missions.json`; New York's in `assets/missions/newyork/`, with
+`assets/defs/newyork_missions.json` (the same two sections). Only the level you're in is loaded
+(`src/levels.rs`). Phone and chain names may be the same in both; progress is kept per level, what
+`unlock` unlocks is shared. Side jobs in `assets/missions/` run in both, unless New York has one of
+that name.
+
+The ferry won't take you during a mission, except one that waits for it with `wait_arrive`.
+
 ## Which phone rings
 
 A story mission starts with the phone it rings at, before any other game function:
@@ -56,7 +67,7 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 
 | Chain | Missions |
 |---|---|
-| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun), `jake_4_ferry` (unlocks the ferry; across to New York, collect from three men; $5,000) |
+| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun), `jake_4_ferry` (unlocks the ferry; passed as you arrive in New York; $1,000). The city's last: New York has a story of its own |
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
 | Vince, who plans robberies | `vince_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `vince_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
@@ -163,6 +174,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `wait_stop(pos, radius)` | the mission car has stopped within `radius` (default 1) of `pos` | |
 | `wait_enter(car)` | the player drives this car (a handle from `spawn_car`), and no other. It becomes the **mission car** at once: wrecked before you get there fails the mission. Call `stay_in_car` after it, not before. | |
 | `wait_hand_over(person or list, radius)` | the player is on foot within `radius` (default 1) of `person`, or of any one in a list, or has stopped beside them in any car. They stop waiting (and waving), their mark goes, and they walk off. | which one: `1` for a single person, the list index for a list; `nil` if one of them died first |
+| `wait_arrive(level)` | the ferry nears `level` (`"newyork"`). The mission must end right after it: the other level has its own missions. MISSION PASSED shows once the player is ashore. | |
 | `wait_pick_up(person or list, radius)` | the mission car has stopped within `radius` of `person`, or of any one in a list of people, and they got in (taken off the street) | which one: `1` for a single person, the list index for a list; `nil` if one of them died first |
 | `wait_frame()` | the next frame | the frame's seconds |
 | `wait_seconds(s)` | `s` game seconds have passed | |
@@ -178,7 +190,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
 | `time_left()` | seconds left on the timer, or nil |
 | `reward(money)` | pays the player |
-| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). `"ferry"`: the ferry to New York runs (ferry.rs). |
+| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). `"ferry"`: the ferry between the levels runs (ferry.rs). |
 | `wanted(level)` | raises the wanted level to `level` (if it's lower), as if the police were told where the player is. At 2 stars or less a respray at any garage loses them; from 3 on the police shoot. |
 | `road_block()` | from 3 stars the next road block (`src/roadblocks.rs`) comes as soon as there's a place for it ahead of the player's car |
 | `mark(handle)` | a pulsing pink ring on the ground round a car or person, until `unmark`, until it's gone or dead, or until the mission ends. Mark the one that counts when others look the same. The first mark shows the "A marked job" hint. |
@@ -189,7 +201,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `let_out(towards)` | the passengers get out beside the mission car and go their way. With a place, `towards`: on that side of the car, and they stand there until `walk_to` or `wait_pick_up`. Returns a list of their handles. |
 | `walk_to(person, place or list, run)` | sends someone from `let_out(place)` or `spawn_person` to a place, or past each place of a list in turn (straight, through anything in the way: go through a door by way of the kerb in front of it). They stay there. With `run = true` they hurry. `wait_pick_up` waits until they are there; then they get in. |
 | `position(handle)` | where that car or person is, or nil: gone, dead or a wreck |
-| `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"` |
+| `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"`; in New York `"ny_person_1"` to `"ny_person_10"` (9 and 10 are the gang in violet jackets), `"ny_boss"` (fur coat), `"ny_fixer"` (leather jacket), `"ny_dealer"` and `"ny_detective"` (raincoat and hat) |
 | `carry(person, object)` | puts a map object (a name from the defs, with a square image) on their back, e.g. `"money_bag"`; it goes when they get in |
 | `spawn_object(name, pos, angle)` | puts up a map object (a name from the defs, with a square image) until the mission ends, e.g. `"bank_sign"`. Only to look at: nothing bumps into it. |
 | `crashes()` | the mission car's crashes so far (0 again after a repair): compare with the count at the start of a drive |

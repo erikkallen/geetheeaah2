@@ -27,7 +27,8 @@ use crate::editor::MapRes;
 use crate::events::{Busted, Died};
 use crate::garage::CarUpgrades;
 use crate::guards::{self, Aboard, Guard, Role};
-use crate::map::{CarSpawn, Map, Surface};
+use crate::levels::Level;
+use crate::map::{CarSpawn, Surface};
 use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::script::{Resumed, Scripts};
@@ -151,6 +152,8 @@ pub enum Wait {
     /// Hand something to one of `people`: on foot within `radius` of them, or stopped beside
     /// them in any car. They stop waiting.
     HandOver { people: Vec<Entity>, radius: f32 },
+    /// `wait_arrive`: the ferry nears this level (levels.json).
+    Arrive(String),
 }
 
 /// What a car is worth to a steal wait, `None`: it doesn't count. `kind`: its vehicle kind,
@@ -286,7 +289,7 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
     let reply = match wait {
         Wait::Dialog => (!seen.dialog_open).then_some(Reply::Nothing),
         Wait::Frame => Some(Reply::Seconds(seen.dt)),
-        Wait::Goto { .. } | Wait::Stop { .. } => seen.arrived.then_some(Reply::Nothing),
+        Wait::Goto { .. } | Wait::Stop { .. } | Wait::Arrive(_) => seen.arrived.then_some(Reply::Nothing),
         Wait::Steal { .. } => seen.stolen.map(|(e, value)| {
             run.car = Some((e, value));
             Reply::Car(e, value)
@@ -342,6 +345,18 @@ pub struct Call {
 impl Missions {
     pub fn new(chains: Vec<Chain>) -> Missions {
         Missions { done: vec![0; chains.len()], chains, ..default() }
+    }
+
+    /// Per chain, by name: how many missions are passed.
+    pub fn passed(&self) -> BTreeMap<String, usize> {
+        self.chains.iter().zip(&self.done).map(|(c, &n)| (c.name.clone(), n)).collect()
+    }
+
+    /// Chains the game no longer has are left out.
+    pub fn set_passed(&mut self, passed: &BTreeMap<String, usize>) {
+        for (chain, done) in self.chains.iter().zip(&mut self.done) {
+            *done = passed.get(&chain.name).copied().unwrap_or(0).min(chain.missions.len());
+        }
     }
 
     /// The chains with a mission waiting, and that mission; none while one is being played.
@@ -408,8 +423,8 @@ const RING: [f32; 2] = [0.22, 0.05];
 pub struct Callers(pub BTreeMap<String, [u8; 3]>);
 
 impl Callers {
-    pub fn load() -> Callers {
-        Callers(crate::defs::settings(crate::defs::DEFS_DIR, "missions.json", "callers").unwrap_or_else(|e| panic!("{e}")))
+    pub fn load(level: &Level) -> Callers {
+        Callers(listed(level, "callers"))
     }
 
     /// The name and colour of `who`, upper or lower case: a dialog's speaker, or a chain (its
@@ -439,9 +454,9 @@ impl Phones {
         Phones { at, names }
     }
 
-    /// The named spots, from assets/defs/missions.json.
-    pub fn spots() -> BTreeMap<String, [f32; 2]> {
-        crate::defs::settings(crate::defs::DEFS_DIR, "missions.json", "phones").unwrap_or_else(|e| panic!("{e}"))
+    /// The level's named spots.
+    pub fn spots(level: &Level) -> BTreeMap<String, [f32; 2]> {
+        listed(level, "phones")
     }
 }
 
@@ -515,26 +530,47 @@ fn vector(v: Vec3) -> mlua::Vector {
     mlua::Vector::new(v.x, v.y, v.z)
 }
 
+/// The `section` ("phones", "callers") of the level's file in assets/defs.
+fn listed<T: serde::de::DeserializeOwned + Default>(level: &Level, section: &str) -> T {
+    if level.phones.is_empty() {
+        return T::default();
+    }
+    crate::defs::settings(crate::defs::DEFS_DIR, &level.phones, section).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The level's missions (none passed), their scripts and who calls. The side jobs are the city's
+/// everywhere, unless the level has one of that name.
+pub fn load(level: &Level) -> (Missions, Scripts, Callers) {
+    let read = |dir: &str| Scripts::load(dir).unwrap_or_else(|e| panic!("{e}"));
+    let mut scripts = if level.missions.is_empty() { Scripts::new(Vec::new()) } else { read(&level.missions) };
+    if level.missions != MISSIONS_DIR {
+        let has = |name: &str| scripts.names().any(|n| n == name);
+        let side = read(MISSIONS_DIR).sources.into_iter().filter(|(n, _)| chains([n.as_str()].into_iter()).is_empty() && !has(n)).collect::<Vec<_>>();
+        scripts.sources.extend(side);
+    }
+    let mut missions = Missions::new(chains(scripts.names()));
+    let spots = Phones::spots(level);
+    for script in missions.chains.iter().flat_map(|c| &c.missions) {
+        let names = scripts.rings_at(script);
+        for n in names.iter().filter(|n| !spots.contains_key(*n)) {
+            error!("{script}.luau: rings_at(\"{n}\"): no such phone in assets/defs/{}", level.phones);
+        }
+        if names.is_empty() && scripts.sources.iter().any(|(n, s)| n == script && s.contains("\nrings_at(")) {
+            error!("{script}.luau: rings_at must come before every other game function");
+        }
+        missions.rings_at.insert(script.clone(), names);
+    }
+    (missions, scripts, Callers::load(level))
+}
+
 pub struct MissionsPlugin;
 
 impl Plugin for MissionsPlugin {
     fn build(&self, app: &mut App) {
-        let scripts = Scripts::load(MISSIONS_DIR).unwrap_or_else(|e| panic!("{e}"));
-        let mut missions = Missions::new(chains(scripts.names()));
-        let spots = Phones::spots();
-        for script in missions.chains.iter().flat_map(|c| &c.missions) {
-            let names = scripts.rings_at(script);
-            for n in names.iter().filter(|n| !spots.contains_key(*n)) {
-                error!("{script}.luau: rings_at(\"{n}\"): no such phone in assets/defs/missions.json");
-            }
-            if names.is_empty() && scripts.sources.iter().any(|(n, s)| n == script && s.contains("\nrings_at(")) {
-                error!("{script}.luau: rings_at must come before every other game function");
-            }
-            missions.rings_at.insert(script.clone(), names);
-        }
+        let (missions, scripts, callers) = load(app.world().resource::<Level>());
         app.insert_resource(missions)
             .insert_resource(scripts)
-            .insert_resource(Callers::load())
+            .insert_resource(callers)
             .init_resource::<Guidance>()
             .init_resource::<Phones>()
             .init_resource::<MarkLook>()
@@ -553,6 +589,7 @@ impl Plugin for MissionsPlugin {
 
 pub fn spawn_rings(
     mut commands: Commands,
+    level: Res<Level>,
     map: Res<MapRes>,
     mut phones: ResMut<Phones>,
     mut mark: ResMut<MarkLook>,
@@ -561,7 +598,7 @@ pub fn spawn_rings(
 ) {
     mark.mesh = meshes.add(Annulus::new(0.36, 0.42));
     mark.material = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.3, 0.7), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
-    *phones = Phones::find(&map.map, &Phones::spots());
+    *phones = Phones::find(&map.map, &Phones::spots(&level));
     // the same objects, in the same order, as `phones.at`
     for (i, o) in map.map.objects.iter().filter(|o| PHONES.contains(&o.sprite.as_str())).enumerate() {
         // a phone on a pole hangs up there; a booth is a box of 0.28 on the ground
@@ -740,8 +777,8 @@ fn people(lua: &Lua, what: Value) -> mlua::Result<Vec<Entity>> {
 }
 
 /// The look a script names.
-fn look(name: &str) -> mlua::Result<usize> {
-    crate::pedestrians::look(name).ok_or_else(|| mlua::Error::runtime(format!("no look {name:?}")))
+fn look(level: &Level, name: &str) -> mlua::Result<usize> {
+    crate::pedestrians::look(level, name).ok_or_else(|| mlua::Error::runtime(format!("no look {name:?}")))
 }
 
 /// What a game function did.
@@ -771,6 +808,8 @@ struct Ctx<'w, 's> {
     materials: Res<'w, Assets<StandardMaterial>>,
     look: Res<'w, PlayerLook>,
     phones: Res<'w, Phones>,
+    level: Res<'w, Level>,
+    ferry: Option<Res<'w, crate::ferry::Ferry>>,
     mark_look: Res<'w, MarkLook>,
     marks: Query<'w, 's, (Entity, &'static Mark)>,
     wanted: ResMut<'w, Wanted>,
@@ -905,6 +944,7 @@ impl Ctx<'_, '_> {
         let (pe, at) = (self.player.0, self.at());
         let value = |e: Entity| self.cars.get(e).ok().filter(|c| !c.4).and_then(|(_, _, mat, up, _)| car_value(wait, kind_of(&self.defs, &self.assets, &self.materials, mat)?, levels(up)));
         let (arrived, person_lost) = match *wait {
+            Wait::Arrive(ref level) => (self.ferry.as_ref().is_some_and(|f| f.nears.as_ref() == Some(level)), false),
             Wait::Goto { at: p, radius } => (p.distance(at) < radius, false),
             Wait::Stop { at, radius } => (self.stopped_near(run, at, radius), false),
             Wait::PickUp { ref people, .. } | Wait::HandOver { ref people, .. } => (false, people.iter().any(|&p| !matches!(self.people.get(p), Ok((_, _, false, _))))),
@@ -1055,6 +1095,7 @@ impl Ctx<'_, '_> {
                 wait(Wait::Dialog)
             }
             "wait_frame" => wait(Wait::Frame),
+            "wait_arrive" => wait(Wait::Arrive(lua.unpack_multi(args)?)),
             "wait_goto" => {
                 let (at, radius): (mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
                 wait(Wait::Goto { at: v3(at), radius: radius.unwrap_or(1.0) })
@@ -1198,7 +1239,7 @@ impl Ctx<'_, '_> {
             }
             "set_look" => {
                 let (Ent(who), name): (Ent, String) = lua.unpack_multi(args)?;
-                crate::pedestrians::set_look(&mut self.commands, who, look(&name)?);
+                crate::pedestrians::set_look(&mut self.commands, who, look(&self.level, &name)?);
                 none()
             }
             "crashes" => ret(self.crashes(run).into_lua(lua)?),
@@ -1321,7 +1362,7 @@ impl Ctx<'_, '_> {
             }
             "spawn_person" => {
                 let (at, heading, waving, look): (mlua::Vector, Option<f32>, Option<bool>, Option<String>) = lua.unpack_multi(args)?;
-                let look = look.map(|n| self::look(&n)).transpose()?;
+                let look = look.map(|n| self::look(&self.level, &n)).transpose()?;
                 let (at, heading) = (v3(at), heading.unwrap_or(0.0));
                 let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, at, heading);
                 if let Some(look) = look {
@@ -1368,7 +1409,8 @@ impl Ctx<'_, '_> {
 
     /// The map's garage cells, at the height a car stands on them.
     fn garages(&self) -> Vec<Vec3> {
-        garages_on_this_side(&self.map.map, self.at())
+        let garages = self.map.map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage);
+        garages.map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5)).collect()
     }
 
     /// The mission's car's crashes so far.
@@ -1441,14 +1483,6 @@ impl Ctx<'_, '_> {
             },
         };
     }
-}
-
-
-/// The garages of the city or of New York, whichever `at` is in: none across the sea.
-pub fn garages_on_this_side(map: &Map, at: Vec3) -> Vec<Vec3> {
-    let side = crate::newyork::there(at.x, at.z);
-    let garages = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::new(k[0] as f32 + 0.5, k[1] as f32 + 1.0, k[2] as f32 + 0.5));
-    garages.filter(|g| crate::newyork::there(g.x, g.z) == side).collect()
 }
 
 #[cfg(test)]
@@ -1608,7 +1642,7 @@ mod tests {
     /// told apart: from each other and from the green arrow of side jobs.
     fn callers_have_colours_of_their_own() {
         let palette = std::fs::read_to_string("tools/textures/_palette.py").unwrap();
-        let callers = Callers::load();
+        let callers = Callers::load(&Level::default());
         for chain in chains(Scripts::load(MISSIONS_DIR).unwrap().names()) {
             assert!(callers.0.keys().any(|n| n.eq_ignore_ascii_case(&chain.name)), "no colour for {} in assets/defs/missions.json", chain.name);
         }

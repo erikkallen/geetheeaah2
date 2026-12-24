@@ -84,7 +84,6 @@ fn protected_cars_are_never_recycled_and_none_come_without_spawn_settings() {
     let mission = game.car("car_yellow", lane(56.5), east, false);
     let heading = game.car("car_blue", lane(58.5), east, false);
     game.world().entity_mut(police).insert(crate::police::Police::default());
-    game.world().entity_mut(ambulance).insert(crate::ambulance::Ambulance::default());
     let mut missions = crate::missions::Missions::default();
     missions.run = Some(crate::missions::Run { car: Some((mission, 0)), ..default() });
     game.app.insert_resource(missions);

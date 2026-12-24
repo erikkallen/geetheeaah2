@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 static MAP: LazyLock<Map> =
-    LazyLock::new(|| Map::load(crate::editor::MAP_FILE).expect("assets/map.ron"));
-static DEFS: LazyLock<crate::defs::Defs> =
+    LazyLock::new(|| Map::load(&crate::levels::Level::default().map).expect("assets/map.ron"));
+pub(super) static DEFS: LazyLock<crate::defs::Defs> =
     LazyLock::new(|| crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap());
 
 /// What's wrong with the map's decorations (objects drawn with a sprite in `decorations.json`):
 /// counts by kind, rooftop and street, and a list of problems.
-fn decoration_problems(
+pub fn decoration_problems(
     map: &crate::map::Map,
     sprites: &std::collections::BTreeSet<String>,
 ) -> (
@@ -240,7 +240,7 @@ fn decoration_problems(
 }
 
 /// The sprites of the presets in `assets/defs/<file>`.
-fn sprites_in(file: &str) -> BTreeSet<String> {
+pub fn sprites_in(file: &str) -> BTreeSet<String> {
     let text = std::fs::read_to_string(format!("assets/defs/{file}")).unwrap();
     crate::defs::Defs::parse_all([(file, text.as_str())])
         .unwrap()
@@ -312,8 +312,20 @@ fn pickups_of_every_kind_stand_where_they_should() {
 /// overlap, and there are more of them than parked cars. The police station and the churches too.
 #[test]
 fn parked_cars_stand_in_bays_off_the_road() {
-    use crate::parking::bay_at;
     let map = &*MAP;
+    let city = Vec3::new(24.5, 1.0, 24.5);
+    let on_foot = on_foot_from(map, city);
+    parking_is_in_order(map, &on_foot);
+    // here, not a test of its own: loading the map again would cost more than all of this
+    let mats = churches_can_be_walked_into(map, &on_foot);
+    assert!(mats.len() >= 5, "churches at {mats:?}");
+    let in_city = mats.iter().filter(|m| m.distance(city) < 25.0).count();
+    assert_eq!(in_city, 1, "churches in the city, of {mats:?}");
+}
+
+/// `on_foot`: what you can walk to from the middle of the map.
+pub fn parking_is_in_order(map: &Map, on_foot: &HashSet<IVec2>) {
+    use crate::parking::bay_at;
     let parked: Vec<_> = map.cars.iter().filter(|c| c.parked).collect();
     let out: Vec<_> = parked
         .iter()
@@ -355,19 +367,16 @@ fn parked_cars_stand_in_bays_off_the_road() {
     let road = (desk + out * 3.0).xz();
     let cops = parked
         .iter()
-        .filter(|c| c.sprite == "police_car" && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
+        .filter(|c| c.sprite.ends_with("police_car") && Vec2::new(c.pos[0], c.pos[2]).distance(road) < 2.0)
         .count();
     assert_eq!(
         cops, 2,
         "police cars in the bays in front of the station at {desk}"
     );
-    let seen = on_foot_from(map, desk);
     assert!(
-        seen.contains(&IVec2::new(24, 24)),
+        on_foot.contains(&desk.xz().floor().as_ivec2()),
         "can't walk from the police station's desk to the middle of the city"
     );
-    // here, not a test of its own: loading the map again would cost more than all of this
-    churches_can_be_walked_into(map);
 }
 
 /// The cells you can walk to from `at`, on ground level: ground that isn't water, no wall on it.
@@ -390,10 +399,10 @@ pub fn on_foot_from(map: &Map, at: Vec3) -> HashSet<IVec2> {
     seen
 }
 
-/// The churches: one in the city and more on other islands, far apart; each with its mat (the
+/// The churches (where their mats are), far apart; each with its mat (the
 /// `church` preset: the spot for saving the game) in a room whose door leads out to a road, on
 /// foot from the middle of the city, with nothing solid in the way.
-fn churches_can_be_walked_into(map: &Map) {
+pub fn churches_can_be_walked_into(map: &Map, seen: &HashSet<IVec2>) -> Vec<Vec3> {
     let sprite = &DEFS.objects["church"].sprite;
     let mats: Vec<Vec3> = map
         .objects
@@ -401,11 +410,6 @@ fn churches_can_be_walked_into(map: &Map) {
         .filter(|o| o.sprite == *sprite)
         .map(|o| o.pos.into())
         .collect();
-    assert!(mats.len() >= 5, "churches at {mats:?}");
-    let city = Vec3::new(24.5, 1.0, 24.5);
-    let in_city = mats.iter().filter(|m| m.distance(city) < 25.0).count();
-    assert_eq!(in_city, 1, "churches in the city, of {mats:?}");
-    let seen = on_foot_from(map, city);
     for (i, &mat) in mats.iter().enumerate() {
         assert!(
             mats[..i].iter().all(|m| m.distance(mat) > 25.0),
@@ -431,11 +435,13 @@ fn churches_can_be_walked_into(map: &Map) {
             );
         }
     }
+    mats
 }
 
 /// Tile indices from `ATLAS` in tools/gen_map.py (its order is the atlas's: append only).
 mod tiles {
-    pub const CROSSWALK: u16 = 10;
+    /// The second is New York's cobbled one (`ATLAS` in tools/newyork.py).
+    pub const CROSSWALK: [u16; 2] = [10, 112];
     pub const FIELDS: [u16; 2] = [24, 25];
     pub const CONTAINERS: [u16; 3] = [31, 32, 33];
     /// The Pink Flamingo's ground floor.
@@ -444,16 +450,16 @@ mod tiles {
     pub const HOUSES: [u16; 6] = [36, 37, 38, 39, 48, 49];
 }
 
-/// The directions a paved road tile is drawn joining (bits of `Dir::bit`), from its canonical
+/// The directions a paved road tile (from 104 on: only in New York's atlas) is drawn joining (bits of `Dir::bit`), from its canonical
 /// tile turned `rot` quarters clockwise, as gen_map.py's `road_tile`; `None` for other tiles.
 fn drawn_exits(t: crate::map::Tile) -> Option<u8> {
     use crate::map::Dir::*;
     let canon: &[crate::map::Dir] = match t.index {
-        5 | 10 => &[North, South],
-        6 => &[North, East],
-        7 => &[North, East, South],
-        8 => &[North, East, South, West],
-        9 => &[North],
+        5 | 10 | 104..=107 | 112 => &[North, South],
+        6 | 108 => &[North, East],
+        7 | 109 => &[North, East, South],
+        8 | 110 => &[North, East, South, West],
+        9 | 111 => &[North],
         _ => return None,
     };
     Some(canon.iter().fold(0, |m, d| m | d.rotated(t.rot).bit()))
@@ -482,16 +488,21 @@ fn road_tiles(map: &Map) -> Vec<(IVec3, u8, u8)> {
 #[test]
 fn road_tiles_fit_together() {
     missions_ring_at_phones_on_the_map();
-    roads_are_continuous();
-    junctions_are_complete();
-    crossings_sit_on_straight_roads_turned_to_match();
-    bridges_have_railings_that_block();
+    roads_fit_together(&MAP);
 }
 
-fn roads_are_continuous() {
-    let broken: Vec<_> = road_tiles(&MAP)
-        .into_iter()
-        .filter(|&(_, drawn, beside)| drawn & !beside != 0)
+pub fn roads_fit_together(map: &Map) {
+    let tiles = road_tiles(map);
+    roads_are_continuous(&tiles);
+    junctions_are_complete(&tiles);
+    crossings_sit_on_straight_roads_turned_to_match(map, &tiles);
+    bridges_have_railings_that_block(map, &tiles);
+}
+
+fn roads_are_continuous(tiles: &[(IVec3, u8, u8)]) {
+    let broken: Vec<_> = tiles
+        .iter()
+        .filter(|&&(_, drawn, beside)| drawn & !beside != 0)
         .map(|r| r.0)
         .collect();
     assert!(
@@ -503,10 +514,10 @@ fn roads_are_continuous() {
 }
 
 /// Every junction is complete: a road cell beside another is drawn joining it.
-fn junctions_are_complete() {
-    let open: Vec<_> = road_tiles(&MAP)
-        .into_iter()
-        .filter(|&(_, drawn, beside)| beside & !drawn != 0)
+fn junctions_are_complete(tiles: &[(IVec3, u8, u8)]) {
+    let open: Vec<_> = tiles
+        .iter()
+        .filter(|&&(_, drawn, beside)| beside & !drawn != 0)
         .map(|r| r.0)
         .collect();
     assert!(
@@ -519,14 +530,14 @@ fn junctions_are_complete() {
 
 /// Every zebra crossing sits on a straight road (two roads beside it, opposite each other) and
 /// its tile is turned to run with it; crossings are where pedestrians may cross (`Crossing`).
-fn crossings_sit_on_straight_roads_turned_to_match() {
+fn crossings_sit_on_straight_roads_turned_to_match(map: &Map, roads: &[(IVec3, u8, u8)]) {
     use crate::map::Dir;
     let ns = Dir::North.bit() | Dir::South.bit();
     let ew = Dir::East.bit() | Dir::West.bit();
     let (mut n, mut wrong) = ((0, 0), Vec::new());
-    for (c, drawn, beside) in road_tiles(&MAP) {
-        let b = &MAP.blocks[&c.to_array()];
-        if b.faces[0].unwrap().index != tiles::CROSSWALK {
+    for &(c, drawn, beside) in roads {
+        let b = &map.blocks[&c.to_array()];
+        if !tiles::CROSSWALK.contains(&b.faces[0].unwrap().index) {
             continue;
         }
         if beside == ew {
@@ -561,6 +572,19 @@ fn every_road_can_be_reached_from_the_city() {
     vinces_places_are_on_the_map(); // here because this test has room in the budget
     let map = &*MAP;
     the_ferry_can_leave(map);
+    let seen = roads_join_up(map);
+    let outside = seen
+        .iter()
+        .filter(|c| !(0..55).contains(&c.x) || !(0..55).contains(&c.z))
+        .count();
+    assert!(
+        outside >= 500,
+        "only {outside} road cells outside the city's island"
+    );
+}
+
+/// Every road cell, all of them reached from the middle.
+pub fn roads_join_up(map: &Map) -> HashSet<IVec3> {
     let start = IVec3::new(24, 0, 24);
     assert!(map.is_road(start), "no road in the middle of the city");
     let (mut seen, mut todo) = (HashSet::from([start]), vec![start]);
@@ -618,20 +642,13 @@ fn every_road_can_be_reached_from_the_city() {
         "{dead_ends} dead ends: join roads up instead"
     );
     let cut_off: Vec<_> = roads.iter().filter(|c| !seen.contains(c)).collect();
-    let outside = seen
-        .iter()
-        .filter(|c| !(0..55).contains(&c.x) || !(0..55).contains(&c.z))
-        .count();
     assert!(
         cut_off.is_empty(),
         "{} road cells cut off from the city: {:?}",
         cut_off.len(),
         &cut_off[..cut_off.len().min(10)]
     );
-    assert!(
-        outside >= 500,
-        "only {outside} road cells outside the city's island"
-    );
+    seen
 }
 
 /// The islands: pieces of land (not water; a road with water beside it is a bridge, not land).
@@ -759,9 +776,8 @@ fn each_island_has_its_parts() {
 /// Bridges have railings that block: along both sides of every road cell with water either side,
 /// nobody gets from the road to the water (posts across every way straight out), and the lanes
 /// stay clear.
-fn bridges_have_railings_that_block() {
+fn bridges_have_railings_that_block(map: &Map, roads: &[(IVec3, u8, u8)]) {
     use crate::map::Dir;
-    let map = &*MAP;
     let water = |c: IVec3| {
         map.blocks
             .get(&c.to_array())
@@ -769,7 +785,7 @@ fn bridges_have_railings_that_block() {
     };
     let mut cells = 0;
     let mut leaks = Vec::new();
-    for (c, drawn, _) in road_tiles(map) {
+    for &(c, drawn, _) in roads {
         for (along, across) in [(Dir::North, Dir::East), (Dir::East, Dir::South)] {
             if drawn != along.bit() | along.rotated(2).bit()
                 || !water(c + across.step())
@@ -861,7 +877,7 @@ fn a_decoration_across_a_corridor_cuts_it() {
 /// load the map once more (tools/test-times.sh).
 fn missions_ring_at_phones_on_the_map() {
     use crate::missions::{MISSIONS_DIR, Phones, chains};
-    let spots = Phones::spots();
+    let spots = Phones::spots(&crate::levels::Level::default());
     let phones = Phones::find(&MAP, &spots);
     let mut taken: HashMap<usize, &String> = HashMap::new();
     for (name, &spot) in &spots {
@@ -986,7 +1002,7 @@ fn vinces_places_are_on_the_map() {
 /// numbers with `cargo test pickups_of_every -- --nocapture`.
 fn missions_take_a_drive() {
     let places = lolas_places_are_on_the_map();
-    let phones = crate::missions::Phones::find(&MAP, &crate::missions::Phones::spots());
+    let phones = crate::missions::Phones::find(&MAP, &crate::missions::Phones::spots(&crate::levels::Level::default()));
     use crate::kerbs::{FAR_GARAGE, far_garage, route_cells};
     let map = &*MAP;
     let garages: Vec<Vec3> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::from(IVec3::from(*k).as_vec3()) + Vec3::new(0.5, 1.0, 0.5)).collect();
@@ -1044,23 +1060,13 @@ fn ramonas_places_are_on_the_map() {
     }
 }
 
-/// The city's end of the ferry's way (New York's is in checks/ferry.rs), and its pier on foot.
+/// The ferry's way out of the city (New York's is in checks/ferry.rs), and its pier on foot.
 fn the_ferry_can_leave(map: &Map) {
-    let [pier] = crate::ferry::docks(map)[..] else {
-        panic!("one pier")
-    };
+    let pier = crate::ferry::dock(map).expect("a pier");
     assert!(
         on_foot_from(map, pier.sign - Vec3::new(pier.out.x, 0.0, pier.out.y))
             .contains(&IVec2::new(24, 24)),
         "no way to the pier from the city"
     );
-    let ny = crate::ferry::Dock {
-        sign: Vec3::new(85.7, 1.0, -45.0),
-        out: Vec2::NEG_X,
-    };
-    super::ferry::clear(&crate::ferry::course(pier, ny), |p| {
-        map.blocks
-            .get(&[p.x.floor() as i32, 0, p.y.floor() as i32])
-            .is_none_or(|b| b.surface == Surface::Water)
-    });
+    super::ferry::clear(map, pier);
 }

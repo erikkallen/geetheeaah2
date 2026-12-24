@@ -161,15 +161,17 @@ impl Shore {
         self.cell(p.floor().as_ivec2()).is_none_or(|i| self.columns[i] == Column::Empty)
     }
 
-    /// A see-through dark sheet over the deep water.
-    fn deep_mesh(&self, shallow: f32) -> Mesh {
+    /// A see-through dark sheet over the deep water; near black under a `grey` sky (`Level::grey`),
+    /// where the water is darker than the blue at night.
+    fn deep_mesh(&self, shallow: f32, grey: f32) -> Mesh {
         let w = self.size.x + 1;
         let (mut pos, mut colour, mut idx) = (vec![], vec![], vec![]);
         for (i, d) in self.dist.iter().enumerate() {
             let i = i as i32;
             pos.push([(self.lo.x + i % w) as f32, self.level + DEEP_Y, (self.lo.y + i / w) as f32]);
             let k = ((d - shallow) / DARKENS_OVER + 0.5).clamp(0.0, 1.0);
-            colour.push([0.0, 0.03, 0.12, k * DEEP_ALPHA]);
+            let blue = 1.0 - 0.9 * grey;
+            colour.push([0.0, 0.03 * blue, 0.12 * blue, k * DEEP_ALPHA]);
         }
         for (i, _) in self.columns.iter().enumerate().filter(|(_, c)| **c != Column::Land) {
             let (x, z) = (i as i32 % self.size.x, i as i32 / self.size.x);
@@ -205,13 +207,13 @@ pub struct Art {
 }
 
 /// Play starts: how far is land everywhere, and the deep drawn darker.
-fn survey(mut commands: Commands, map: Res<MapRes>, defs: Res<WaterDefs>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+fn survey(mut commands: Commands, map: Res<MapRes>, level: Res<crate::levels::Level>, defs: Res<WaterDefs>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(shore) = Shore::new(&map.map) else {
         commands.remove_resource::<Shore>();
         return;
     };
     let clear = StandardMaterial { alpha_mode: AlphaMode::Blend, unlit: true, ..default() };
-    commands.spawn((InPlay, Mesh3d(meshes.add(shore.deep_mesh(defs.shallow))), MeshMaterial3d(materials.add(clear.clone())), Transform::default(), NotShadowCaster, NotShadowReceiver));
+    commands.spawn((InPlay, Mesh3d(meshes.add(shore.deep_mesh(defs.shallow, level.grey))), MeshMaterial3d(materials.add(clear.clone())), Transform::default(), NotShadowCaster, NotShadowReceiver));
     let mut look = |name: &str, size: f32, n: usize| (sheet(&mut meshes, size, size, n), materials.add(sprite::material(assets.load(format!("textures/{name}.png")))));
     let (ripple, splash, bubbles) = (look("ripple", 0.6, 4), look("splash", 1.0, 4), look("bubbles", 0.5, 4));
     let (blood, jaws) = (look("blood_1", 1.5, 1), look("shark_jaws", 0.8, 4));

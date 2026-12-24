@@ -16,6 +16,7 @@ use crate::common::{Car, Dead, Driving, PERSON_RADIUS, Pedals, Pedestrian, Playe
 use crate::defs::Handling;
 use crate::editor::MapRes;
 use crate::grid::Grid;
+use crate::levels::Level;
 use crate::map::{Dir, Map};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
@@ -44,7 +45,7 @@ pub struct TrafficDefs {
     pub unseen: f32,
     /// New ones: sprite and how often, relative to the others. No police or ambulances: they
     /// have their own dispatch.
-    pub mix: BTreeMap<String, u32>,
+    mix: BTreeMap<String, u32>,
 }
 
 impl TrafficDefs {
@@ -55,10 +56,11 @@ impl TrafficDefs {
         serde_json::from_value(doc["traffic"].clone()).map_err(|e| format!("{file}: traffic: {e}"))
     }
 
-    /// A sprite from `mix`, by weight.
-    fn pick(&self, rng: &mut Rng) -> &str {
-        let mut n = rng.pick(self.mix.values().sum::<u32>() as usize) as u32;
-        for (sprite, &w) in &self.mix {
+    /// A sprite from the level's mix, by weight.
+    fn pick<'a>(&'a self, level: &'a Level, rng: &mut Rng) -> &'a str {
+        let mix = if level.traffic.is_empty() { &self.mix } else { &level.traffic };
+        let mut n = rng.pick(mix.values().sum::<u32>() as usize) as u32;
+        for (sprite, &w) in mix {
             if n < w {
                 return sprite;
             }
@@ -106,17 +108,20 @@ impl RoadCells {
 fn keep_traffic(
     mut commands: Commands,
     settings: Option<Res<SpawnSettings>>,
-    defs: Res<TrafficDefs>,
+    (defs, level): (Res<TrafficDefs>, Res<Level>),
     area: Option<Res<SimArea>>,
     map: Res<MapRes>,
     mut roads: Local<RoadCells>,
     mut filled: Local<bool>,
     mut rng: ResMut<Rng>,
-    player: Single<&Player>,
+    player: Single<Ref<Player>>,
     driving: Res<Driving>,
     missions: Option<Res<crate::missions::Missions>>,
     mut cars: Query<(Entity, &mut Car, Option<&mut CarAi>, &mut Transform, Has<Frozen>, Has<crate::police::Police>, Has<crate::ambulance::Ambulance>)>,
 ) {
+    if player.is_added() {
+        *filled = false; // play just started, maybe in another level
+    }
     let (Some(area), true) = (area, settings.is_some_and(|s| s.traffic)) else { return };
     roads.update(&map);
     let side = 2 * area.chunks + 1;
@@ -165,7 +170,7 @@ fn keep_traffic(
                 *t = crate::sprite::transform(pos, heading, crate::shapes::CAR_LIFT); // sim_area.rs wakes it next frame
             }
             None => {
-                let sprite = defs.pick(&mut rng).to_string();
+                let sprite = defs.pick(&level, &mut rng).to_string();
                 crate::vehicles::spawn_car(&mut commands, crate::map::CarSpawn { pos: pos.into(), angle: heading, sprite, parked: false, driver: false });
             }
         }
@@ -1121,6 +1126,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, TrafficPlugin, crate::vehicles::VehiclesPlugin))
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / FPS)))
             .configure_sets(Update, (Stage::Ai, Stage::Movement).chain())
+            .init_resource::<crate::levels::Level>()
             .insert_resource(MapRes { map, generation: 0 })
             .insert_resource(crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap())
             .insert_resource(Rng(42))

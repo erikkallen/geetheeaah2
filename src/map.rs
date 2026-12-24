@@ -82,9 +82,37 @@ pub const TOP: usize = 0;
 pub struct Tile {
     pub index: u16,
     /// Quarter turns clockwise, 0..=3.
+    #[serde(default)]
     pub rot: u8,
     /// Mirror horizontally (applied before rotation).
+    #[serde(default)]
     pub flip: bool,
+}
+
+/// A block's faces, the last ones left out if they aren't drawn: a shorter file loads faster.
+fn faces<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<Tile>; 5], D::Error> {
+    struct Faces;
+    impl<'de> serde::de::Visitor<'de> for Faces {
+        type Value = [Option<Tile>; 5];
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("up to 5 faces")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = [None; 5];
+            for face in &mut out {
+                let Some(f) = seq.next_element()? else { break };
+                *face = f;
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_tuple(5, Faces)
+}
+
+fn solid() -> bool {
+    true
 }
 
 fn full() -> [u8; 4] {
@@ -134,8 +162,10 @@ pub struct Block {
     #[serde(default = "full")]
     pub corners: [u8; 4],
     /// top, north, east, south, west. `None` = face not drawn.
+    #[serde(deserialize_with = "faces")]
     pub faces: [Option<Tile>; 5],
     /// Blocks movement; a street lamp would be `false`.
+    #[serde(default = "solid")]
     pub collides: bool,
     #[serde(default)]
     pub surface: Surface,
@@ -318,6 +348,12 @@ impl Map {
     pub fn save(&self, path: &str) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, Default::default()).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
+    /// The middle of its blocks, on the ground.
+    pub fn middle(&self) -> Vec3 {
+        let n = self.blocks.len().max(1) as f32;
+        self.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n
     }
 
     /// Call after changing an object of `objects` in place (adding or removing is noticed).

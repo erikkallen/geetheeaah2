@@ -21,6 +21,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     maps::wall(&mut map, 9..10, 8..9);
     let mut game = Game::build(map, SpawnSettings::none(), |app| {
         app.add_plugins((
+            crate::levels::LevelsPlugin("city".into()),
             crate::character::CharacterPlugin,
             crate::missions::MissionsPlugin,
             crate::dialog::DialogPlugin,
@@ -99,6 +100,22 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     assert_eq!(game.get::<Health>(player).hp, 40.0);
     let bar = game.get::<WeaponBar>(player);
     assert!(bar.selected == 1 && bar.guns[0].kind == "pistol" && bar.guns[0].ammo == 33);
+
+    // a save from before there were levels: the first city, with its guns and missions
+    let old = r#"{ "at": [100.5, 1.0, -50.5], "missions": { "jake": 3 }, "unlocked": ["gunshop:shotgun"], "money": 99, "health": 70.0,
+        "armor": 25.0, "guns": [["pistol", 5]], "selected": 1, "look": { "name": "Kim" }, "hours": 9.0 }"#;
+    std::fs::write(&file, old).unwrap();
+    assert_eq!(Save::read(&file).unwrap().summary(), "Kim, $99, 3 missions");
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::Load);
+    game.frames(3);
+    game.player = game.all::<Player>()[0];
+    assert_eq!(game.res::<crate::levels::Level>().name, "city");
+    assert_eq!((game.res::<Missions>().done[jake], game.res::<Money>().0), (3, 99));
+    let bar = game.get::<WeaponBar>(game.player);
+    assert!(bar.guns[0].kind == "pistol" && bar.guns[0].ammo == 5 && game.get::<crate::common::Armor>(game.player).points == 25.0);
+    assert!(game.player_pos().distance(mat + Vec3::Z * 2.0) < 0.1);
 
     // a broken save: Load game does nothing
     std::fs::write(&file, "{ not a save").unwrap();

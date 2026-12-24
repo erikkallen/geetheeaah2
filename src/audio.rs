@@ -9,7 +9,7 @@
 //! other loops leave. They come from the side they are on (`pan`, `place`). While the game is
 //! paused (a dialog, the pause menu) they hold (`Requests::holds`); clicks are still heard.
 //!
-//! Where the level has weather (`weather::Climate`: New York) there is more all around: rain,
+//! Where the level has weather (`Level::weather`: New York) there is more all around: rain,
 //! wind, the city far off, thunder, and a radio in the cars you drive (`ambience`). Those loops
 //! have no place in the world, only a volume (`faint`), and don't count for the limits.
 //!
@@ -26,7 +26,7 @@ use crate::menu::{Item, Menu};
 use crate::schedule::Stage;
 use crate::sim_area::Frozen;
 use crate::water::{Jaws, RIPPLE_EVERY, Shark, Swimming};
-use crate::weather::{Climate, Effects, Weather};
+use crate::weather::{Effects, Weather};
 use bevy::audio::{AudioPlayer, AudioSinkPlayback, AudioSource, PlaybackSettings, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -535,7 +535,7 @@ const FAR_EVERY: (f32, f32) = (9.0, 30.0);
 fn ambience(
     mut req: ResMut<Requests>,
     time: Res<Time>,
-    climate: Option<Res<Climate>>,
+    level: Option<Res<crate::levels::Level>>,
     weather: Option<Res<Weather>>,
     effects: Option<Res<Effects>>,
     view: Option<Res<crate::editor::MeshView>>,
@@ -543,7 +543,7 @@ fn ambience(
     cars: Query<&Car>,
     mut far: Local<(Rng, f32)>,
 ) {
-    let (Some(climate), Some(w), Some(effects)) = (climate, weather, effects) else { return };
+    let (Some(level), Some(w), Some(effects)) = (level, weather, effects) else { return };
     let ear = req.ear;
     let indoors = if view.is_some_and(|v| !v.see_through.is_empty()) { 0.35 } else { 1.0 };
     let mut around = |sfx, volume: f32| {
@@ -556,7 +556,7 @@ fn ambience(
     if effects.thunder {
         req.once.push((Sfx::Thunder, Some(faint(ear, 0.9 * indoors))));
     }
-    if climate.0.is_none() {
+    if level.weather.is_empty() {
         return;
     }
     let mut around = |sfx, volume: f32| req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0 });

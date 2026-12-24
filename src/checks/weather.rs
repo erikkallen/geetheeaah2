@@ -3,7 +3,8 @@
 use super::*;
 use crate::audio::{Requests, Sfx, SoundPlugin};
 use crate::common::Car;
-use crate::weather::{Climate, Effects, Forced, Kind, Weather, WeatherDefs, WeatherPlugin};
+use crate::levels::Level;
+use crate::weather::{Effects, Forced, Kind, Weather, WeatherDefs, WeatherPlugin};
 
 fn hears(game: &Game, sfx: Sfx) -> bool {
     game.res::<Requests>().loops.iter().any(|l| l.sfx == sfx)
@@ -34,7 +35,7 @@ fn rain_makes_roads_slippery_and_the_first_city_has_none() {
     });
     game.place(Vec3::new(2.5, 1.0, 0.5));
     let dry = slip(&mut game);
-    assert_eq!((game.res::<Climate>(), game.res::<Weather>(), game.res::<Effects>()), (&Climate(None), &Weather::default(), &Effects::default()), "the city: no weather");
+    assert_eq!((game.res::<Weather>(), game.res::<Effects>()), (&Weather::default(), &Effects::default()), "the city: no weather");
     assert!(!hears(&game, Sfx::Street) && !hears(&game, Sfx::Rain));
 
     game.res_mut::<Forced>().0 = Some(Kind::Rain);
@@ -45,14 +46,14 @@ fn rain_makes_roads_slippery_and_the_first_city_has_none() {
     let wet = slip(&mut game);
     assert!(wet.0 > dry.0 * 1.05 && wet.1 > dry.1 * 1.1, "dry {dry:?}, wet {wet:?}");
 
-    // a climate by name: New York's street sounds, the radio at the wheel; and gone again
+    // a level with weather: New York's street sounds, the radio at the wheel; and gone again
     game.res_mut::<Forced>().0 = None;
-    game.res_mut::<Climate>().0 = Some("newyork".into());
+    game.res_mut::<Level>().weather = vec!["rain".into(), "snow".into()];
     let car = game.car("car_red", Vec3::new(4.5, 1.0, 2.5), 0.0, true);
     game.drive(Some(car));
     game.frames(2);
     assert!(hears(&game, Sfx::Street) && hears(&game, Sfx::Radio));
-    game.res_mut::<Climate>().0 = None;
+    game.res_mut::<Level>().weather.clear();
     game.frames(2);
     assert_eq!((game.res::<Weather>(), game.res::<Effects>()), (&Weather::default(), &Effects::default()));
     assert!(!hears(&game, Sfx::Radio));

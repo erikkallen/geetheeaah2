@@ -3,7 +3,7 @@
 //! through dawn, day, dusk and night (`light_at`). At night car lights come on (`LightsOn`),
 //! street lights glow and building windows light up.
 //!
-//! - Windows: an emissive mask over the tile atlas, made from `tiles.png` when it loads (the
+//! - Windows: an emissive mask over the tile atlas, made from the level's atlas when it loads (the
 //!   pixels in the window-glass and neon colours), so the map's material and the see-through
 //!   building's light them without a second set of tiles. The 8-bit look keeps the same window places, so the mask fits it too.
 //! - Street lights: a real light under each lamp head, shining down on the road and whatever
@@ -16,6 +16,7 @@
 
 use crate::car_lights::LightsOn;
 use crate::editor::{MapGlass, MapMaterial, MapRes, ObjectSprite, slot_used};
+use crate::levels::Level;
 use crate::map::{ATLAS_TILE_PX, ATLAS_TILES};
 use crate::AppState;
 use crate::schedule::Stage;
@@ -105,6 +106,8 @@ pub struct Light {
     pub ambient_colour: [f32; 3],
     /// The clear colour: the open sea. As the water tile looks in this light (picked from a screenshot).
     pub sea: [f32; 3],
+    /// The same off New York, whose harbour's tiles are another colour.
+    harbour: [f32; 3],
     /// 0 by day, 1 at night: lamps and windows.
     pub night: f32,
 }
@@ -115,6 +118,7 @@ const DAY: Light = Light {
     ambient: 300.0,
     ambient_colour: [1.0; 3],
     sea: [78.0 / 255.0, 170.0 / 255.0, 183.0 / 255.0],
+    harbour: [0.243, 0.247, 0.341],
     night: 0.0,
 };
 /// Moonlight: dark blue, still enough to play by.
@@ -124,6 +128,7 @@ const NIGHT: Light = Light {
     ambient: 230.0,
     ambient_colour: [0.45, 0.55, 1.0],
     sea: [0.033, 0.215, 0.395],
+    harbour: [0.047, 0.055, 0.114],
     night: 1.0,
 };
 const DAWN: Light = Light {
@@ -132,6 +137,7 @@ const DAWN: Light = Light {
     ambient: 240.0,
     ambient_colour: [0.85, 0.75, 0.9],
     sea: [0.141, 0.404, 0.369],
+    harbour: [0.161, 0.153, 0.208],
     night: 0.3,
 };
 const DUSK: Light = Light {
@@ -140,6 +146,7 @@ const DUSK: Light = Light {
     ambient: 240.0,
     ambient_colour: [0.9, 0.65, 0.75],
     sea: [0.129, 0.318, 0.278],
+    harbour: [0.110, 0.094, 0.137],
     night: 0.3,
 };
 
@@ -162,6 +169,7 @@ pub fn light_at(hours: f32) -> Light {
         ambient: mix(a.ambient, b.ambient),
         ambient_colour: mix3(a.ambient_colour, b.ambient_colour),
         sea: mix3(a.sea, b.sea),
+        harbour: mix3(a.harbour, b.harbour),
         night: mix(a.night, b.night),
     }
 }
@@ -215,43 +223,54 @@ impl Light {
             sun_colour: grey(self.sun_colour, [0.92, 0.97, 1.05]),
             ambient: self.ambient * mix(1.0, 0.85),
             ambient_colour: grey(self.ambient_colour, [0.92, 0.97, 1.06]),
-            // the harbour's own colour (water_harbour.png), as light as the sea was
-            sea: grey(self.sea, [0.42, 0.40, 0.50]),
+            sea: [0, 1, 2].map(|i| mix(self.sea[i], self.harbour[i])),
             ..self
         }
     }
 }
 
 impl Light {
-    /// Under clouds (`weather::Effects`): the sun weaker and greyer, soft shadows; a flash of lightning.
-    fn overcast(self, grey: f32, flash: f32) -> Light {
-        let dull = |c: [f32; 3], most: f32| {
+    /// Under clouds and lightning (`weather::Effects`): the sun weaker and greyer, part of its light
+    /// from all sides instead.
+    fn overcast(self, w: &crate::weather::Effects) -> Light {
+        let dull = |c: [f32; 3]| {
             let y = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-            c.map(|v| (v + (y - v) * 0.6 * grey) * (1.0 - most * grey))
+            c.map(|v| v + (y - v) * 0.6 * w.grey)
         };
-        Light {
-            sun: self.sun * (1.0 - grey),
-            sun_colour: dull(self.sun_colour, 0.0),
-            // (part of it comes from all sides now)
-            ambient: self.ambient + 0.08 * grey * self.sun + 500.0 * flash,
-            ambient_colour: dull(self.ambient_colour, 0.0),
-            sea: dull(self.sea, 0.3),
+        let l = Light {
+            sun: self.sun * (1.0 - w.grey),
+            sun_colour: dull(self.sun_colour),
+            ambient: self.ambient + 0.08 * w.grey * self.sun + 500.0 * w.flash,
+            ambient_colour: dull(self.ambient_colour),
             ..self
-        }
+        };
+        // the open sea has no light on it: darker as much as the water tiles, which do (and are
+        // wet like the rest of the map)
+        let linear = |c: [f32; 3]| LinearRgba::from(Srgba::rgb(c[0], c[1], c[2])).to_f32_array();
+        let on_tiles = |l: &Light| {
+            let (sun, all) = (linear(l.sun_colour), linear(l.ambient_colour));
+            [0, 1, 2].map(|i| 0.21 * l.sun * sun[i] + l.ambient * all[i])
+        };
+        let (before, now, wet, sea) = (on_tiles(&self), on_tiles(&l), linear([crate::weather::darkened(w.wet); 3])[0], linear(self.sea));
+        // (picked from screenshots, as the seas are)
+        let sheen = w.wet * (0.0048 - 0.0031 * l.night);
+        let [r, g, b] = [0, 1, 2].map(|i| sea[i] * wet * now[i] / before[i] + sheen);
+        let sea = Srgba::from(LinearRgba::rgb(r, g, b));
+        Light { sea: [sea.red, sea.green, sea.blue], ..l }
     }
 }
 
 /// Sun, ambient light and sea for the time of day (also in the editor).
 fn apply(
     tod: Res<TimeOfDay>,
-    gloom: Option<Res<crate::newyork::Gloom>>,
+    level: Res<Level>,
     weather: Option<Res<crate::weather::Effects>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     ambient: Option<ResMut<GlobalAmbientLight>>,
     clear: Option<ResMut<ClearColor>>,
 ) {
-    let l = light_at(tod.hours).gloomy(gloom.map_or(0.0, |g| g.0));
-    let l = weather.filter(|w| w.grey > 0.0 || w.flash > 0.0).map_or(l, |w| l.overcast(w.grey, w.flash));
+    let l = light_at(tod.hours).gloomy(level.grey);
+    let l = weather.filter(|w| **w != default()).map_or(l, |w| l.overcast(&w));
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     for (mut light, mut t) in &mut sun {
         light.illuminance = l.sun;
@@ -325,18 +344,20 @@ fn mask_pixels(rgba: &[u8], width: usize) -> Vec<u8> {
     out
 }
 
-/// Makes the mask once the atlas has loaded (its original pixels: the 8-bit swap comes later).
+/// Makes the mask once the level's atlas has loaded (its original pixels: the 8-bit swap comes later).
 fn window_mask(
     assets: Res<AssetServer>,
+    level: Res<Level>,
     mut windows: ResMut<Windows>,
-    mut events: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let atlas = windows.atlas.get_or_insert_with(|| assets.load("tiles.png")).id();
-    let loaded = events.read().any(|e| matches!(e, AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } if *id == atlas));
-    if !loaded || windows.mask.is_some() {
-        return;
+    if level.is_changed() || windows.atlas.is_none() {
+        let atlas = Some(assets.load(&level.atlas));
+        if windows.atlas != atlas {
+            *windows = Windows { atlas, mask: None, glow: None };
+        }
     }
+    let Some(atlas) = windows.atlas.as_ref().filter(|_| windows.mask.is_none()) else { return };
     let Some(image) = images.get(atlas) else { return };
     let Some(data) = &image.data else { return };
     let size = image.texture_descriptor.size;

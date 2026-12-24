@@ -1,6 +1,6 @@
 //! Weather: dry, rain and snow, changing gradually every few minutes of play. Only where the
-//! level has a `Climate` (none by default: the first city stays sunny); the numbers and the
-//! climates by name are in `assets/defs/weather.json`. `WEATHER=rain`, `WEATHER=snow` or
+//! level says so (`levels::Level::weather`: the first city stays sunny); the numbers are in
+//! `assets/defs/weather.json`. `WEATHER=rain`, `WEATHER=snow` or
 //! `WEATHER=dry` in the environment keeps it so in any level, from the start.
 //!
 //! - `Weather` is what falls and what lies on the ground: roads get wet and dry up, snow builds
@@ -17,6 +17,7 @@ use crate::common::{Car, Driving, InPlay, Player, Rng, focus};
 use crate::daynight::{TimeOfDay, light_at};
 use crate::editor::{MapMaterial, MapRes, MeshView};
 use crate::graphics::Graphics;
+use crate::levels::Level;
 use crate::map::{Block, CORNER_POS, Dir, FULL, Map, NE, NW, SE, SW, Surface, TOP, chunk_cells, chunk_of, chunks_touched};
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
@@ -35,7 +36,6 @@ impl Plugin for WeatherPlugin {
         let forced = std::env::var("WEATHER").ok().map(|v| Kind::named(&v).unwrap_or_else(|| panic!("WEATHER={v}: pick dry, rain or snow")));
         app.insert_resource(defs)
             .insert_resource(Forced(forced.filter(|_| !cfg!(test))))
-            .init_resource::<Climate>()
             .init_resource::<Weather>()
             .init_resource::<Effects>()
             .init_resource::<Drawn>()
@@ -45,11 +45,6 @@ impl Plugin for WeatherPlugin {
             .add_systems(Update, (fall, sheets, wet).in_set(Stage::Presentation).after(crate::camera::follow_camera));
     }
 }
-
-/// The weather this level has: the name of one of `climates` in weather.json ("newyork"), or
-/// none at all. Whoever loads a level sets it.
-#[derive(Resource, Default, Clone, PartialEq, Debug)]
-pub struct Climate(pub Option<String>);
 
 /// `WEATHER` in the environment (or a scenario): always this, in any level.
 #[derive(Resource, Default, Clone, PartialEq)]
@@ -74,7 +69,7 @@ impl Kind {
 /// The "weather" section of assets/defs/weather.json. Times in seconds.
 #[derive(Resource, Deserialize, Clone, Debug)]
 pub struct WeatherDefs {
-    pub climates: HashMap<String, ClimateDefs>,
+    pub changes: ChangeDefs,
     pub rain: KindDefs,
     pub snow: KindDefs,
     ground: GroundDefs,
@@ -85,8 +80,8 @@ pub struct WeatherDefs {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct ClimateDefs {
-    /// How often each comes, against each other.
+pub struct ChangeDefs {
+    /// How often each comes, against each other (of what the level has, and dry).
     dry: f32,
     rain: f32,
     snow: f32,
@@ -97,7 +92,7 @@ pub struct ClimateDefs {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct KindDefs {
-    /// Grip and brakes, times this, on a soaked or snowy road.
+    /// Grip, times this, on a soaked or snowy road (brakes: times its root).
     pub grip: f32,
     /// People walk this many times as fast.
     pub hurry: f32,
@@ -145,20 +140,22 @@ pub struct Weather {
 /// What the weather does to the rest of the game, new each frame.
 #[derive(Resource, Clone, PartialEq, Debug)]
 pub struct Effects {
-    /// Cars: grip and brakes times this.
+    /// Cars: grip times this, brakes times its root.
     pub grip: f32,
     /// Walkers: speed times this.
     pub hurry: f32,
     /// The light: 0 as ever, 1 as dark and grey as clouds make it; and lightning, 0..1.
     pub grey: f32,
     pub flash: f32,
+    /// How wet the map is drawn, 0..1 (`darkened`).
+    pub wet: f32,
     /// Thunder, this frame.
     pub thunder: bool,
 }
 
 impl Default for Effects {
     fn default() -> Self {
-        Effects { grip: 1.0, hurry: 1.0, grey: 0.0, flash: 0.0, thunder: false }
+        Effects { grip: 1.0, hurry: 1.0, grey: 0.0, flash: 0.0, wet: 0.0, thunder: false }
     }
 }
 
@@ -168,9 +165,9 @@ fn toward(x: f32, to: f32, by: f32) -> f32 {
 }
 
 impl Weather {
-    /// The next kind, not `last` again, and how hard and how long.
-    fn turn(&mut self, last: Option<Kind>, c: &ClimateDefs, rng: &mut Rng) {
-        let odds = Kind::ALL.map(|k| if Some(k) == last { 0.0 } else { [c.dry, c.rain, c.snow][k as usize] });
+    /// The next kind out of `sky` (the level's), not `last` again, and how hard and how long.
+    fn turn(&mut self, last: Option<Kind>, sky: &[Kind], c: &ChangeDefs, rng: &mut Rng) {
+        let odds = Kind::ALL.map(|k| if Some(k) == last || (k != Kind::Dry && !sky.contains(&k)) { 0.0 } else { [c.dry, c.rain, c.snow][k as usize] });
         let mut at = rng.next() * odds.iter().sum::<f32>();
         self.kind = Kind::ALL.into_iter().zip(odds).find(|(_, o)| { at -= o; at < 0.0 && *o > 0.0 }).map_or(self.kind, |f| f.0);
         self.strength = rng.range(0.5, 1.0);
@@ -204,7 +201,7 @@ impl Weather {
 
     fn effects(&self, d: &WeatherDefs) -> Effects {
         let most = |rain: f32, snow: f32| (rain * self.rain).max(snow * self.snow);
-        Effects { grip: self.grip(d), hurry: 1.0 + most(d.rain.hurry - 1.0, d.snow.hurry - 1.0), grey: most(d.rain.grey, d.snow.grey), ..default() }
+        Effects { grip: self.grip(d), hurry: 1.0 + most(d.rain.hurry - 1.0, d.snow.hurry - 1.0), grey: most(d.rain.grey, d.snow.grey), wet: step16(self.wet), ..default() }
     }
 
     /// Lightning now and then while it pours, its thunder a moment later: (a flash starts, thunder).
@@ -224,41 +221,40 @@ impl Weather {
     }
 }
 
-/// Its own random numbers (seeded from the game's when a climate starts), and what started it.
-type Sky = (Rng, Option<(Climate, Forced)>);
+/// Its own random numbers (seeded from the game's on arriving in a level), and where that was.
+type Sky = (Rng, Option<(String, Forced)>);
 
 #[allow(clippy::too_many_arguments)]
-fn tick(time: Res<Time>, defs: Res<WeatherDefs>, climate: Res<Climate>, forced: Res<Forced>, mut game_rng: ResMut<Rng>, mut w: ResMut<Weather>, mut effects: ResMut<Effects>, mut sky: Local<Sky>) {
+fn tick(time: Res<Time>, defs: Res<WeatherDefs>, level: Res<Level>, forced: Res<Forced>, mut game_rng: ResMut<Rng>, mut w: ResMut<Weather>, mut effects: ResMut<Effects>, mut sky: Local<Sky>) {
     let dt = time.delta_secs();
-    let here = climate.0.as_ref().map(|name| defs.climates.get(name).unwrap_or_else(|| panic!("weather.json: no climate {name}")));
-    if here.is_none() && forced.0.is_none() {
+    let here: Vec<Kind> = level.weather.iter().map(|name| Kind::named(name).unwrap_or_else(|| panic!("levels.json: no weather {name}"))).collect();
+    if here.is_empty() && forced.0.is_none() {
         if sky.1.take().is_some() {
             (*w, *effects) = default();
         }
         return;
     }
     let (rng, started) = &mut *sky;
-    let start = Some((climate.clone(), forced.clone()));
+    let start = Some((level.name.clone(), forced.clone()));
     if *started != start {
         *started = start;
         rng.0 = game_rng.0 ^ 0x5EED_0F5C_1E50_0001 | 1;
         game_rng.next();
         *w = Weather { lightning: defs.rain.thunder_every[0] / 2.0, ..default() };
-        match (forced.0, here) {
-            (Some(kind), _) => (w.kind, w.strength) = (kind, 1.0),
-            (_, Some(c)) => w.turn(None, c, rng),
-            _ => {}
+        match forced.0 {
+            Some(kind) => (w.kind, w.strength) = (kind, 1.0),
+            None => w.turn(None, &here, &defs.changes, rng),
         }
         w.settle(&defs);
     }
-    if let (None, Some(c)) = (forced.0, here) {
+    if forced.0.is_none() {
         w.left -= dt;
         if w.left <= 0.0 {
             let last = w.kind;
-            w.turn(Some(last), c, rng);
+            w.turn(Some(last), &here, &defs.changes, rng);
         }
     }
-    w.step(dt, here.map_or(1.0, |c| c.change), &defs);
+    w.step(dt, defs.changes.change, &defs);
     let (flash, thunder) = w.storm(dt, &defs.rain, rng);
     let fading = (effects.flash - dt / 0.35).max(0.0);
     *effects = Effects { flash: if flash { 1.0 } else { fading }, thunder, ..w.effects(&defs) };
@@ -650,7 +646,7 @@ fn tile_glow(atlas: &Image, tile: u16) -> Option<[f32; 3]> {
     }
     let part = |n: f32, full: f32| (n / (slot * slot) as f32 / full).min(1.0);
     if neon > 0.0 {
-        Some(sum.map(|c| (c / neon).powi(2) * 0.45 * part(neon, 0.04)))
+        Some(sum.map(|c| (c / neon).powi(2) * 0.25 * part(neon, 0.04)))
     } else if glass > 0.0 {
         Some([1.0, 0.72, 0.35].map(|c| c * 0.15 * part(glass, 0.15)))
     } else {
@@ -745,18 +741,27 @@ fn sheets(
     }
 }
 
+/// In 16 steps, so the map's material changes only now and then.
+fn step16(x: f32) -> f32 {
+    (x * 16.0).round() / 16.0
+}
+
+/// The colours of everything `wet`, times this.
+pub fn darkened(wet: f32) -> f32 {
+    1.0 - 0.3 * wet
+}
+
 /// The map's material, `wet` (0..1): darker, and at `night` shiny enough that lamps show in it
 /// (by day the sun would wash out the walls).
 fn soak(m: &mut StandardMaterial, wet: f32, night: f32) {
-    let c = 1.0 - 0.3 * wet;
+    let c = darkened(wet);
     m.base_color = Color::srgb(c, c, c);
     m.perceptual_roughness = 1.0 - 0.62 * wet * (0.2 + 0.8 * night);
 }
 
-/// Wet streets, in 16 steps so the material changes only now and then.
+/// Wet streets.
 fn wet(w: Res<Weather>, tod: Option<Res<TimeOfDay>>, mut drawn: ResMut<Drawn>, map: Option<Res<MapMaterial>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let step = |x: f32| (x * 16.0).round() / 16.0;
-    let now = if w.wet > 0.0 { (step(w.wet), tod.map_or(0.0, |t| step(light_at(t.hours).night))) } else { (0.0, 0.0) };
+    let now = if w.wet > 0.0 { (step16(w.wet), tod.map_or(0.0, |t| step16(light_at(t.hours).night))) } else { (0.0, 0.0) };
     if now != drawn.wet
         && let Some(map) = map
         && let Some(mut m) = materials.get_mut(&map.0)
@@ -779,17 +784,18 @@ mod tests {
     #[test]
     fn weather_changes_bit_by_bit_and_the_ground_follows() {
         let d = defs();
-        let c = &d.climates["newyork"];
+        let c = &d.changes;
+        let sky = [Kind::Rain, Kind::Snow];
         // an hour of it, a second at a time
         let run = |seed: u64| {
             let (mut w, mut rng) = (Weather::default(), Rng(seed));
             let mut kinds = Vec::new();
-            w.turn(None, c, &mut rng);
+            w.turn(None, &sky, c, &mut rng);
             for _ in 0..3600 {
                 let before = w.clone();
                 w.left -= 1.0;
                 if w.left <= 0.0 {
-                    w.turn(Some(before.kind), c, &mut rng);
+                    w.turn(Some(before.kind), &sky, c, &mut rng);
                     assert!(w.kind != before.kind && w.left >= c.lasts[0] && w.left <= c.lasts[1]);
                     kinds.push(w.kind);
                 }
@@ -805,6 +811,8 @@ mod tests {
         let kinds = run(1);
         assert!(Kind::ALL.iter().all(|k| kinds.contains(k)), "{kinds:?}");
         assert!(run(1) == kinds && run(2) != kinds, "seeded");
+        let mut w = Weather::default();
+        (0..20).for_each(|_| { w.turn(None, &[Kind::Rain], c, &mut Rng(7)); assert!(w.kind != Kind::Snow, "only what the level has") });
 
         // rain: wet, slippery, dries up
         let mut w = Weather { kind: Kind::Rain, strength: 1.0, ..default() };
@@ -843,11 +851,11 @@ mod tests {
         assert_eq!(storm(0.5), (0, 0), "only when it pours");
     }
 
-    /// AI drivers plan on `traffic::DECEL`.
+    /// AI drivers plan on `traffic::DECEL`; brakes lose the root of the grip (vehicles.rs).
     fn ais_can_still_stop(d: &WeatherDefs) {
         let defs = crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap();
         for (name, v) in &defs.vehicles {
-            assert!(v.handling.brake * d.snow.grip > crate::traffic::DECEL, "{name}");
+            assert!(v.handling.brake * d.snow.grip.sqrt() > crate::traffic::DECEL, "{name}");
         }
     }
 
