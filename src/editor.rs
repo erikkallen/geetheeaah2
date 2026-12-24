@@ -174,7 +174,7 @@ pub struct Editor {
     hover: Option<Hit>,
     /// Where a build click would add a block.
     place: Option<IVec3>,
-    status: String,
+    pub status: String,
     /// Another level was picked with unsaved edits (at this generation): it said so, the next time it goes.
     warned: Option<(String, u64)>,
     atlas: Handle<Image>,
@@ -190,9 +190,13 @@ impl Editor {
             self.warned = ask;
             return None;
         }
-        let go = GoTo::new(level, edited);
-        self.status = go.as_ref().map_or_else(|e| format!("load failed: {e}"), |_| format!("loaded {}", level.map));
-        Some(GoTo { lose_edits: true, ..go.ok()? })
+        match GoTo::new(level, edited) {
+            Ok(go) => Some(GoTo { lose_edits: true, ..go }),
+            Err(e) => {
+                self.status = format!("load failed: {e}");
+                None
+            }
+        }
     }
 
     /// New block in the current shape. Copies the textures of `like` (the block it was built

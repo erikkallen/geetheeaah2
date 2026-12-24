@@ -202,6 +202,7 @@ fn switch(world: &mut World) {
     let edits = ed.saved != before;
     ed.saved = if saved { before + 1 } else { before };
     (ed.focus, ed.level) = (focus, 0);
+    ed.status = format!("{} {}", if saved { "loaded" } else { "unsaved edits of" }, level.map);
     if edits && !lose_edits {
         world.resource_mut::<Edited>().0.insert(old.name.clone(), old_map);
     }
