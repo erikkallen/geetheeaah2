@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 static MAP: LazyLock<Map> =
     LazyLock::new(|| Map::load(crate::editor::MAP_FILE).expect("assets/map.ron"));
-static DEFS: LazyLock<crate::defs::Defs> =
+pub(super) static DEFS: LazyLock<crate::defs::Defs> =
     LazyLock::new(|| crate::defs::Defs::load(crate::defs::DEFS_DIR).unwrap());
 
 /// What's wrong with the map's decorations (objects drawn with a sprite in `decorations.json`):

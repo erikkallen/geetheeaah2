@@ -276,7 +276,7 @@ fn one() -> u32 {
     1
 }
 
-#[derive(Debug, Resource)]
+#[derive(Clone, Debug, Resource)]
 pub struct Defs {
     pub vehicles: BTreeMap<String, VehicleDef>,
     pub objects: BTreeMap<String, ObjectDef>,
