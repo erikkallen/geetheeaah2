@@ -204,7 +204,7 @@ static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[allow(clippy::too_many_arguments)]
 fn newyork(
     mut commands: Commands,
-    real: Res<Time<Real>>,
+    (real, assets): (Res<Time<Real>>, Res<AssetServer>),
     time: Res<Time>,
     (map, level, ferry): (Res<MapRes>, Res<crate::levels::Level>, Res<crate::ferry::Ferry>),
     mut scenario: ResMut<Scenario>,
@@ -231,7 +231,7 @@ fn newyork(
             player.pos = dock.sign - Vec3::new(dock.out.x, 0.0, dock.out.y) * 0.2;
             next();
         }
-        1 if clock > started + 3.0 && real.elapsed_secs() > 3.0 => {
+        1 if clock > started + 1.0 && ["textures/ferry.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p))) => {
             let (at, save) = shot("pier");
             commands.spawn(at).observe(save);
             type_key(&mut keys, *window, KeyCode::Enter, bevy::input::keyboard::Key::Enter);
@@ -244,7 +244,7 @@ fn newyork(
             next();
         }
         3 if level.name == "newyork" && ferry.landing.is_none() => next(),
-        4 if clock > started + 2.0 => {
+        4 if clock > started + 0.5 => {
             let off = player.pos.distance(dock.ashore().0);
             let ok = off < 0.5 && money.0 == 1000 - crate::ferry::FARE;
             scenario.finish(&time, ok, format!("in {}, {off:.1} cells from where the ferry puts you down, ${}", level.title, money.0));

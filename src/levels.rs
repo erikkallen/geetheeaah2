@@ -84,8 +84,8 @@ impl Level {
     /// What isn't there yet becomes the city's, or nothing for the story: Jake stays at home.
     fn with_fallbacks(mut self, defs: &Defs) -> Level {
         let city = Level::default();
-        let name = self.name.clone();
-        let missing = |what: &str| info!("level {name}: no {what} yet, using the city's");
+        let missed = std::cell::RefCell::new(Vec::new());
+        let missing = |what: &str| missed.borrow_mut().push(what.to_string());
         let car = |sprite: &str| defs.vehicles.values().any(|v| v.sprites.iter().any(|s| s == sprite)) && texture(sprite);
         if !Path::new(&self.map).exists() {
             missing(&self.map);
@@ -97,7 +97,7 @@ impl Level {
         }
         for (file, dir) in [(&mut self.missions, ""), (&mut self.phones, DEFS_DIR)] {
             if !file.is_empty() && !Path::new(dir).join(&*file).exists() {
-                info!("level {name}: no {file} yet, so no story");
+                missing(file);
                 file.clear();
             }
         }
@@ -115,6 +115,10 @@ impl Level {
         self.people.retain(|look| person(look) || { missing(look); false });
         if self.people.is_empty() {
             self.people = city.people;
+        }
+        let missed = missed.into_inner();
+        if !missed.is_empty() {
+            info!("level {}: not there yet, so the city's (or no story): {}", self.name, missed.join(", "));
         }
         self
     }

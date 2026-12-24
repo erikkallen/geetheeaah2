@@ -182,6 +182,19 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// Another level is picked, the map now at `generation`: with unsaved edits it warns first.
+    fn pick(&mut self, level: &Level, generation: u64, edited: &mut Edited) -> Option<GoTo> {
+        let ask = Some((level.name.clone(), generation));
+        if generation != self.saved && self.warned != ask {
+            self.status = format!("unsaved edits: Save first, or click {} again to lose them", level.title);
+            self.warned = ask;
+            return None;
+        }
+        let go = GoTo::new(level, edited);
+        self.status = go.as_ref().map_or_else(|e| format!("load failed: {e}"), |_| format!("loaded {}", level.map));
+        Some(GoTo { lose_edits: true, ..go.ok()? })
+    }
+
     /// New block in the current shape. Copies the textures of `like` (the block it was built
     /// against, so stacking a building keeps its walls); faces it lacks get the paint tile.
     fn new_block(&self, like: Option<&Block>) -> Block {
@@ -928,20 +941,11 @@ fn ui(
         ui.horizontal(|ui| {
             ui.label("Map:");
             for l in &levels.0 {
-                if ui.selectable_label(l.name == level.name, &l.title).clicked() && l.name != level.name {
-                    let ask = Some((l.name.clone(), map.generation));
-                    if map.generation != ed.saved && ed.warned != ask {
-                        ed.status = format!("unsaved edits: Save first, or click {} again to lose them", l.title);
-                        ed.warned = ask;
-                        continue;
-                    }
-                    match GoTo::new(l, &mut edited) {
-                        Ok(go) => {
-                            ed.status = format!("loaded {}", l.map);
-                            commands.insert_resource(GoTo { lose_edits: true, ..go });
-                        }
-                        Err(e) => ed.status = format!("load failed: {e}"),
-                    }
+                if ui.selectable_label(l.name == level.name, &l.title).clicked()
+                    && l.name != level.name
+                    && let Some(go) = ed.pick(l, map.generation, &mut edited)
+                {
+                    commands.insert_resource(go);
                 }
             }
         });
@@ -1258,5 +1262,26 @@ pub fn test_editor(focus: Vec3) -> Editor {
         warned: None,
         atlas: Handle::default(),
         atlas_tex: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picking_another_map_warns_about_unsaved_edits() {
+        let (mut ed, mut edited) = (test_editor(Vec3::ZERO), Edited::default());
+        // (a level with edits kept in memory: no map file to read)
+        let there = |edited: &mut Edited| edited.0.insert("newyork".into(), Map::default());
+        let ny = Level { name: "newyork".into(), title: "New York".into(), ..default() };
+        there(&mut edited);
+        assert!(ed.pick(&ny, 1, &mut edited).is_some(), "nothing to lose");
+        there(&mut edited);
+        assert!(ed.pick(&ny, 2, &mut edited).is_none() && ed.status.contains("unsaved"));
+        assert!(ed.pick(&ny, 3, &mut edited).is_none(), "edited since");
+        let go = ed.pick(&ny, 3, &mut edited).expect("warned");
+        assert!(go.lose_edits && !go.saved);
+        assert!(ed.pick(&Level { map: "nowhere.ron".into(), ..ny }, 3, &mut edited).is_none() && ed.status.contains("load failed"));
     }
 }
