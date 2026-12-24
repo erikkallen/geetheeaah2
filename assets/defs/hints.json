@@ -22,7 +22,7 @@
     },
     "gun": {
       "title": "A gun",
-      "text": "{fire} fires. Your weapons are on the bar top right: {slots} picks one, {prev}/{next} or the mouse wheel goes through them.",
+      "text": "{fire} fires; hold it longer to throw grenades and petrol bombs further. Your weapons are on the bar top right: {slots} picks one, {prev}/{next} or the mouse wheel goes through them.",
       "keys": "{fire} fire   {slots} weapon   {prev}/{next} or wheel: previous/next"
     },
     "wanted": {

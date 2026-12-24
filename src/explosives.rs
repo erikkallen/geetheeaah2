@@ -2,7 +2,8 @@
 //! assets/defs/weapons.json sends off instead of pellets (weapons.rs `fire` spawns it).
 //!
 //! A rocket flies straight and goes off on the first wall, object, car or person, or at the end
-//! of its range. Thrown things fly in an arc (landing `range` cells ahead on flat ground): a
+//! of its range. Thrown things fly in an arc (landing up to `range` cells ahead on flat ground, by how long
+//! the key was held; a ring shows where, `aim`): a
 //! grenade bounces and rolls until its fuse is up, a petrol bomb breaks on what it hits first
 //! and leaves a `Fire`. In water they are gone.
 //!
@@ -18,7 +19,7 @@ use crate::events::{Crime, CrimeKind, Damage, Exploded};
 use crate::map::{Map, Surface};
 use crate::pedestrians::Panic;
 use crate::schedule::Stage;
-use crate::weapons::{HAND_HEIGHT, object_distance, ray_car, ray_circle, wall_distance};
+use crate::weapons::{HAND_HEIGHT, Windup, object_distance, ray_car, ray_circle, throw_range, wall_distance};
 use crate::{shapes, sprite};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -27,7 +28,7 @@ pub struct ExplosivesPlugin;
 
 impl Plugin for ExplosivesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (fly, burn).in_set(Stage::Combat)).add_systems(Update, (draw, show_held).in_set(Stage::Effects));
+        app.add_systems(Update, (fly, burn).in_set(Stage::Combat)).add_systems(Update, (draw, show_held, aim).in_set(Stage::Effects));
     }
 }
 
@@ -72,9 +73,9 @@ enum Fate {
 }
 
 impl Projectile {
-    /// Fired or thrown by `by` the way they face.
-    pub fn launch(weapon: &WeaponDef, def: &ProjectileDef, from: &Player, by: Entity) -> Projectile {
-        let secs = weapon.range / def.speed;
+    /// Fired or thrown by `by` the way they face, `range` cells far.
+    pub fn launch(weapon: &WeaponDef, def: &ProjectileDef, range: f32, from: &Player, by: Entity) -> Projectile {
+        let secs = range / def.speed;
         // up so fast that it is back on the ground after `secs`
         let up = if def.thrown { GRAVITY * secs / 2.0 - HAND_HEIGHT / secs } else { 0.0 };
         let ahead = forward(from.heading) * def.speed;
@@ -306,6 +307,39 @@ fn draw(
         if !drawn {
             commands.entity(e).insert(look(&assets, &mut meshes, &mut materials, &s.def.sprite, s.def.size));
         }
+    }
+}
+
+/// The ring on the ground where a throw would land now.
+#[derive(Component)]
+struct Aim;
+
+/// Shows the ring while winding up for a throw.
+// ponytail: on flat ground; a wall or a car on the way stops the throw short of it
+#[allow(clippy::too_many_arguments)]
+fn aim(
+    mut commands: Commands,
+    windup: Res<Windup>,
+    defs: Res<Defs>,
+    driving: Res<Driving>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    player: Single<(&Player, Option<&Weapon>, Has<Sinking>, Has<crate::common::Fallen>)>,
+    mut ring: Query<(Entity, &mut Transform), With<Aim>>,
+) {
+    let (p, weapon, swimming, fallen) = *player;
+    let can = driving.0.is_none() && !swimming && !fallen;
+    let range = windup.0.filter(|_| can).zip(weapon.and_then(|w| defs.weapons.get(&w.kind))).map(|(held, def)| throw_range(def.range, held));
+    let at = range.map(|r| Transform::from_translation(p.pos + Vec3::new(forward(p.heading).x, 0.0, forward(p.heading).y) * r + Vec3::Y * 0.03));
+    match (at, ring.single_mut()) {
+        (Some(at), Ok((_, mut t))) => *t = at,
+        (Some(at), Err(_)) => {
+            let ring = Mesh::from(Annulus::new(0.09, 0.12)).rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+            let look = StandardMaterial { base_color: Color::srgba(1.0, 0.35, 0.1, 0.9), unlit: true, alpha_mode: AlphaMode::Blend, ..default() };
+            commands.spawn((InPlay, Aim, NotShadowCaster, Mesh3d(meshes.add(ring)), MeshMaterial3d(materials.add(look)), at));
+        }
+        (None, Ok((e, _))) => commands.entity(e).despawn(),
+        (None, Err(_)) => {}
     }
 }
 

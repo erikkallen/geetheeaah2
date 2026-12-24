@@ -1,4 +1,4 @@
-//! Weapons: the weapon bar and shooting (Left Ctrl, on foot). Guns and ammo are picked up in pickups.rs.
+//! Weapons: the weapon bar and shooting (F or Left Ctrl, on foot). Guns and ammo are picked up in pickups.rs.
 //!
 //! The bar (`WeaponBar` on the player) holds the fists, always there, and every gun carried;
 //! 1-9 or the scroll wheel pick a slot, Z / X step back and forth (E is enter car). `Weapon` on
@@ -10,7 +10,8 @@
 //! owner do the rest (pedestrians die, cars smash, burn and explode). Every shot sends
 //! `ShotFired` (pedestrians panic) and shooting is a `Crime` (police). Numbers per gun:
 //! assets/defs/weapons.json. A weapon with a "projectile" there sends that off instead of
-//! pellets: explosives.rs takes it from there.
+//! pellets: explosives.rs takes it from there. What is thrown goes when the key is let go, further
+//! the longer it was held (`Windup`).
 
 use crate::common::{Car, Dead, Driving, Health, InPlay, PERSON_RADIUS, Pedestrian, Player, Rng, Sinking, Weapon, forward, right};
 use crate::defs::Defs;
@@ -26,7 +27,8 @@ pub struct WeaponsPlugin;
 
 impl Plugin for WeaponsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, load_effects)
+        app.init_resource::<Windup>()
+            .add_systems(Startup, load_effects)
             .add_systems(Update, bar_input.in_set(Stage::Input))
             .add_systems(Update, fire.in_set(Stage::Combat))
             .add_systems(Update, (fade, drop_on_death).in_set(Stage::Effects));
@@ -34,7 +36,21 @@ impl Plugin for WeaponsPlugin {
 }
 
 /// The fire button (Space jumps, E enters cars, Shift runs).
-pub const FIRE_KEY: KeyCode = KeyCode::ControlLeft;
+pub const FIRE_KEY: KeyCode = KeyCode::KeyF;
+/// All that fire; hints name the first.
+pub const FIRE_KEYS: [KeyCode; 2] = [FIRE_KEY, KeyCode::ControlLeft];
+/// A tap throws this far (cells), holding for `WINDUP_SECS` the weapon's whole `range`.
+const MIN_THROW: f32 = 1.2;
+const WINDUP_SECS: f32 = 1.0;
+
+/// About to throw: seconds the fire key has been held.
+#[derive(Resource, Default)]
+pub struct Windup(pub Option<f32>);
+
+/// How far a throw goes after holding the key for `held` seconds, for a weapon that throws up to `range`.
+pub fn throw_range(range: f32, held: f32) -> f32 {
+    MIN_THROW.min(range).lerp(range, (held / WINDUP_SECS).min(1.0))
+}
 /// Keys that pick a weapon bar slot: 1 the fists, 2.. the guns.
 pub const SLOT_KEYS: [KeyCode; 9] = [
     KeyCode::Digit1,
@@ -237,7 +253,7 @@ fn bar_input(
     }
 }
 
-/// Left Ctrl held: fire at the gun's rate while there is ammo.
+/// The fire key held: fire at the gun's rate while there is ammo; let go: throw.
 #[allow(clippy::too_many_arguments)]
 fn fire(
     mut commands: Commands,
@@ -254,16 +270,31 @@ fn fire(
     mut damage: MessageWriter<Damage>,
     mut shots: MessageWriter<ShotFired>,
     mut crimes: MessageWriter<Crime>,
-    mut cooldown: Local<f32>,
-    mut next_crime: Local<f32>,
+    mut windup: ResMut<Windup>,
+    // (a pair: a system takes at most 16 parameters)
+    (mut cooldown, mut next_crime): (Local<f32>, Local<f32>),
 ) {
     *cooldown = (*cooldown - time.delta_secs()).max(0.0);
     let (pe, p, mut weapon) = player.into_inner();
     // ponytail: no shooting from a car yet
-    if driving.0.is_some() || !keys.pressed(FIRE_KEY) || *cooldown > 0.0 || weapon.ammo == 0 {
+    let held = windup.0.take();
+    let pressed = keys.any_pressed(FIRE_KEYS);
+    if driving.0.is_some() || *cooldown > 0.0 || weapon.ammo == 0 {
         return;
     }
     let Some(def) = defs.weapons.get(&weapon.kind) else { return };
+    let mut range = def.range;
+    if def.projectile.as_ref().is_some_and(|s| s.thrown) {
+        if pressed {
+            windup.0 = Some(held.map_or(0.0, |t| t + time.delta_secs()));
+            return;
+        }
+        // (let go while they couldn't throw, say knocked over: no throw)
+        let Some(held) = held.filter(|_| keys.any_just_released(FIRE_KEYS)) else { return };
+        range = throw_range(range, held);
+    } else if !pressed {
+        return;
+    }
     *cooldown = 1.0 / def.shots_per_second;
     weapon.ammo -= 1;
 
@@ -279,7 +310,7 @@ fn fire(
         crimes.write(Crime { by: pe, kind: CrimeKind::Shooting, at: p.pos });
     }
     if let Some(shot) = &def.projectile {
-        commands.spawn((InPlay, crate::explosives::Projectile::launch(def, shot, p, pe)));
+        commands.spawn((InPlay, crate::explosives::Projectile::launch(def, shot, range, p, pe)));
         return;
     }
     spawn_fade(&mut commands, &fx.flash, sprite::transform(hand + Vec3::new(fwd.x, 0.0, fwd.y) * FLASH_SIZE / 2.0, p.heading, 0.0), FLASH_SIZE, FLASH_SIZE, FLASH_TIME);

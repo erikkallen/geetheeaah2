@@ -322,7 +322,7 @@ mod tests {
     fn placeholders_name_the_code_keys() {
         let with = placeholders(Some(250));
         let t = fill("{fire} {slots} {prev}/{next} {walk} {run} {jump} {enter} {duty} {menu_up} {menu_back} {fee}", &with);
-        assert_eq!(t, "Ctrl 1-9 Z/X WASD Shift Space E C Up Esc $250");
+        assert_eq!(t, "F 1-9 Z/X WASD Shift Space E C Up Esc $250");
         // every placeholder in the data file is filled
         let texts: BTreeMap<String, HintDef> = crate::defs::settings(crate::defs::DEFS_DIR, "hints.json", "hints").unwrap();
         for (id, d) in &texts {

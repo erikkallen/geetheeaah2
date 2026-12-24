@@ -152,7 +152,7 @@ Play mode:
 | Shift | run | |
 | Space | jump | handbrake |
 | E | get into the nearest vehicle (pulling its driver out; a police crew gets out and arrests you) | get out |
-| Left Ctrl | shoot (with a gun), punch (without) | |
+| F (or Left Ctrl) | shoot (with a gun), punch (without); grenades and petrol bombs: hold to throw further, a ring shows where, let go to throw | |
 | 1-9, Z / X, mouse wheel | pick a weapon from the bar | |
 | C | | start or stop taxi duty (in a taxi) or an ambulance shift (in an ambulance) |
 | Q | | horn |

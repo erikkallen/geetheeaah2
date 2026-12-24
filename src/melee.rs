@@ -1,11 +1,11 @@
-//! Punching (Left Ctrl, on foot, without a loaded gun): hits the nearest pedestrian just in
+//! Punching (F or Left Ctrl, on foot, without a loaded gun): hits the nearest pedestrian just in
 //! front of the player. Each punch sends `Damage` and `Punched` (pedestrians.rs knocks them down,
 //! or lays them out beaten when it kills them) and is a `Crime`. Cars can't be punched.
 
 use crate::common::{Dead, Driving, Health, Pedestrian, Player, Sinking, Weapon, forward};
 use crate::events::{Crime, CrimeKind, Damage, Punched};
 use crate::schedule::Stage;
-use crate::weapons::FIRE_KEY;
+use crate::weapons::FIRE_KEYS;
 use bevy::prelude::*;
 
 pub struct MeleePlugin;
@@ -39,7 +39,7 @@ pub fn punch_target(from: Vec3, heading: f32, people: impl Iterator<Item = (Enti
         .map(|(e, _)| e)
 }
 
-/// Left Ctrl held without a loaded gun (weapons.rs fires then): punch every `COOLDOWN` seconds.
+/// The fire key held without a loaded gun (weapons.rs fires then): punch every `COOLDOWN` seconds.
 #[allow(clippy::too_many_arguments)]
 fn punch(
     time: Res<Time>,
@@ -54,7 +54,7 @@ fn punch(
 ) {
     *cooldown = (*cooldown - time.delta_secs()).max(0.0);
     let (pe, p, weapon) = *player;
-    if driving.0.is_some() || !keys.pressed(FIRE_KEY) || *cooldown > 0.0 || weapon.is_some_and(|w| w.ammo > 0) {
+    if driving.0.is_some() || !keys.any_pressed(FIRE_KEYS) || *cooldown > 0.0 || weapon.is_some_and(|w| w.ammo > 0) {
         return;
     }
     *cooldown = COOLDOWN;

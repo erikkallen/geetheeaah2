@@ -46,7 +46,7 @@
       "damage": 150,
       "shots_per_second": 1,
       "spread": 0,
-      "range": 2.5,
+      "range": 4,
       "ammo": 4,
       "projectile": { "sprite": "grenade", "size": 0.12, "speed": 4, "thrown": true, "fuse": 2, "radius": 1.2 }
     },
@@ -56,7 +56,7 @@
       "damage": 25,
       "shots_per_second": 1,
       "spread": 0,
-      "range": 2.5,
+      "range": 4,
       "ammo": 4,
       "projectile": { "sprite": "molotov", "size": 0.16, "speed": 4, "thrown": true, "radius": 0.7, "burn": 7 }
     }
