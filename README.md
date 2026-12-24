@@ -43,10 +43,12 @@ F5 switches between the map you're editing and playing it.
 - **Road blocks** from three stars, ahead of you while you drive: striped barriers across the road,
   with police cars and officers behind them. Smashing through costs a good part of your speed (a
   motorbike most of it, a truck the least); or slow down and go round over the sidewalk.
-- **Missions:** Jake, Lola and Ramona each ring their own phone, with an arrow in their colour. Ramona's
+- **Missions:** Jake, Lola, Ramona and Vince each ring their own phone, with an arrow in their colour. Ramona's
   are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
   come too close or when they hear a shot. Jobs get harder as you go: a stolen car goes to
-  a garage across town, dents cost money, and owners call the police. Missions are Lua scripts
+  a garage across town, dents cost money, and owners call the police. Vince plans
+  bank heists: pick up the crew, wait at the wheel while they rob the bank, and get away from three
+  stars and road blocks. Missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
   Stop beside someone who needs a lift and they walk over and get in.
 - **Big weapons:** a missile launcher, grenades that bounce before they go off, and petrol bombs

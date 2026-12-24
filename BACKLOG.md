@@ -11,12 +11,12 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/bank-heist`: **bank heists** as missions: pick up the crew (they get in), drive to the bank, they rob it and come back with the money, then 3 stars at once and road blocks; lose the police and drop everyone off. The bank: door at (26, 33), kerb (25.2, 1, 33.5), bays at (25.2, 32.5) and (25.2, 34.5), vault room (27, 33); it has no sign yet.
 - `feat/church-saving` (ready, waiting for the user's playtest; session "3D sprites for top-down game"): **save at a church**: step on the `church` mat to save, but not during a mission or a side job; "continue" on the title screen; `src/save.rs`. Not merged until the user has played it and says so.
 - `feat/new-york` (ready, waiting for the user's playtest; same session, which owns `tools/gen_map.py`): **New York**, a new area reached by ferry: downtown in the 80s, run-down and gloomy (`assets/newyork.ron`, `tools/newyork.py`). Not merged until the user has played it and says so. When it merges after `feat/swimming`: the water code must skip `common::Ferried` (people on the ferry aren't in the water).
 
 ## Done
 
+- `feat/bank-heist`: Vince's chain (blue phone by the marina): a stick-up at the video store, then the bank with a crew of three ($2,000 per bag); `walk_to`, `let_out(towards)`, `carry`, `set_look`, `position`, `crashes`, `road_block`, `alarm`, `spawn_object` for scripts.
 - `feat/swimming`: swimming within 3 cells of land, a shark in the deep, cars sink in 3 s with time to get out (`src/water.rs`, numbers in `water.json`). You can swim to every island beside its bridge, not across the open channels. No swim, splash or shark sounds yet.
 - `feat/roadblocks`: road blocks from 3 stars, 12 to 18 road cells ahead (`src/roadblocks.rs`, numbers in `roadblocks.json`); from 4 stars more often and two at once. A mission gets one soon with `RoadBlocks::wait = 0`. AI traffic waits at one until it goes (60 s at most).
 - `feat/harder-missions`: a stolen car goes to a garage at least 24 road cells away (`FAR_GARAGE` in `kerbs.rs`); stars, longer routes, tighter timers (`mission_timers.json`, checked against the map) and higher pay for Jake and Lola; `wanted(level)`, `road_cells` along several places. Hardest: `lola_4` (a slow truck with 2 stars; `wanted(1)` if it's too much).
@@ -103,6 +103,9 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- The bank's sign only stands there during the heist. For good: `obj(25.6, 34.0, "bank_sign", 0.8, angle=0.0, lift=0.32, radius=0.03, trunk=0.02)` in `gen_map.py` (New York's session owns it now) and drop `spawn_object("bank_sign", ...)` from `vince_2_bank.luau`.
+- `each_island_has_its_parts` is at 948 M of the 950 M a test may take.
+- No sounds for swimming, splashes and the shark.
 - Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
 - `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).
