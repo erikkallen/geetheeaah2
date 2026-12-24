@@ -9,13 +9,14 @@ use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 pub struct NewYorkPlugin;
 
 impl Plugin for NewYorkPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Play), make_street_life).add_systems(Update, (steam, fires, signals).in_set(Stage::Effects));
+        app.init_resource::<Signals>().add_systems(OnEnter(AppState::Play), (make_street_life, find_signals)).add_systems(Update, (steam, fires, signals).in_set(Stage::Effects));
     }
 }
 
@@ -168,8 +169,7 @@ struct Signal {
     light: usize,
     /// It is for the traffic going north and south.
     north_south: bool,
-    /// Where in the round its junction started, seconds.
-    offset: f32,
+    junction: IVec3,
 }
 
 const LAMPS: [Color; 3] = [Color::srgb(1.0, 0.1, 0.06), Color::srgb(1.0, 0.72, 0.1), Color::srgb(0.1, 1.0, 0.4)];
@@ -180,19 +180,54 @@ const CLEAR: f32 = 1.0;
 /// How bright, by day and by night (lumens).
 const SIGNAL_LUMENS: [f32; 2] = [60000.0, 16000.0];
 
-/// Which of `LAMPS` is lit, `t` seconds into the rounds.
-fn lamp_at(t: f32, north_south: bool) -> usize {
+/// The junctions with traffic lights, by road cell, and where in the round each starts (seconds).
+/// The lamps here and the drivers (traffic.rs) go by it.
+#[derive(Resource, Default)]
+pub struct Signals(HashMap<IVec3, f32>);
+
+impl Signals {
+    #[cfg(test)]
+    pub fn at(cell: IVec3, offset: f32) -> Signals {
+        Signals([(cell, offset)].into_iter().collect())
+    }
+
+    /// The lamp for traffic going north and south (or east and west) at junction `cell`, `now`
+    /// seconds into the game; `None`: no lights there.
+    pub fn lamp(&self, cell: IVec3, north_south: bool, now: f32) -> Option<Lamp> {
+        self.0.get(&cell).map(|offset| lamp_at(now + offset, north_south))
+    }
+}
+
+/// The road cell a traffic light at `p` (on the corner of a junction) belongs to.
+fn junction(p: Vec3) -> IVec3 {
+    p.floor().as_ivec3() - IVec3::Y
+}
+
+fn find_signals(map: Res<MapRes>, mut signals: ResMut<Signals>) {
+    // neighbours don't change all at once
+    let lights = map.map.objects.iter().filter(|o| o.sprite == "traffic_light").map(|o| junction(Vec3::from(o.pos)));
+    signals.0 = lights.map(|c| (c, (c.x * 5 + c.z * 3).rem_euclid(22) as f32)).collect();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lamp {
+    Red,
+    Yellow,
+    Green,
+}
+
+/// Which lamp is lit, `t` seconds into the rounds.
+fn lamp_at(t: f32, north_south: bool) -> Lamp {
     let half = GREEN + YELLOW + CLEAR;
     match (t + if north_south { 0.0 } else { half }).rem_euclid(2.0 * half) {
-        t if t < GREEN => 2,
-        t if t < GREEN + YELLOW => 1,
-        _ => 0,
+        t if t < GREEN => Lamp::Green,
+        t if t < GREEN + YELLOW => Lamp::Yellow,
+        _ => Lamp::Red,
     }
 }
 
 /// The traffic lights near the player: each shines on the street its arm hangs over, and on the
 /// one behind its post, so two on opposite corners light all four sides of a junction.
-// ponytail: only light, traffic doesn't stop for it (it takes junctions in turn: traffic.rs)
 #[allow(clippy::too_many_arguments)]
 fn signals(
     mut commands: Commands,
@@ -202,6 +237,7 @@ fn signals(
     driving: Res<Driving>,
     cars: Query<&Car>,
     life: Res<StreetLife>,
+    all: Res<Signals>,
     night: Option<Res<LightsOn>>,
     mut lamps: Query<(Entity, &Signal, &mut SpotLight, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -215,7 +251,7 @@ fn signals(
             continue;
         }
         there.push(s.light);
-        let lamp = lamp_at(time.elapsed_secs() + s.offset, s.north_south);
+        let Some(lamp) = all.lamp(s.junction, s.north_south, time.elapsed_secs()).map(|l| l as usize) else { continue };
         if look.0 != life.lit[lamp] {
             look.0 = life.lit[lamp].clone();
             light.color = LAMPS[lamp];
@@ -232,15 +268,15 @@ fn signals(
         let px = o.size[0] / 128.0;
         // the box: tools/textures/newyork.py, its heights in shapes.rs
         let centre = p + arm * 46.0 * px + Vec3::Y * 0.6;
-        let offset = (p.x.floor() * 5.0 + p.z.floor() * 3.0).rem_euclid(22.0);
+        let junction = junction(p);
         for (face, edge, target) in [(left, 24.0, left * 0.6 + arm * 0.32), (-arm, 18.0, arm * -0.7 - left * 0.43)] {
             let north_south = face.z.abs() > face.x.abs();
-            let lamp = lamp_at(time.elapsed_secs() + offset, north_south);
+            let Some(lamp) = all.lamp(junction, north_south, time.elapsed_secs()).map(|l| l as usize) else { continue };
             let from = centre + face * (edge * px + 0.012);
             let light = SpotLight { color: LAMPS[lamp], intensity: lumens, range: 2.2, inner_angle: 0.1, outer_angle: 0.55, ..default() };
             commands.spawn((
                 InPlay,
-                Signal { light: i, north_south, offset },
+                Signal { light: i, north_south, junction },
                 light,
                 Transform::from_translation(from).looking_at(centre + target - Vec3::Y * 0.6, Vec3::Y),
                 Mesh3d(life.lamp.clone()),
@@ -257,11 +293,11 @@ mod tests {
 
     #[test]
     fn traffic_lights_take_turns() {
-        let round: Vec<[usize; 2]> = (0..44).map(|i| i as f32 / 2.0).map(|t| [lamp_at(t, true), lamp_at(t, false)]).collect();
-        assert!(round.iter().all(|l| l.contains(&0)), "one way is always red: {round:?}");
+        let round: Vec<[Lamp; 2]> = (0..44).map(|i| i as f32 / 2.0).map(|t| [lamp_at(t, true), lamp_at(t, false)]).collect();
+        assert!(round.iter().all(|l| l.contains(&Lamp::Red)), "one way is always red: {round:?}");
         for way in [0, 1] {
             let secs = |lamp| round.iter().filter(|l| l[way] == lamp).count() as f32 / 2.0;
-            assert_eq!([secs(2), secs(1), secs(0)], [GREEN, YELLOW, GREEN + YELLOW + 2.0 * CLEAR]);
+            assert_eq!([secs(Lamp::Green), secs(Lamp::Yellow), secs(Lamp::Red)], [GREEN, YELLOW, GREEN + YELLOW + 2.0 * CLEAR]);
         }
     }
 }

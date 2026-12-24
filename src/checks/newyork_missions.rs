@@ -770,6 +770,7 @@ fn in_the_real_streets() {
             crate::taxis::TaxisPlugin,
             crate::ambulance::AmbulancePlugin,
             crate::sim_area::SimAreaPlugin,
+            crate::newyork::NewYorkPlugin,
         ));
     });
     for seed in 1..=6 {
@@ -831,4 +832,46 @@ fn in_the_real_streets() {
             }
         }
     }
+}
+
+/// Traffic lights don't jam the streets: how fast traffic gets about in midtown with and without
+/// them, and how long the longest wait is. By hand:
+/// `cargo test lights_dont_jam -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a while"]
+fn lights_dont_jam() {
+    let run = |lights: bool| {
+        let mut game = Game::build(NEW_YORK.clone(), SpawnSettings { police_patrols: false, ..default() }, |app| {
+            app.insert_resource(level()).add_plugins((crate::sim_area::SimAreaPlugin, crate::newyork::NewYorkPlugin));
+        });
+        if !lights {
+            game.world().insert_resource(crate::newyork::Signals::default());
+        }
+        game.place(Vec3::new(13.0, 1.0, 22.5));
+        let (mut sum, mut n, mut still, mut longest) = (0.0, 0, HashMap::<Entity, f32>::new(), 0.0f32);
+        for frame in 0..60 * 150 {
+            game.frame();
+            if frame < 60 * 20 {
+                continue;
+            }
+            for e in game.all::<CarAi>() {
+                if game.has::<crate::sim_area::Frozen>(e) {
+                    still.remove(&e);
+                    continue;
+                }
+                let v = game.get::<Car>(e).vel.length();
+                (sum, n) = (sum + v, n + 1);
+                let s = still.entry(e).or_default();
+                *s = if v < 0.1 { *s + DT } else { 0.0 };
+                longest = longest.max(*s);
+            }
+        }
+        (sum / n as f32, n / (60 * 130), longest)
+    };
+    let (with, without) = std::thread::scope(|s| {
+        let a = s.spawn(|| run(true));
+        (a.join().unwrap(), run(false))
+    });
+    println!("(mean speed, cars, longest wait in s) with lights {with:?}, without {without:?}");
+    assert!(with.0 > without.0 * 0.5 && with.2 < 60.0);
 }

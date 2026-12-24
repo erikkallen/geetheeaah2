@@ -19,6 +19,7 @@ use crate::grid::Grid;
 use crate::levels::Level;
 use crate::map::{Dir, Map};
 use crate::schedule::Stage;
+use crate::newyork::{Lamp, Signals};
 use crate::sim_area::{Frozen, SimArea};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -224,6 +225,9 @@ const LANE_CLEAR: f32 = 0.08;
 const MIN_GAP: f32 = 0.15;
 /// Claim a junction when it is this far beyond the stopping distance.
 const CLAIM_AHEAD: f32 = 0.6;
+/// At a red light the driver aims to stop the nose this far before the junction's cell; it rolls
+/// on about 0.2, up to the crosswalk (0.33 to 0.72 from the cell).
+const STOP_LINE: f32 = 1.0;
 /// Waiting for a junction this long (whatever is in it is stuck there): go anyway.
 const JUNCTION_PATIENCE: f32 = 6.0;
 /// Throttle on but not moving (against a curb) for this long: back up for `BACK_UP_TIME`.
@@ -266,6 +270,8 @@ pub struct CarAi {
     pub dest: Option<Destination>,
     /// Free to drive out of the simulation area (no turning round at its edge, `choose`).
     pub leave_area: bool,
+    /// Doesn't stop for traffic lights: an ambulance on a call, someone getting away.
+    pub rush: bool,
     /// Its indicators (`turn_signal`); vehicles.rs puts them on the lamps.
     pub signal: Indicate,
 }
@@ -558,7 +564,7 @@ impl CarAi {
     /// For a car facing `heading`. It picks up the nearest lane on its first frame.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false, signal: Indicate::Off }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false, rush: false, signal: Indicate::Off }
     }
 
     /// Start a new route on the lane nearest to the car (in its cell or next to it) that goes
@@ -635,6 +641,13 @@ impl CarAi {
         Indicate::Off
     }
 
+    /// The next traffic light on its route: the junction, and whether it comes from north or south.
+    fn next_light(&self, signals: &Signals, now: f32) -> Option<(IVec3, Lamp)> {
+        let ways = std::iter::once(self.came).chain(self.route.iter().map(|r| r.1));
+        let mut ahead = self.route.iter().zip(ways).skip(1).filter(|((c, _), _)| !self.holds.contains(c));
+        ahead.find_map(|(&(c, _), way)| Some((c, signals.lamp(c, matches!(way, Dir::North | Dir::South), now)?)))
+    }
+
     /// The next junction ahead it doesn't hold yet.
     fn next_junction(&self, map: &Map) -> Option<IVec3> {
         self.route.iter().skip(1).map(|r| r.0).find(|&c| is_junction(map, c) && !self.holds.contains(&c))
@@ -680,6 +693,7 @@ fn traffic(
     frozen: Query<(), With<Frozen>>,
     area: Option<Res<SimArea>>,
     barriers: Query<(Entity, &crate::roadblocks::Barrier)>,
+    signals: Option<Res<Signals>>,
 ) {
     let area = area.as_deref();
     let map = &map.map;
@@ -778,8 +792,22 @@ fn traffic(
         let (steer, alpha) = pursue(&path, &near, &c);
         let (mut target, blocker) = traffic_ahead(&path, &near, &c, e, &obstacles, ai.passing.map(|p| p.0), path.speed_limit(near.s, cruise));
 
+        // a red light: stop at the line; yellow: unless it's too late for that
+        let light = signals.as_ref().filter(|_| !ai.rush).and_then(|s| ai.next_light(s, time.elapsed_secs())).filter(|l| l.1 != Lamp::Green);
+        let mut stop_at = None;
+        if let Some((cell, lamp)) = light
+            && let Some(i) = (0..path.pts.len()).find(|&i| path.s[i] >= near.s && in_cell(path.pts[i], cell))
+        {
+            let line = path.s[i] - near.s - c.half.x - STOP_LINE;
+            // over the line already: go on, don't stand on the crosswalk
+            if line > if lamp == Lamp::Yellow { speed * speed / (2.0 * DECEL) - 0.05 } else { -0.25 } {
+                target = target.min(follow_speed(line + MIN_GAP, 0.0));
+                stop_at = Some(cell);
+            }
+        }
+
         // the next junction: claim it in good time, or wait before it while it's busy
-        if let Some(cell) = ai.next_junction(map)
+        if let Some(cell) = ai.next_junction(map).filter(|&c| stop_at != Some(c))
             && let Some(i) = (0..path.pts.len()).find(|&i| path.s[i] >= near.s && in_cell(path.pts[i], cell))
         {
             let dist = path.s[i] - near.s;
@@ -812,7 +840,8 @@ fn traffic(
 
         // stopped behind something standing still: pass it before long (a road block: wait)
         let behind = blocker.filter(|&(o, v)| !barriers.contains(o.entity) && v < 0.05 && o.vel.length() < 0.1 && moving < 0.1).map(|(o, _)| o);
-        ai.blocked = if behind.is_some() { ai.blocked + dt } else { 0.0 };
+        // (a queue at a red light moves on by itself)
+        ai.blocked = if behind.is_some() && light.is_none() { ai.blocked + dt } else { 0.0 };
         if let Some(o) = behind
             && ai.blocked > if o.traffic { PASS_TRAFFIC_AFTER } else { PASS_AFTER }
         {
@@ -1145,6 +1174,36 @@ mod tests {
     /// The way a car faces, to the nearest of the four.
     fn facing(heading: f32) -> Dir {
         Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize]
+    }
+
+    #[test]
+    fn traffic_stops_for_a_red_light() {
+        // a crossing at (6, 6): red from the south for 5 more seconds, green from the west
+        let roads: Vec<(i32, i32)> = (1..=11).flat_map(|a| [(a, 6), (6, a)]).collect();
+        let mut app = headless(13, &roads);
+        let cross = IVec3::new(6, 0, 6);
+        app.insert_resource(Signals::at(cross, 17.0));
+        let start = |c: (i32, i32), d: Dir| centre(IVec3::new(c.0, 0, c.1)) + right(heading_of(d)) * LANE;
+        let (n, e) = (start((6, 9), Dir::North), start((3, 6), Dir::East));
+        let waits = [ai_car(&mut app, n.x, n.y, 0.0), ai_car(&mut app, n.x, n.y + 0.9, 0.0)];
+        let goes = ai_car(&mut app, e.x, e.y, FRAC_PI_2);
+        let z = |app: &App, e: Entity| app.world().get::<Car>(e).unwrap().pos.z;
+        let run = |app: &mut App, secs: f32| (0..(secs * FPS) as usize).for_each(|_| app.update());
+        run(&mut app, 3.0);
+        assert!(app.world().get::<Car>(goes).unwrap().pos.x > 6.0, "green: straight on");
+        run(&mut app, 1.5);
+        let nose = z(&app, waits[0]) - app.world().get::<Car>(waits[0]).unwrap().half.x - 7.0;
+        assert!((0.73..1.1).contains(&nose), "stops {nose} before the crossing");
+        assert!(z(&app, waits[1]) > z(&app, waits[0]) + 0.4, "the next one behind it");
+        run(&mut app, 4.0);
+        assert!(z(&app, waits[0]) < 7.0, "green now, still at {}", z(&app, waits[0]));
+        // in a hurry: right through
+        let now = app.world().resource::<Time>().elapsed_secs();
+        app.insert_resource(Signals::at(cross, 11.0 - now));
+        let rush = ai_car(&mut app, n.x, n.y, 0.0);
+        app.world_mut().get_mut::<CarAi>(rush).unwrap().rush = true;
+        run(&mut app, 5.0);
+        assert!(z(&app, rush) < 7.0, "an ambulance waits at {}", z(&app, rush));
     }
 
     #[test]

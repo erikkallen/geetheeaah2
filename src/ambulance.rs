@@ -176,7 +176,7 @@ fn send_off(ai: &mut CarAi, map: &Map, area: Option<&SimArea>, car: &Car) {
     let facing = Dir::ALL[((car.heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
     let out = area.and_then(|a| way_out(map, a, cell_of(car.pos), facing));
     ai.dest = out.map(|c| Destination::new(map, c, |x| x == c || area.is_none_or(|a| a.contains_cell(x.x, x.z))));
-    ai.leave_area = true;
+    (ai.leave_area, ai.rush) = (true, false);
 }
 
 /// The nearest road cell just out of the area reachable from `from` driving as traffic does:
@@ -237,7 +237,7 @@ fn dispatch(
     let idle = ambulances.iter_mut().filter(|a| a.2.job == Job::Idle).filter_map(|a| Some((dest.distance(cell_of(a.1.pos))?, a))).min_by_key(|x| x.0);
     if let Some((_, (_, _, mut amb, mut ai))) = idle {
         amb.job = Job::Fetch(body);
-        (ai.dest, ai.leave_area) = (Some(dest), true);
+        (ai.dest, ai.leave_area, ai.rush) = (Some(dest), true, true);
         return;
     }
     let Some(area) = area else { return };
@@ -310,7 +310,7 @@ fn ambulances(
                             continue;
                         }
                     }
-                    ai.leave_area = true;
+                    (ai.leave_area, ai.rush) = (true, true);
                 }
                 if car.vel.length() < STOPPED && car.pos.xz().distance(b.pos.xz()) < defs.reach {
                     for (other, p, _) in &bodies {

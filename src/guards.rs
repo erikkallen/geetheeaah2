@@ -225,7 +225,7 @@ fn stand_down(mut commands: Commands, missions: Option<Res<Missions>>, prey: Pre
         if over && !g.off {
             (g.off, g.alert) = (true, 0.0);
             if let Some(mut ai) = aboard.and_then(|a| ais.get_mut(a.0).ok()) {
-                (ai.dest, ai.leave_area) = (None, false);
+                (ai.dest, ai.leave_area, ai.rush) = (None, false, false);
             }
         }
         if g.off && p.is_none_or(|p| p.pos.xz().distance(prey.at().xz()) > n.near + 2.0) {
@@ -396,7 +396,7 @@ fn flee(
                 let roads = kerbs::road_distances(map, kerbs::road_cell(c.pos));
                 let far = roads.into_iter().max_by_key(|(c, cells)| (*cells, c.x, c.z)).map_or(kerbs::road_cell(c.pos), |f| f.0);
                 let mut ai = CarAi::new(c.pos, c.heading);
-                (ai.dest, ai.leave_area) = (Some(Destination::new(map, far, |_| true)), true);
+                (ai.dest, ai.leave_area, ai.rush) = (Some(Destination::new(map, far, |_| true)), true, true);
                 commands.entity(car).insert((ai, Driver));
                 commands.entity(e).remove::<(Pedestrian, Walk, Panic)>().insert((Aboard(car), Visibility::Hidden));
                 continue;
