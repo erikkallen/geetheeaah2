@@ -54,7 +54,11 @@ fn drive_to_target(game: &mut Game, car: Entity) -> Vec3 {
 
 /// Runs until the objective starts with `text`, within `s` seconds.
 fn wait_for(game: &mut Game, text: &str, s: f32) {
-    assert!(game.until(s, |g| objective(g).starts_with(text)), "no {text:?}: {}", objective(game));
+    // a quarter of a second a frame: nothing here needs smaller steps
+    let step = |game: &mut Game, s: f32| *game.res_mut::<TimeUpdateStrategy>() = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(s));
+    step(game, 0.25);
+    assert!(game.until(s * DT / 0.25, |g| objective(g).starts_with(text)), "no {text:?}: {}", objective(game));
+    step(game, DT);
 }
 
 fn no_police(game: &mut Game) {

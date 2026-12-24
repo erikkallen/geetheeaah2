@@ -226,7 +226,7 @@ timer(clock.base + clock.per_cell * road_cells(player_pos(), { club }))
 
 Corners included, a decent driver averages about 0.7 of a vehicle's top speed: 1.2 cells/s in a car,
 1.9 in a sports car, 0.8 in a truck. Add about 3 s per stop, and give 1.15 to 1.6 times the total for
-the slowest vehicle meant for it. `cargo test each_island` checks that on the real map:
+the slowest vehicle meant for it. `cargo test map_data` checks that on the real map:
 
 | Mission | From, to | Road cells | Needed | Given |
 |---|---|---|---|---|
