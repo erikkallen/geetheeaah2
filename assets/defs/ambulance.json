@@ -25,7 +25,6 @@
     }
   },
   "ambulance": {
-    "sprite": "ambulance",
     "max": 2,
     "dispatch_after": 3.0,
     "retry": 5.0,

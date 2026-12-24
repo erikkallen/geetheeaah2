@@ -1,89 +1,21 @@
-//! New York: downtown in the 80s, across the sea to the north-east (tools/newyork.py). It has a map
-//! file of its own that joins the city's when the game starts, and is written apart again when the
-//! editor saves. The ferry goes there (ferry.rs). The closer you get, the greyer the sky; manholes
-//! steam and barrels burn.
+//! New York's street life: manholes steam and barrels burn, wherever a map has them (the level
+//! itself: levels.rs; its map: tools/newyork.py).
 
 use crate::AppState;
 use crate::common::{Car, Driving, InPlay, Player, focus};
 use crate::car_lights::LightsOn;
 use crate::editor::MapRes;
-use crate::map::Map;
 use crate::schedule::Stage;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
-pub const FILE: &str = "assets/newyork.ron";
-/// Everything east and north of this (x, z) belongs to New York's file.
-const CORNER: Vec2 = Vec2::new(76.0, -24.0);
-/// The land, west and south edge; and how far from it the sky starts to turn grey (cells).
-const LAND: Vec2 = Vec2::new(91.0, -31.0);
-const FADE: f32 = 28.0;
-
-/// Whether (x, z) is in New York (or in the water round it).
-pub fn there(x: f32, z: f32) -> bool {
-    x >= CORNER.x && z < CORNER.y
-}
-
-/// Adds New York to the city's map.
-pub fn join(city: &mut Map) {
-    match Map::load(FILE) {
-        Ok(ny) => {
-            city.blocks.extend(ny.blocks);
-            city.cars.extend(ny.cars);
-            city.objects.extend(ny.objects);
-            city.parking.extend(ny.parking);
-        }
-        Err(e) => error!("{FILE}: {e}"),
-    }
-}
-
-/// The city without New York, and New York.
-fn split(map: &Map) -> (Map, Map) {
-    let (mut city, mut ny) = (map.clone(), map.clone());
-    for (m, side) in [(&mut city, false), (&mut ny, true)] {
-        m.blocks.retain(|k, _| there(k[0] as f32, k[2] as f32) == side);
-        m.cars.retain(|c| there(c.pos[0], c.pos[2]) == side);
-        m.objects.retain(|o| there(o.pos[0], o.pos[2]) == side);
-        m.parking.retain(|b| there(b.pos[0], b.pos[2]) == side);
-    }
-    (city, ny)
-}
-
-/// Saves the joined map: the city to `file`, New York to its own.
-pub fn save(map: &Map, file: &str) -> Result<(), String> {
-    let (city, ny) = split(map);
-    if !ny.blocks.is_empty() {
-        ny.save(FILE)?;
-    }
-    city.save(file)
-}
-
-/// How grey it is where the player is: 0 in the sun, 1 in New York (daynight.rs).
-#[derive(Resource, Default)]
-pub struct Gloom(pub f32);
-
-fn gloom_at(p: Vec2) -> f32 {
-    let off = Vec2::new((LAND.x - p.x).max(0.0), (p.y - LAND.y).max(0.0)).length();
-    1.0 - (off / FADE).min(1.0)
-}
-
 pub struct NewYorkPlugin;
 
 impl Plugin for NewYorkPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Gloom>()
-            .add_systems(OnEnter(AppState::Play), make_street_life)
-            .add_systems(OnExit(AppState::Play), |mut g: ResMut<Gloom>| g.0 = 0.0)
-            .add_systems(Update, (gloom, steam, fires).in_set(Stage::Effects));
-    }
-}
-
-fn gloom(player: Single<&Player>, driving: Res<Driving>, cars: Query<&Car>, mut gloom: ResMut<Gloom>) {
-    let now = gloom_at(focus(&player, &driving, &cars).xz());
-    if gloom.0 != now {
-        gloom.0 = now;
+        app.add_systems(OnEnter(AppState::Play), make_street_life).add_systems(Update, (steam, fires).in_set(Stage::Effects));
     }
 }
 

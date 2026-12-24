@@ -49,6 +49,8 @@ impl Plugin for CorePlugin {
                 .chain()
                 .run_if(in_state(AppState::Play)),
         )
+        // the city; LevelsPlugin puts in the one the game starts in
+        .init_resource::<crate::levels::Level>()
         .init_resource::<Driving>()
         .init_resource::<Rng>()
         .init_resource::<Wanted>()

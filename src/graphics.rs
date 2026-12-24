@@ -44,10 +44,11 @@ impl Swap {
 
 /// Asset path of the 8-bit counterpart of an image, if it has one.
 pub fn eight_bit_path(path: &str) -> Option<String> {
-    match path {
-        "tiles.png" => Some("tiles_8bit.png".into()),
-        _ => path.strip_prefix("textures/").map(|rest| format!("textures_8bit/{rest}")),
+    // each level's atlas: tiles.png, tiles_newyork.png
+    if let Some(atlas) = path.strip_suffix(".png").filter(|p| p.starts_with("tiles") && !p.ends_with("_8bit")) {
+        return Some(format!("{atlas}_8bit.png"));
     }
+    path.strip_prefix("textures/").map(|rest| format!("textures_8bit/{rest}"))
 }
 
 fn toggle(keys: Res<ButtonInput<KeyCode>>, mut graphics: ResMut<Graphics>) {
@@ -130,6 +131,8 @@ mod tests {
     fn counterparts() {
         assert_eq!(eight_bit_path("textures/car_red.png").as_deref(), Some("textures_8bit/car_red.png"));
         assert_eq!(eight_bit_path("tiles.png").as_deref(), Some("tiles_8bit.png"));
+        assert_eq!(eight_bit_path("tiles_newyork.png").as_deref(), Some("tiles_newyork_8bit.png"));
+        assert_eq!(eight_bit_path("tiles_newyork_8bit.png"), None);
         assert_eq!(eight_bit_path("textures_8bit/car_red.png"), None);
         assert_eq!(eight_bit_path("maps/x.png"), None);
     }

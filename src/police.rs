@@ -39,6 +39,7 @@ use crate::damage::Wreck;
 use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::events::{Busted, Crime, CrimeKind, Damage, Died, ShotFired};
+use crate::levels::Level;
 use crate::map::{CarSpawn, Map, Surface, raycast};
 use crate::pedestrians::{Down, Panic};
 use crate::roadblocks::{BlockCar, RoadBlocks, StandBy};
@@ -158,7 +159,7 @@ impl Plugin for PolicePlugin {
         let investigate: Investigate = crate::defs::settings(crate::defs::DEFS_DIR, "police.json", "investigate").unwrap_or_else(|e| panic!("{e}"));
         app.init_resource::<Heat>()
             .insert_resource(investigate)
-            .add_systems(Startup, load_looks)
+                        .add_systems(OnEnter(AppState::Play), load_looks)
             .add_systems(OnEnter(AppState::Play), |mut wanted: ResMut<Wanted>, mut heat: ResMut<Heat>| {
                 wanted.level = 0;
                 *heat = Heat::default();
@@ -265,7 +266,7 @@ pub fn station(map: &Map, near: Vec3) -> Option<(Vec3, Vec3)> {
     stations(map).min_by(|a, b| a.0.distance_squared(near).total_cmp(&b.0.distance_squared(near)))
 }
 
-/// Every station: the city's and New York's.
+/// Every station.
 fn stations(map: &Map) -> impl Iterator<Item = (Vec3, Vec3)> {
     let desks = map.objects.iter().filter(|o| o.sprite == STATION_SIGN).map(|o| Vec3::from(o.pos));
     desks.filter_map(|desk| Some((desk, map.way_out(desk)?)))
@@ -292,7 +293,7 @@ fn staff_desk(mut commands: Commands, map: Res<MapRes>, looks: Res<OfficerLooks>
     }
 }
 
-/// Officer sprites and the tracer of their shots, made once.
+/// The level's officer sprites and the tracer of their shots, made when play starts.
 #[derive(Resource)]
 struct OfficerLooks {
     frames: [Handle<Mesh>; 4],
@@ -308,9 +309,9 @@ struct OfficerLooks {
 #[derive(Component)]
 struct Tracer(f32);
 
-fn load_looks(mut commands: Commands, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let mut look = |name: &str| materials.add(sprite::material(assets.load(format!("textures/{name}.png"))));
-    let (walk, down, dead) = (look("officer_walk"), look("officer_down"), look("officer_dead"));
+fn load_looks(mut commands: Commands, level: Res<Level>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let mut look = |kind: &str| materials.add(sprite::material(assets.load(format!("textures/{}_{kind}.png", level.officer))));
+    let (walk, down, dead) = (look("walk"), look("down"), look("dead"));
     let tracer = materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..sprite::material(assets.load("textures/tracer.png")) });
     commands.insert_resource(OfficerLooks {
         frames: walk_frames(&mut meshes, shapes::BODY_HALF),
@@ -580,7 +581,7 @@ fn dispatch(
     mut commands: Commands,
     time: Res<Time>,
     map: Res<MapRes>,
-    defs: Res<Defs>,
+    (defs, level): (Res<Defs>, Res<Level>),
     wanted: Res<Wanted>,
     settings: Res<crate::common::SpawnSettings>,
     // (a pair: a system takes at most 16 parameters)
@@ -662,7 +663,7 @@ fn dispatch(
         return;
     }
     heat.spawn_in = SPAWN_EVERY;
-    let def = &defs.vehicles["police"];
+    let def = defs.vehicle(&level.police_car);
     // (and not from beyond a road block: they would drive through it before you get there)
     let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0) && blocks.as_ref().is_none_or(|b| b.this_side(s.xz(), at));
     // from the road in front of the police station, while it's simulated and near enough to stay
@@ -688,7 +689,7 @@ fn dispatch(
     let exits = map.map.exits(IVec3::new(pos.x.floor() as i32, pos.y.round() as i32 - 1, pos.z.floor() as i32));
     let patrol = wanted.level == 0 && !exits.is_empty();
     let heading = if patrol { exits[rng.pick(exits.len())] as usize as f32 * FRAC_PI_2 } else { heading_of(known - pos.xz()) };
-    let spawn = CarSpawn { pos: pos.into(), angle: heading, sprite: def.sprites[0].clone(), parked: !patrol, driver: true };
+    let spawn = CarSpawn { pos: pos.into(), angle: heading, sprite: level.police_car.clone(), parked: !patrol, driver: true };
     let car = crate::vehicles::spawn_car(&mut commands, spawn);
     commands.entity(car).insert(Police::default());
 }
@@ -701,8 +702,8 @@ fn chase(
     time: Res<Time>,
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
-    // routes to road cells, by goal; and the player's road cell with seconds until it's updated
-    mut routes: Local<HashMap<IVec3, HashMap<IVec3, u32>>>,
+    // routes to road cells, by goal, on this generation of the map; and the player's road cell with seconds until it's updated
+    (mut routes, mut generation): (Local<HashMap<IVec3, HashMap<IVec3, u32>>>, Local<u64>),
     mut player_road: Local<(Option<IVec3>, f32)>,
     wanted: Res<Wanted>,
     heat: Res<Heat>,
@@ -712,16 +713,17 @@ fn chase(
     mut police: Query<(&mut Car, &mut Police), (Without<Wreck>, Without<Sinking>, Without<CarAi>)>,
 ) {
     let dt = time.delta_secs();
+    // routes kept until 16 goals pile up, or the map is another
+    if routes.len() > 16 || *generation != map.generation {
+        *generation = map.generation;
+        routes.clear();
+    }
     let map = &map.map;
     let on_foot = driving.0.is_none();
     let target3 = driving.0.and_then(|e| others.get(e).ok()).map_or(player.pos, |c| c.pos);
     player_road.1 -= dt;
     if player_road.1 <= 0.0 && heat.seen && !police.is_empty() {
         *player_road = (nearest_road(map, target3), ROUTE_EVERY);
-    }
-    // ponytail: routes kept until 16 goals pile up; the map doesn't change in play
-    if routes.len() > 16 {
-        routes.clear();
     }
     for (mut c, mut p) in &mut police {
         let scene = heat.scene.filter(|_| p.investigating).map(|s| (s.0, Vec2::ZERO));

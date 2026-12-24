@@ -40,7 +40,6 @@ impl Plugin for AmbulancePlugin {
 /// The "ambulance" section of assets/defs/ambulance.json (its own section: defs.rs skips it).
 #[derive(Resource, Deserialize, Clone, Debug)]
 pub struct AmbulanceDefs {
-    pub sprite: String,
     /// Ambulances on a job at once.
     pub max: usize,
     /// Seconds a body lies before one is sent; seconds before trying again for one none could reach.
@@ -208,7 +207,7 @@ fn cell_of(pos: Vec3) -> IVec3 {
 #[allow(clippy::too_many_arguments)]
 fn dispatch(
     mut commands: Commands,
-    defs: Res<AmbulanceDefs>,
+    (defs, level): (Res<AmbulanceDefs>, Res<crate::levels::Level>),
     map: Res<MapRes>,
     area: Option<Res<SimArea>>,
     player: Single<&Player>,
@@ -249,7 +248,7 @@ fn dispatch(
         corpse.next_try = corpse.age; // the way in is blocked: next frame
         return;
     }
-    let e = spawn_ambulance(&mut commands, &defs.sprite, Vec3::new(p.x, start.y as f32 + 1.0, p.y), heading);
+    let e = spawn_ambulance(&mut commands, &level.ambulance, Vec3::new(p.x, start.y as f32 + 1.0, p.y), heading);
     commands.entity(e).insert(Ambulance { job: Job::Fetch(body) });
 }
 

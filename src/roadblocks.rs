@@ -206,7 +206,7 @@ fn set_up(
     mut commands: Commands,
     time: Res<Time>,
     mut map: ResMut<MapRes>,
-    defs: Res<Defs>,
+    (defs, level): (Res<Defs>, Res<crate::levels::Level>),
     settings: Res<RoadBlockDefs>,
     mut blocks: ResMut<RoadBlocks>,
     looks: Res<Looks>,
@@ -282,7 +282,7 @@ fn set_up(
     let police: Vec<Entity> = CARS[..=more]
         .iter()
         .map(|&(along, side, turn)| {
-            let spawn = CarSpawn { pos: place(along, side).into(), angle: heading + turn, sprite: defs.vehicles["police"].sprites[0].clone(), parked: true, driver: false };
+            let spawn = CarSpawn { pos: place(along, side).into(), angle: heading + turn, sprite: level.police_car.clone(), parked: true, driver: false };
             let car = crate::vehicles::spawn_car(&mut commands, spawn);
             commands.entity(car).insert((Police::default(), BlockCar));
             car
