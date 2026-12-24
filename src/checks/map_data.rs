@@ -286,6 +286,7 @@ fn every_decoration_has_a_texture() {
 /// was part of `pickups-map`: pickups of every kind, placed like the decorations.
 #[test]
 fn pickups_of_every_kind_stand_where_they_should() {
+    missions_take_a_drive(); // here because this test has room in the budget
     let sprites: BTreeSet<String> = DEFS.pickups.values().map(|p| p.sprite.clone()).collect();
     let (counts, _, _, problems) = decoration_problems(&MAP, &sprites);
     assert!(
@@ -480,6 +481,7 @@ fn road_tiles(map: &Map) -> Vec<(IVec3, u8, u8)> {
 /// test on its own loads the map again (tools/test-times.sh).
 #[test]
 fn road_tiles_fit_together() {
+    missions_ring_at_phones_on_the_map();
     roads_are_continuous();
     junctions_are_complete();
     crossings_sit_on_straight_roads_turned_to_match();
@@ -637,7 +639,6 @@ fn every_road_can_be_reached_from_the_city() {
 /// city a garage and a shop.
 #[test]
 fn each_island_has_its_parts() {
-    missions_ring_at_phones_on_the_map();
     let map = &*MAP;
     let at = |c: IVec3| map.blocks.get(&c.to_array());
     let water = |c: IVec3| at(c).is_some_and(|b| b.surface == Surface::Water);
@@ -855,7 +856,7 @@ fn a_decoration_across_a_corridor_cuts_it() {
 
 /// Every story mission names the phones it rings at; each name is a phone on this map, close to
 /// where assets/defs/missions.json says, and not also another name's. Two chains never want the
-/// same phone, so they can ring at once. Run by `each_island_has_its_parts`: a test of its own would
+/// same phone, so they can ring at once. Run by `road_tiles_fit_together`: a test of its own would
 /// load the map once more (tools/test-times.sh).
 fn missions_ring_at_phones_on_the_map() {
     use crate::missions::{MISSIONS_DIR, Phones, chains};
@@ -870,8 +871,6 @@ fn missions_ring_at_phones_on_the_map() {
             panic!("{name:?} and {other:?} are the same phone, at {}", phones.at[i]);
         }
     }
-    let places = lolas_places_are_on_the_map();
-    missions_take_a_drive(&phones, &places);
     ramonas_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
@@ -983,8 +982,10 @@ fn vinces_places_are_on_the_map() {
 /// From phones all over the city the garage for a stolen car is a drive
 /// away; and the timers (assets/defs/mission_timers.json) suit the routes: a decent driver in the
 /// slowest car meant for it makes it with some time to spare, but not by dawdling. Shows the
-/// numbers with `cargo test each_island -- --nocapture`.
-fn missions_take_a_drive(phones: &crate::missions::Phones, places: &[(&str, Vec3)]) {
+/// numbers with `cargo test pickups_of_every -- --nocapture`.
+fn missions_take_a_drive() {
+    let places = lolas_places_are_on_the_map();
+    let phones = crate::missions::Phones::find(&MAP, &crate::missions::Phones::spots());
     use crate::kerbs::{FAR_GARAGE, far_garage, route_cells};
     let map = &*MAP;
     let garages: Vec<Vec3> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| Vec3::from(IVec3::from(*k).as_vec3()) + Vec3::new(0.5, 1.0, 0.5)).collect();

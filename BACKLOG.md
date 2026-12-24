@@ -104,7 +104,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Known issues (small, for whoever passes by)
 
 - The bank's sign only stands there during the heist. For good: `obj(25.6, 34.0, "bank_sign", 0.8, angle=0.0, lift=0.32, radius=0.03, trunk=0.02)` in `gen_map.py` (New York's session owns it now) and drop `spawn_object("bank_sign", ...)` from `vince_2_bank.luau`.
-- `each_island_has_its_parts` is at 948 M of the 950 M a test may take.
 - No sounds for swimming, splashes and the shark.
 - Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
 - `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
