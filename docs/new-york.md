@@ -43,7 +43,9 @@ What New York names and isn't there yet is the city's; without its missions or i
 - Pickups, shops, the station, hospital, church, garages, parking bays: the same object names and surfaces as in the
   city, so the code that finds them works in both.
 
-## Who builds what
+## Who built what
+
+All of it is in `main`; the files are free for anyone again.
 
 | Branch | What | Owns |
 |---|---|---|
@@ -51,7 +53,7 @@ What New York names and isn't there yet is the city's; without its missions or i
 | `feat/ny-map` | the map and its ground, walls, roofs and street objects | `tools/newyork.py`, `tools/textures/newyork.py`, `assets/newyork.ron`, the atlas |
 | `feat/ny-cast` | cars, police and people | `tools/textures/ny_cars.py`, `ny_people.py`, `assets/defs/ny_vehicles.json` |
 | `feat/ny-weather` | rain, snow, light and sounds | `src/weather.rs`, `assets/defs/weather.json`, its sounds |
-| `feat/ny-missions` (once levels and map are in) | callers and story | `assets/missions/newyork/`, `assets/defs/newyork_missions.json` |
+| `feat/ny-missions` | callers and story | `assets/missions/newyork/`, `assets/defs/newyork_missions.json` |
 
 ## Places on the map
 

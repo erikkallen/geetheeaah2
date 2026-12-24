@@ -11,10 +11,9 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- **New York as level 2** (its own map, art, people, story and weather, loaded on its own): the plan and who builds what are in `docs/new-york.md`. Branches `feat/levels`, `feat/ny-map`, `feat/ny-cast`, `feat/ny-weather`; `feat/ny-missions` after the first two.
-
 ## Done
 
+- **New York as level 2** (`docs/new-york.md`): `feat/levels` (levels, travelling, saving per level), `feat/ny-map`, `feat/ny-cast` (cars, police, people), `feat/ny-weather` (rain, snow, sounds), `feat/ny-missions` (Moe, Odette and Quill, 10 missions; `rings_after`, `drive_to`, `remove` for scripts). `cargo test in_the_real_streets -- --ignored` drives the tail on the real map.
 - `feat/church-saving`: save on the mat in a church, not during a job, a mission or while wanted; "Load game" on the title screen (`src/save.rs`).
 - `feat/new-york`: New York by ferry, unlocked by Jake's fourth mission (`assets/newyork.ron`, `tools/newyork.py`, `src/newyork.rs`, `src/ferry.rs`; `FERRY=1` runs it without the mission).
 - `feat/bank-heist`: Vince's chain (blue phone by the marina): a stick-up at the video store, then the bank with a crew of three ($2,000 per bag); `walk_to`, `let_out(towards)`, `carry`, `set_look`, `position`, `crashes`, `road_block`, `alarm`, `spawn_object` for scripts.
@@ -104,6 +103,9 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Known issues (small, for whoever passes by)
 
+- An attacker on the el platform in `quill_2_witness` who is only knocked down may still slide along (seen in the code).
+- `new_york_is_all_there` costs about as much as one test may (950 M): put new checks on New York's map in another test.
+- The `weather` scenario takes 17 to 33 s, more than all of `tools/scenario.sh all` should.
 - The bank's sign only stands there during the heist. For good: `obj(25.6, 34.0, "bank_sign", 0.8, angle=0.0, lift=0.32, radius=0.03, trunk=0.02)` in `gen_map.py` (New York's session owns it now) and drop `spawn_object("bank_sign", ...)` from `vince_2_bank.luau`.
 - Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
 - `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
