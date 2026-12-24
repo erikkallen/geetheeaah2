@@ -55,6 +55,7 @@ mod traffic;
 mod vehicles;
 mod water;
 mod weapons;
+mod weather;
 mod world;
 
 use bevy::prelude::*;
@@ -153,7 +154,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, scenario::ScenarioPlugin));
+        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

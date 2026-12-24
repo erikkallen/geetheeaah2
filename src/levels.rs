@@ -45,8 +45,7 @@ pub struct Level {
     pub ambulance: String,
     /// The looks of the people on the street.
     pub people: Vec<String>,
-    /// What can fall from the sky ("rain", "snow").
-    #[allow(dead_code)] // for weather.rs
+    /// What can fall from the sky ("rain", "snow"), now and then (weather.rs).
     pub weather: Vec<String>,
     /// How grey the light is: 0 in the sun, 1 at its bleakest (daynight.rs).
     pub grey: f32,

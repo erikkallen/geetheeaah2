@@ -234,8 +234,8 @@ fn play(commands: &mut Commands, look: &Look, fps: f32, times: usize, at: Vec3) 
 /// The player, in the water.
 #[derive(Component, Default)]
 pub struct Swimming {
-    /// Distance swum: the stroke, and a ripple every so often.
-    swum: f32,
+    /// Distance swum: the stroke, and a ripple (and its sound) every so often.
+    pub swum: f32,
     /// Seconds in deep water; runs back in shallow water.
     pub deep: f32,
     /// Being eaten: seconds in.
@@ -244,7 +244,7 @@ pub struct Swimming {
 
 /// Distance per frame of the stroke, and per ripple left behind.
 const STROKE: f32 = 0.1;
-const RIPPLE_EVERY: f32 = 0.2;
+pub const RIPPLE_EVERY: f32 = 0.2;
 
 /// The movement keys in the water: slower than on foot, faster with the run key while there is
 /// stamina. Out of it as soon as there is ground underfoot.
@@ -375,7 +375,7 @@ fn sink(
 /// The shark's fin and the dark shape under it.
 #[derive(Component)]
 pub struct Shark {
-    at: Vec2,
+    pub at: Vec2,
     /// Round the swimmer, radians.
     angle: f32,
     /// 0 deep down, 1 at the surface.

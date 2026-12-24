@@ -775,6 +775,8 @@ fn in_the_real_streets() {
     for seed in 1..=6 {
         call(&mut game, "quill_1_tail", "East Side");
         game.res_mut::<crate::common::Rng>().0 = seed * 7919;
+        let grip = if seed % 2 == 0 { 0.75 } else { 1.0 }; // half of them in snow
+        game.world().insert_resource(crate::weather::Effects { grip, ..default() });
         let sedan = marked(&mut game)[0];
         let van = game.car("ny_van", Vec3::new(31.5, 1.0, 10.3), -std::f32::consts::FRAC_PI_2, true);
         game.drive(Some(van));
@@ -794,7 +796,7 @@ fn in_the_real_streets() {
                 (c.pos, c.vel) = (trail[trail.len() - 40], Vec2::ZERO);
             }
         }
-        println!("seed {seed}: Rourke is at the docks after {} s, {} cars about", frames / 60, game.all::<CarAi>().len());
+        println!("seed {seed}, grip {grip}: Rourke is at the docks after {} s, {} cars about", frames / 60, game.all::<CarAi>().len());
         assert!(frames < 60 * 240, "stuck at {}", game.get::<Car>(sedan).pos);
         game.res_mut::<Missions>().run = None;
     }

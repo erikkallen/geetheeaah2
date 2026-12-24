@@ -224,8 +224,11 @@ fn drive(
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     mut knocked: MessageWriter<Knocked>,
     player: Query<Entity, With<Player>>,
+    weather: Option<Res<crate::weather::Effects>>,
 ) {
     let dt = time.delta_secs();
+    // 1, or less on wet and snowy roads
+    let grip = weather.map_or(1.0, |w| w.grip);
     // where everyone was at the start of the frame, for car-to-car bumps
     let ram_speed = |d: Option<&crate::damage::VehicleDamage>| d.map_or(0.0, |d| d.def().police_ram_speed);
     let others: Vec<(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> =
@@ -258,7 +261,7 @@ fn drive(
         if throttle > 0.0 {
             speed += h.accel * throttle * dt;
         } else if throttle < 0.0 {
-            speed += if speed > 0.1 { h.brake } else { h.accel * 0.6 } * throttle * dt;
+            speed += if speed > 0.1 { h.brake * grip.sqrt() } else { h.accel * 0.6 } * throttle * dt;
         }
         if let Some(mut l) = lamps {
             use crate::car_lights::Indicate;
@@ -277,7 +280,7 @@ fn drive(
         if handbrake {
             speed -= speed.signum() * (h.handbrake_brake * dt).min(speed.abs());
         }
-        slide *= (-if handbrake { h.handbrake_grip } else { h.grip } * dt).exp();
+        slide *= (-if handbrake { h.handbrake_grip } else { h.grip } * grip * dt).exp();
         if throttle == 0.0 && speed.abs() < 0.05 {
             speed = 0.0;
         }
@@ -297,8 +300,9 @@ fn drive(
         }
         let centre = pivot(c.pos.xz(), c.heading, heading, if handbrake { h.rear_axle - h.wheelbase } else { h.rear_axle });
         // gripping wheels take the speed round with the car; locked ones keep sliding the way
-        // the car was going (the grip above slowly pulls it round)
-        let vel = if handbrake { fwd * speed + side * slide } else { forward(heading) * speed + right(heading) * slide };
+        // the car was going (the grip above slowly pulls it round); slippery wheels a bit of both
+        let (on, round) = (fwd * speed + side * slide, forward(heading) * speed + right(heading) * slide);
+        let vel = if handbrake { on } else if grip < 1.0 { on.lerp(round, grip) } else { round };
         let yaw = (heading - c.heading) / dt;
         let next = centre + vel * dt;
 

@@ -9,6 +9,10 @@
 //! other loops leave. They come from the side they are on (`pan`, `place`). While the game is
 //! paused (a dialog, the pause menu) they hold (`Requests::holds`); clicks are still heard.
 //!
+//! Where the level has weather (`Level::weather`: New York) there is more all around: rain,
+//! wind, the city far off, thunder, and a radio in the cars you drive (`ambience`). Those loops
+//! have no place in the world, only a volume (`faint`), and don't count for the limits.
+//!
 //! Volume (master, effects, mute) is kept in `$XDG_DATA_HOME/geetheeaah2/sound.json`, next to
 //! the hints' seen list. Off in scenarios and tests (no audio device on the headless screen):
 //! the requests are still made, so tests check them, but nothing is loaded or played. (Without
@@ -16,11 +20,13 @@
 
 use crate::ambulance::{Ambulance, Job};
 use crate::character::Action;
-use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Walk, Wanted};
+use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Rng, Sinking, Walk, Wanted};
 use crate::events::{BrokeIn, Busted, Died, Exploded, Knocked, Punched, ShotFired};
 use crate::menu::{Item, Menu};
 use crate::schedule::Stage;
 use crate::sim_area::Frozen;
+use crate::water::{Jaws, RIPPLE_EVERY, Shark, Swimming};
+use crate::weather::{Effects, Weather};
 use bevy::audio::{AudioPlayer, AudioSinkPlayback, AudioSource, PlaybackSettings, SpatialAudioSink, Volume};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -66,7 +72,7 @@ impl Plugin for SoundPlugin {
             .add_systems(Update, (clear.before(Stage::Input), ui_clicks.after(clear)))
             .add_systems(Update, keys.in_set(Stage::Input))
             .add_systems(Update, crashes.in_set(Stage::Combat))
-            .add_systems(Update, (events, steps, loops, mission_sounds, menu_clicks).in_set(Stage::Presentation));
+            .add_systems(Update, (events, steps, water, ambience, loops, mission_sounds, menu_clicks).in_set(Stage::Presentation));
         if out.on {
             app.add_systems(Startup, load_clips).add_systems(Update, play.after(Stage::Presentation).after(ui_clicks));
         }
@@ -97,6 +103,21 @@ pub enum Sfx {
     Failed,
     Wasted,
     Busted,
+    Rain,
+    Wind,
+    /// The city's far traffic.
+    Street,
+    FarSiren,
+    FarHorn,
+    Subway,
+    Thunder,
+    /// Music in the car.
+    Radio,
+    /// A stroke, something falling into the water, the shark near, its bite.
+    Swim,
+    Splash,
+    Shark,
+    Bite,
 }
 
 impl Sfx {
@@ -111,7 +132,18 @@ impl Sfx {
         matches!(self, Sfx::Click | Sfx::Passed | Sfx::Failed | Sfx::Wasted | Sfx::Busted)
     }
 
-    const ALL: [Sfx; 20] = [
+    /// All around, not from a place: always kept, next to the limits.
+    fn ambient(self) -> bool {
+        matches!(self, Sfx::Rain | Sfx::Wind | Sfx::Street | Sfx::Radio)
+    }
+
+    /// Seconds a one-shot's entity stays at most (it goes when the sound ends; this is for when
+    /// there is no audio device): longer than the sound.
+    fn secs(self) -> f32 {
+        if matches!(self, Sfx::Subway | Sfx::FarSiren | Sfx::Thunder) { 8.0 } else { VOICE_SECS }
+    }
+
+    const ALL: [Sfx; 32] = [
         Sfx::Engine,
         Sfx::Traffic,
         Sfx::Tyres,
@@ -132,6 +164,18 @@ impl Sfx {
         Sfx::Failed,
         Sfx::Wasted,
         Sfx::Busted,
+        Sfx::Rain,
+        Sfx::Wind,
+        Sfx::Street,
+        Sfx::FarSiren,
+        Sfx::FarHorn,
+        Sfx::Subway,
+        Sfx::Thunder,
+        Sfx::Radio,
+        Sfx::Swim,
+        Sfx::Splash,
+        Sfx::Shark,
+        Sfx::Bite,
     ];
 
     fn file(self) -> &'static str {
@@ -155,6 +199,18 @@ impl Sfx {
             Sfx::Failed => "failed",
             Sfx::Wasted => "wasted",
             Sfx::Busted => "busted",
+            Sfx::Rain => "rain",
+            Sfx::Wind => "wind",
+            Sfx::Street => "street",
+            Sfx::FarSiren => "far_siren",
+            Sfx::FarHorn => "far_horn",
+            Sfx::Subway => "subway",
+            Sfx::Thunder => "thunder",
+            Sfx::Radio => "radio",
+            Sfx::Swim => "swim",
+            Sfx::Splash => "splash",
+            Sfx::Shark => "shark",
+            Sfx::Bite => "bite",
         }
     }
 }
@@ -194,6 +250,11 @@ pub fn falloff(dist: f32) -> f32 {
     (1.0 - dist / RANGE).clamp(0.0, 1.0).powi(2)
 }
 
+/// Where something heard at `volume` (0..1) would be, straight ahead: for what is all around.
+fn faint(ear: Vec3, volume: f32) -> Vec3 {
+    ear - Vec3::Z * RANGE * (1.0 - volume.clamp(0.0, 1.0).sqrt())
+}
+
 fn loudness(at: Option<Vec3>, ear: Vec3) -> f32 {
     at.map_or(1.0, |p| falloff(p.xz().distance(ear.xz())))
 }
@@ -229,13 +290,15 @@ pub fn choose_once(once: &[(Sfx, Option<Vec3>)], ear: Vec3, playing: usize) -> V
 }
 
 /// The loops to keep going, with their volume: the `MAX_LOOPS` loudest audible ones,
-/// traffic's engines (the nearest `MAX_TRAFFIC`) after all others.
+/// traffic's engines (the nearest `MAX_TRAFFIC`) after all others; the ambient ones on top.
 pub fn choose_loops(loops: &[Loop], ear: Vec3) -> Vec<(Loop, f32)> {
     let mut out: Vec<(Loop, f32)> = loops.iter().map(|l| (*l, loudness(Some(ear + (l.at - ear) * l.sfx.spread()), ear))).filter(|(_, v)| *v > 0.0).collect();
+    let around: Vec<(Loop, f32)> = out.extract_if(.., |(l, _)| l.sfx.ambient()).collect();
     let traffic = |l: &Loop| l.sfx == Sfx::Traffic;
     out.sort_by(|a, b| traffic(&a.0).cmp(&traffic(&b.0)).then(b.1.total_cmp(&a.1)));
     let others = out.iter().filter(|(l, _)| !traffic(l)).count();
     out.truncate(MAX_LOOPS.min(others + MAX_TRAFFIC));
+    out.extend(around);
     out
 }
 
@@ -427,6 +490,91 @@ fn loops(
     }
 }
 
+/// Swimming strokes (one per ripple), whoever or whatever falls into the water, the shark: it
+/// sounds from where it is, faster the nearer it gets, and its bite.
+fn water(
+    mut req: ResMut<Requests>,
+    player: Single<(&Player, Option<&Swimming>)>,
+    fell: Query<(), Added<Swimming>>,
+    sinking: Query<&Car, Added<Sinking>>,
+    sharks: Query<(Entity, &Shark)>,
+    jaws: Query<(), Added<Jaws>>,
+    mut last: Local<f32>,
+) {
+    let (p, swimming) = *player;
+    let swum = swimming.map_or(0.0, |s| (s.swum / RIPPLE_EVERY).floor());
+    if swum > *last {
+        req.once.push((Sfx::Swim, Some(p.pos)));
+    }
+    *last = swum;
+    if !fell.is_empty() {
+        req.once.push((Sfx::Splash, Some(p.pos)));
+    }
+    req.once.extend(sinking.iter().map(|c| (Sfx::Splash, Some(c.pos))));
+    if !jaws.is_empty() {
+        req.once.push((Sfx::Bite, Some(p.pos)));
+    }
+    for (e, s) in &sharks {
+        let at = Vec3::new(s.at.x, p.pos.y, s.at.y);
+        let near = 1.0 - (at.distance(p.pos) / 1.5).min(1.0);
+        req.loops.push(Loop { owner: e, sfx: Sfx::Shark, at, speed: 0.85 + 0.6 * near });
+    }
+}
+
+/// How loud all that is around is, next to the world's own sounds.
+const RAIN_VOLUME: f32 = 0.5;
+const WIND_VOLUME: f32 = 0.45;
+const STREET_VOLUME: f32 = 0.4;
+const RADIO_VOLUME: f32 = 0.35;
+/// Seconds between far sirens, horns and subways (random in between).
+const FAR_EVERY: (f32, f32) = (9.0, 30.0);
+
+/// The level's weather and the city around: rain (duller indoors), wind, far traffic, now and
+/// then something in the distance, thunder; at the wheel, the radio (not on a motorbike).
+#[allow(clippy::too_many_arguments)]
+fn ambience(
+    mut req: ResMut<Requests>,
+    time: Res<Time>,
+    level: Option<Res<crate::levels::Level>>,
+    weather: Option<Res<Weather>>,
+    effects: Option<Res<Effects>>,
+    view: Option<Res<crate::editor::MeshView>>,
+    driving: Res<Driving>,
+    cars: Query<&Car>,
+    mut far: Local<(Rng, f32)>,
+) {
+    let (Some(level), Some(w), Some(effects)) = (level, weather, effects) else { return };
+    let ear = req.ear;
+    let indoors = if view.is_some_and(|v| !v.see_through.is_empty()) { 0.35 } else { 1.0 };
+    let mut around = |sfx, volume: f32| {
+        if volume > 0.0 {
+            req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0 });
+        }
+    };
+    around(Sfx::Rain, w.rain * RAIN_VOLUME * indoors);
+    around(Sfx::Wind, w.rain.max(w.snow) * WIND_VOLUME * indoors);
+    if effects.thunder {
+        req.once.push((Sfx::Thunder, Some(faint(ear, 0.9 * indoors))));
+    }
+    if level.weather.is_empty() {
+        return;
+    }
+    let mut around = |sfx, volume: f32| req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0 });
+    around(Sfx::Street, STREET_VOLUME * indoors);
+    if driving.0.and_then(|e| cars.get(e).ok()).is_some_and(|c| !c.rider) {
+        around(Sfx::Radio, RADIO_VOLUME);
+    }
+    let (rng, left) = &mut *far;
+    *left -= time.delta_secs();
+    if *left <= 0.0 {
+        *left = rng.range(FAR_EVERY.0, FAR_EVERY.1);
+        let sfx = [Sfx::FarSiren, Sfx::FarHorn, Sfx::FarHorn, Sfx::Subway][rng.pick(4)];
+        // from some side, never close
+        let side = Vec3::X * rng.range(-SIDE, SIDE);
+        req.once.push((sfx, Some(faint(ear, rng.range(0.2, 0.45)) + side)));
+    }
+}
+
 /// MISSION PASSED / FAILED (the banner, the frame it's set) and the dialog's lines going by.
 fn mission_sounds(mut req: ResMut<Requests>, guidance: Option<Res<crate::missions::Guidance>>, dialog: Option<Res<crate::dialog::Dialog>>, mut lines: Local<usize>) {
     if let Some(g) = guidance.filter(|g| g.is_changed())
@@ -516,7 +664,7 @@ fn play(
     // one-shots get no less room for traffic's engines
     let mut n = 0;
     for (e, l, mut t, sink) in &mut playing {
-        n += (l.1 != Sfx::Traffic) as usize;
+        n += (l.1 != Sfx::Traffic && !l.1.ambient()) as usize;
         match wanted.remove(&(l.0, l.1)) {
             Some((v, speed, at)) => {
                 t.set_if_neq(at);
@@ -558,7 +706,7 @@ fn play(
         }
         let (at, boost) = place(pan);
         let settings = PlaybackSettings::DESPAWN.with_spatial(true).with_volume(Volume::Linear(settings.gain(sfx, v) * boost));
-        let mut voice = commands.spawn((AudioPlayer(clips.0[&sfx].clone()), settings, at, Voice(sfx, VOICE_SECS)));
+        let mut voice = commands.spawn((AudioPlayer(clips.0[&sfx].clone()), settings, at, Voice(sfx, sfx.secs())));
         // the click that leaves the game is still heard
         if sfx != Sfx::Click {
             voice.insert(InPlay);
@@ -619,6 +767,11 @@ mod tests {
         assert!(kept.len() == MAX_TRAFFIC && kept.iter().all(|(l, _)| l.at.x < MAX_TRAFFIC as f32), "{kept:?}");
         let crowded = |n: usize| choose_loops(&[&traffic[..], &loops[10 - n..]].concat(), ear).iter().filter(|(l, _)| l.sfx == Sfx::Traffic).count();
         assert_eq!([crowded(MAX_LOOPS), crowded(MAX_LOOPS - 1)], [0, 1], "far alarms before near traffic");
+
+        // what is all around: at its volume, whatever else goes on
+        let rain = Loop { sfx: Sfx::Rain, at: faint(ear, 0.3), ..loops[0] };
+        let kept = choose_loops(&[&loops[..], &[rain]].concat(), ear);
+        assert!(kept.len() == MAX_LOOPS + 1 && kept.iter().any(|(l, v)| l.sfx == Sfx::Rain && (v - 0.3).abs() < 1e-4), "{kept:?}");
     }
 
     #[test]

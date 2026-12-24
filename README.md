@@ -36,6 +36,9 @@ F5 switches between the map you're editing and playing it.
   Ten missions of its own from three callers: Moe, who runs a cab company, Odette, who wants
   her club back, and Quill, a detective nobody at the precinct talks to. Moe's phone rings
   by the pier.
+- **Weather in New York:** rain and snow come and go every few minutes. Rain darkens the streets
+  and makes neon and lit windows shine on them; snow builds up on sidewalks and roofs while the traffic wears it off the
+  roads. Both cost grip, and people hurry.
 - **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
   the road and whatever passes under them, and headlights light up the road ahead.
 - **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
@@ -144,7 +147,7 @@ F8 (here and in the editor, or the editor's "8-bit" checkbox) switches between t
 
 In a garage (drive onto its floor), a shop or the police desk (walk onto its sign): ↑ / ↓ choose, Enter buys, Esc closes the menu.
 
-Hints show once; start with `HINTS_RESET=1` to see them all again. `TIME_OF_DAY=22` starts at 22:00. Sound settings, your look and the seen hints are kept in `~/.local/share/geetheeaah2/`.
+Hints show once; start with `HINTS_RESET=1` to see them all again. `TIME_OF_DAY=22` starts at 22:00, `WEATHER=rain` (or `snow`, `dry`) keeps the weather so in any city. Sound settings, your look and the seen hints are kept in `~/.local/share/geetheeaah2/`.
 
 Editor:
 

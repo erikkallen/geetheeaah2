@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 18] = [
+const SCENARIOS: [&str; 19] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -80,6 +80,9 @@ const SCENARIOS: [&str; 18] = [
     // the ferry to New York: at the city's pier (target/scenario-newyork-pier.png), the dark between
     // the levels (-crossing.png), and ashore there (screenshot)
     "newyork",
+    // rain and snow where the player starts (`--level newyork --play` for there), by day and by night, in both looks
+    // (target/scenario-weather-<rain|snow>-<day|night>[-8bit].png)
+    "weather",
 ];
 
 /// Scenarios that run on a test map, `assets/maps/test/<map>.ron` (made by
@@ -180,6 +183,7 @@ impl Plugin for ScenarioPlugin {
                     brake_lights.run_if(is("brake-lights")),
                     (cars_3d, cars_3d_ny).chain().run_if(is("cars-3d")),
                     newyork.run_if(is("newyork")),
+                    weather.run_if(is("weather")),
                     wrap_up,
                 )
                     .chain()
@@ -202,6 +206,47 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
 /// The verdict's screenshot: 0 none yet, 1 saved (`save_to_disk` writes it first), 2 black
 /// or one colour (nothing drawn yet: shaders still compiling), take another.
 static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Each weather by day and by night, first all in the normal look, then in 8-bit.
+fn weather(
+    mut commands: Commands,
+    time: Res<Time>,
+    (assets, level): (Res<AssetServer>, Res<crate::levels::Level>),
+    mut scenario: ResMut<Scenario>,
+    mut tod: ResMut<crate::daynight::TimeOfDay>,
+    mut forced: ResMut<crate::weather::Forced>,
+    mut graphics: ResMut<crate::graphics::Graphics>,
+    swap: Res<crate::graphics::Swap>,
+    w: Res<crate::weather::Weather>,
+    mut step: Local<(usize, f32)>,
+) {
+    use crate::weather::Kind;
+    let clock = scenario.clock(&time);
+    let (i, since) = &mut *step;
+    if *i == 8 {
+        return;
+    }
+    if clock > 60.0 {
+        return scenario.finish(&time, false, format!("stuck at step {i}"));
+    }
+    let (kind, name) = [(Kind::Rain, "rain"), (Kind::Snow, "snow")][*i / 2 % 2];
+    let night = *i % 2 == 1;
+    graphics.eight_bit = *i >= 4;
+    forced.0 = Some(kind);
+    tod.hours = if night { 22.0 } else { 12.0 };
+    let loaded = ["textures/snow.png".to_string(), level.atlas.clone()].into_iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(p)));
+    // the camera down from the editor's height, the sheets made, the 8-bit pixels in
+    let falls = if kind == Kind::Rain { w.rain } else { w.snow } == 1.0;
+    if !loaded || !falls || clock < *since + if *i == 0 { 3.0 } else { 0.7 } || swap.counts().1 > 0 {
+        return;
+    }
+    let file = format!("target/scenario-weather-{name}-{}{}.png", if night { "night" } else { "day" }, if *i >= 4 { "-8bit" } else { "" });
+    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+    (*i, *since) = (*i + 1, clock);
+    if *i == 8 {
+        scenario.finish(&time, true, "rain and snow by day and night in both looks".into());
+    }
+}
 
 /// The ferry, from Enter on the city's pier to the other one.
 #[allow(clippy::too_many_arguments)]

@@ -229,15 +229,48 @@ impl Light {
     }
 }
 
+impl Light {
+    /// Under clouds and lightning (`weather::Effects`): the sun weaker and greyer, part of its light
+    /// from all sides instead.
+    fn overcast(self, w: &crate::weather::Effects) -> Light {
+        let dull = |c: [f32; 3]| {
+            let y = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+            c.map(|v| v + (y - v) * 0.6 * w.grey)
+        };
+        let l = Light {
+            sun: self.sun * (1.0 - w.grey),
+            sun_colour: dull(self.sun_colour),
+            ambient: self.ambient + 0.08 * w.grey * self.sun + 500.0 * w.flash,
+            ambient_colour: dull(self.ambient_colour),
+            ..self
+        };
+        // the open sea has no light on it: darker as much as the water tiles, which do (and are
+        // wet like the rest of the map)
+        let linear = |c: [f32; 3]| LinearRgba::from(Srgba::rgb(c[0], c[1], c[2])).to_f32_array();
+        let on_tiles = |l: &Light| {
+            let (sun, all) = (linear(l.sun_colour), linear(l.ambient_colour));
+            [0, 1, 2].map(|i| 0.21 * l.sun * sun[i] + l.ambient * all[i])
+        };
+        let (before, now, wet, sea) = (on_tiles(&self), on_tiles(&l), linear([crate::weather::darkened(w.wet); 3])[0], linear(self.sea));
+        // (picked from screenshots, as the seas are)
+        let sheen = w.wet * (0.0048 - 0.0031 * l.night);
+        let [r, g, b] = [0, 1, 2].map(|i| sea[i] * wet * now[i] / before[i] + sheen);
+        let sea = Srgba::from(LinearRgba::rgb(r, g, b));
+        Light { sea: [sea.red, sea.green, sea.blue], ..l }
+    }
+}
+
 /// Sun, ambient light and sea for the time of day (also in the editor).
 fn apply(
     tod: Res<TimeOfDay>,
     level: Res<Level>,
+    weather: Option<Res<crate::weather::Effects>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     ambient: Option<ResMut<GlobalAmbientLight>>,
     clear: Option<ResMut<ClearColor>>,
 ) {
     let l = light_at(tod.hours).gloomy(level.grey);
+    let l = weather.filter(|w| **w != default()).map_or(l, |w| l.overcast(&w));
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     for (mut light, mut t) in &mut sun {
         light.illuminance = l.sun;
@@ -267,12 +300,12 @@ struct Windows {
 }
 
 /// The colours of window glass, which nothing else has: PANE and PANE_LOW in tools/textures/_palette.py.
-const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
+pub(crate) const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
 /// The neon tubes (TUBE_* there; the yellow one last): these glow in their own colour.
-const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
+pub(crate) const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
 
 /// Whether an atlas pixel has one of these colours (each channel within 8).
-fn is_one_of(p: &[u8], colours: &[[u8; 3]]) -> bool {
+pub(crate) fn is_one_of(p: &[u8], colours: &[[u8; 3]]) -> bool {
     colours.iter().any(|g| (0..3).all(|i| p[i].abs_diff(g[i]) <= 8))
 }
 
