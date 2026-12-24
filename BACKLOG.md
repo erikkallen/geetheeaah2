@@ -8,6 +8,14 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
+- **Map screen**: a full-screen map of the level you're in, opened with a key and pausing play: streets, shops, garages, churches, hospital, police station, ringing phones, the mission target and you. Works in both cities. A minimap in the corner can follow later.
+- **Safehouses**: buy a place in a district (both cities) with mission money; save there, and keep a car in its garage that is still there after loading. Touches `src/save.rs`: do it before or after the save slots, not at the same time.
+- **More save slots**: several saves instead of the one `save.json`; pick a slot when saving and under "Load game", each showing the city, the money and when it was saved. The save people have now must still load.
+- **Things to do between missions**, each a feature of its own, as Lua side jobs where that fits:
+  - Street races: against AI cars past checkpoints, with a prize.
+  - Timed rampages: so many wrecks or kills with a given weapon before the time runs out.
+  - Hidden packages: a number of them in each city, a reward for every few; found ones are saved.
+  - Stunt jumps: ramps that pay for a long enough jump.
 
 ## In progress
 
