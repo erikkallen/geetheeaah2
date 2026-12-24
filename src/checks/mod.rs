@@ -37,6 +37,7 @@ mod vehicles;
 mod vince;
 mod violence;
 mod water;
+mod weather;
 
 use crate::AppState;
 use crate::common::{Player, SpawnSettings};

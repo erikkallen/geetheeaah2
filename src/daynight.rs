@@ -222,15 +222,36 @@ impl Light {
     }
 }
 
+impl Light {
+    /// Under clouds (`weather::Effects`): the sun weaker and greyer, soft shadows; a flash of lightning.
+    fn overcast(self, grey: f32, flash: f32) -> Light {
+        let dull = |c: [f32; 3], most: f32| {
+            let y = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+            c.map(|v| (v + (y - v) * 0.6 * grey) * (1.0 - most * grey))
+        };
+        Light {
+            sun: self.sun * (1.0 - grey),
+            sun_colour: dull(self.sun_colour, 0.0),
+            // (part of it comes from all sides now)
+            ambient: self.ambient + 0.08 * grey * self.sun + 500.0 * flash,
+            ambient_colour: dull(self.ambient_colour, 0.0),
+            sea: dull(self.sea, 0.3),
+            ..self
+        }
+    }
+}
+
 /// Sun, ambient light and sea for the time of day (also in the editor).
 fn apply(
     tod: Res<TimeOfDay>,
     gloom: Option<Res<crate::newyork::Gloom>>,
+    weather: Option<Res<crate::weather::Effects>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     ambient: Option<ResMut<GlobalAmbientLight>>,
     clear: Option<ResMut<ClearColor>>,
 ) {
     let l = light_at(tod.hours).gloomy(gloom.map_or(0.0, |g| g.0));
+    let l = weather.filter(|w| w.grey > 0.0 || w.flash > 0.0).map_or(l, |w| l.overcast(w.grey, w.flash));
     let srgb = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b);
     for (mut light, mut t) in &mut sun {
         light.illuminance = l.sun;
@@ -260,12 +281,12 @@ struct Windows {
 }
 
 /// The colours of window glass, which nothing else has: PANE and PANE_LOW in tools/textures/_palette.py.
-const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
+pub(crate) const GLASS: [[u8; 3]; 2] = [[44, 156, 210], [24, 92, 164]];
 /// The neon tubes (TUBE_* there; the yellow one last): these glow in their own colour.
-const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
+pub(crate) const NEON: [[u8; 3]; 3] = [[255, 56, 188], [88, 244, 255], [255, 232, 84]];
 
 /// Whether an atlas pixel has one of these colours (each channel within 8).
-fn is_one_of(p: &[u8], colours: &[[u8; 3]]) -> bool {
+pub(crate) fn is_one_of(p: &[u8], colours: &[[u8; 3]]) -> bool {
     colours.iter().any(|g| (0..3).all(|i| p[i].abs_diff(g[i]) <= 8))
 }
 

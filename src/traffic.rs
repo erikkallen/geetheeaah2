@@ -204,7 +204,7 @@ const SAMPLE: f32 = 0.1;
 /// Route cells planned: the one it is in and the next three.
 const ROUTE_LEN: usize = 4;
 /// Comfortable braking: for arcs, junctions and the car in front.
-const DECEL: f32 = 2.5;
+pub(crate) const DECEL: f32 = 2.5;
 /// Pure pursuit aims this far along the path, plus this many seconds of travel.
 const LOOK_MIN: f32 = 0.25;
 const LOOK_TIME: f32 = 0.18;

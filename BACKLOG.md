@@ -18,7 +18,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 - `feat/church-saving`: save on the mat in a church, not during a job, a mission or while wanted; "Load game" on the title screen (`src/save.rs`).
 - `feat/new-york`: New York by ferry, unlocked by Jake's fourth mission (`assets/newyork.ron`, `tools/newyork.py`, `src/newyork.rs`, `src/ferry.rs`; `FERRY=1` runs it without the mission).
 - `feat/bank-heist`: Vince's chain (blue phone by the marina): a stick-up at the video store, then the bank with a crew of three ($2,000 per bag); `walk_to`, `let_out(towards)`, `carry`, `set_look`, `position`, `crashes`, `road_block`, `alarm`, `spawn_object` for scripts.
-- `feat/swimming`: swimming within 3 cells of land, a shark in the deep, cars sink in 3 s with time to get out (`src/water.rs`, numbers in `water.json`). You can swim to every island beside its bridge, not across the open channels. No swim, splash or shark sounds yet.
+- `feat/swimming`: swimming within 3 cells of land, a shark in the deep, cars sink in 3 s with time to get out (`src/water.rs`, numbers in `water.json`). You can swim to every island beside its bridge, not across the open channels.
 - `feat/roadblocks`: road blocks from 3 stars, 12 to 18 road cells ahead (`src/roadblocks.rs`, numbers in `roadblocks.json`); from 4 stars more often and two at once. A mission gets one soon with `RoadBlocks::wait = 0`. AI traffic waits at one until it goes (60 s at most).
 - `feat/harder-missions`: a stolen car goes to a garage at least 24 road cells away (`FAR_GARAGE` in `kerbs.rs`); stars, longer routes, tighter timers (`mission_timers.json`, checked against the map) and higher pay for Jake and Lola; `wanted(level)`, `road_cells` along several places. Hardest: `lola_4` (a slow truck with 2 stars; `wanted(1)` if it's too much).
 - `feat/hit-missions`: Ramona's chain of three hits (yellow phone), armed guards (`src/guards.rs`, numbers in `guards.json`), targets who run or are driven off, guns dropped by guards; `spawn_guard`, `spawn_target`, `flee_in`, `give_gun`, `wait_kill(person)` in `docs/missions.md`. The getaway car drives at traffic speed. Nobody waits in a parking bay any more (`kerbs.rs`).
@@ -105,7 +105,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Known issues (small, for whoever passes by)
 
 - The bank's sign only stands there during the heist. For good: `obj(25.6, 34.0, "bank_sign", 0.8, angle=0.0, lift=0.32, radius=0.03, trunk=0.02)` in `gen_map.py` (New York's session owns it now) and drop `spawn_object("bank_sign", ...)` from `vince_2_bank.luau`.
-- No sounds for swimming, splashes and the shark.
 - Menus: closing the window (not Quit) doesn't warn about unsaved map edits.
 - `decorations_stand_where_they_should` is at the 1,000 M test limit; map.ron loading (about 650 M) is most of every map test.
 - A waiting taxi fare is an ordinary pedestrian that the crowd could move (held in place by taxis.rs every frame).

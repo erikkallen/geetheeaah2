@@ -331,10 +331,13 @@ pub(crate) fn wander(
     map: Res<MapRes>,
     mut rng: ResMut<Rng>,
     area: Option<Res<SimArea>>,
+    weather: Option<Res<crate::weather::Effects>>,
     cars: Query<&Car>,
     mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), (Without<Dead>, Without<Down>, Without<Frozen>)>,
 ) {
     let dt = time.delta_secs();
+    // in the rain they hurry
+    let walk = PEDESTRIAN_SPEED * weather.map_or(1.0, |w| w.hurry);
     let map = &map.map;
     let outline = person_outline();
     let all_cars: Vec<&Car> = cars.iter().collect();
@@ -342,7 +345,7 @@ pub(crate) fn wander(
     let reach = all_cars.iter().map(|c| c.half.length()).fold(0.0, f32::max) + outline.iter().map(|o| o.length()).fold(0.0, f32::max);
     for (e, mut p, mut w, mut t, panic) in &mut pedestrians {
         // a car under any point of the outline, this step or the next, has its middle this near
-        let cars: Vec<&Car> = grid.near(p.pos.xz(), reach + PANIC_SPEED.max(PEDESTRIAN_SPEED) * dt).into_iter().map(|i| all_cars[i]).collect();
+        let cars: Vec<&Car> = grid.near(p.pos.xz(), reach + PANIC_SPEED.max(walk) * dt).into_iter().map(|i| all_cars[i]).collect();
         let cars = blocking_cars(map, &cars, p.pos, &outline);
         let speed = if let Some(mut panic) = panic {
             panic.left -= dt;
@@ -372,11 +375,11 @@ pub(crate) fn wander(
             // only ground or a crossing ahead: no roads, no water, no walls, no cars; but someone
             // left on a road after a panic may walk on until they're off it
             let on_road = !map.surface_at(p.pos.x, p.pos.y, p.pos.z, PERSON_HEIGHT, PERSON_STEP).is_some_and(Surface::for_pedestrians);
-            let step = step(map, cars, &outline, p.pos, p.heading, PEDESTRIAN_SPEED * dt, dt, |s| s.for_pedestrians() || (on_road && s != Surface::Water));
+            let step = step(map, cars, &outline, p.pos, p.heading, walk * dt, dt, |s| s.for_pedestrians() || (on_road && s != Surface::Water));
             match step.filter(|next| area.as_ref().is_none_or(|a| a.contains(next.xz()))) {
                 Some(next) => {
                     p.pos = next;
-                    Some(PEDESTRIAN_SPEED)
+                    Some(walk)
                 }
                 None => {
                     // turn away, left or right, a bit more than a quarter turn
