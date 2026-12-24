@@ -11,6 +11,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
+- **New York as level 2** (its own map, art, people, story and weather, loaded on its own): the plan and who builds what are in `docs/new-york.md`. Branches `feat/levels`, `feat/ny-map`, `feat/ny-cast`, `feat/ny-weather`; `feat/ny-missions` after the first two.
+
 ## Done
 
 - `feat/church-saving`: save on the mat in a church, not during a job, a mission or while wanted; "Load game" on the title screen (`src/save.rs`).
