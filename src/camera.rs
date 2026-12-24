@@ -1,7 +1,7 @@
 //! The play-mode camera: straight down over the player (or their car), zooming out with speed
 //! and staying above the roof of a building you're in.
 
-use crate::common::{Car, Driving, Player, focus};
+use crate::common::{Car, Driving, Ferried, Player, focus};
 use crate::editor::MeshView;
 use crate::schedule::Stage;
 use bevy::prelude::*;
@@ -13,6 +13,8 @@ const WALK_HEIGHT: f32 = 6.0;
 /// (1.75) sees ~4 cells ahead, a sports car (2.75) ~5, about two seconds of driving.
 const DRIVE_HEIGHT: f32 = 7.0;
 const ZOOM_PER_SPEED: f32 = 2.0;
+/// On the ferry: all of it, and the water around.
+const FERRY_HEIGHT: f32 = 13.0;
 
 pub struct CameraPlugin;
 
@@ -26,15 +28,19 @@ impl Plugin for CameraPlugin {
 pub(crate) fn follow_camera(
     time: Res<Time>,
     driving: Res<Driving>,
-    player: Single<&Player>,
+    player: Single<(&Player, Has<Ferried>)>,
     cars: Query<&Car>,
     view: Res<MeshView>,
     mut cam: Single<&mut Transform, (With<Camera3d>, Without<Player>, Without<Car>)>,
 ) {
-    let at = focus(&player, &driving, &cars);
+    let (player, ferried) = *player;
+    let at = focus(player, &driving, &cars);
     // zoom out with speed so you can see where you're going
     let speed = driving.0.and_then(|e| cars.get(e).ok()).map_or(0.0, |c| c.vel.length());
     let mut target_height = if driving.0.is_some() { DRIVE_HEIGHT + speed * ZOOM_PER_SPEED } else { WALK_HEIGHT };
+    if ferried {
+        target_height = FERRY_HEIGHT;
+    }
     // indoors: stay above the roof, so its walls don't fill the screen
     if let Some(top) = view.see_through.iter().map(|k| k[1] + 1).max() {
         target_height = target_height.max(top as f32 - at.y + 3.0);

@@ -18,6 +18,7 @@ mod dialog;
 mod editor;
 mod events;
 mod explosives;
+mod ferry;
 mod garage;
 mod grid;
 mod graphics;
@@ -30,6 +31,7 @@ mod map;
 mod melee;
 mod menu;
 mod missions;
+mod newyork;
 mod parking;
 mod pedestrians;
 mod pickups;
@@ -149,7 +151,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, scenario::ScenarioPlugin));
+        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

@@ -228,7 +228,7 @@ fn set_up(
         return;
     }
     blocks.wait = RETRY;
-    let station = crate::police::station(&map.map).map(|(desk, out)| (desk + out * 3.0).xz());
+    let station = crate::police::station(&map.map, me.pos).map(|(desk, out)| (desk + out * 3.0).xz());
     let good = |&(cell, d): &(IVec3, Dir)| {
         let (at, f) = (cell.as_vec3().xz() + 0.5, d.step().as_vec3().xz());
         let (a, b) = (at - f * 0.3, at + f * 2.1);

@@ -111,9 +111,10 @@ impl ShopDefs {
         serde_json::from_value(doc["shops"].clone()).map(ShopDefs).map_err(|e| format!("{file}: shops: {e}"))
     }
 
-    /// The hospital's sign on `map` (the shop with a `respawn_fee`) and that fee.
-    pub fn hospital(&self, map: &crate::map::Map) -> Option<(Vec3, u32)> {
-        map.objects.iter().find_map(|o| Some((Vec3::from(o.pos), self.by_sprite(&o.sprite)?.respawn_fee?)))
+    /// The hospital's sign on `map` nearest `near` (the shop with a `respawn_fee`) and that fee.
+    pub fn hospital(&self, map: &crate::map::Map, near: Vec3) -> Option<(Vec3, u32)> {
+        let all = map.objects.iter().filter_map(|o| Some((Vec3::from(o.pos), self.by_sprite(&o.sprite)?.respawn_fee?)));
+        all.min_by(|a, b| a.0.distance_squared(near).total_cmp(&b.0.distance_squared(near)))
     }
 
     fn by_sprite(&self, sprite: &str) -> Option<&ShopDef> {
@@ -307,8 +308,8 @@ fn wake_up(
     if !wasted && !busted {
         return;
     }
-    let station = crate::police::station(&map.map).filter(|_| !wasted).map(|(desk, out)| desk + out * 2.0);
-    let hospital = shops.hospital(&map.map);
+    let station = crate::police::station(&map.map, p.pos).filter(|_| !wasted).map(|(desk, out)| desk + out * 2.0);
+    let hospital = shops.hospital(&map.map, p.pos);
     let Some(at) = station.or(hospital.map(|h| h.0)) else { return };
     p.pos = at;
     p.vy = 0.0;

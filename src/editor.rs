@@ -231,13 +231,16 @@ fn setup(
     names.sort();
     let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
     let path = file.map_or(MAP_FILE.to_string(), |f| f.0.clone());
-    let (map, status) = match Map::load(&path) {
+    let (mut map, status) = match Map::load(&path) {
         Ok(m) => (m, format!("loaded {path}")),
         Err(_) => (Map::default(), "new map".into()),
     };
     // start over the middle of the map
     let n = map.blocks.len().max(1) as f32;
     let focus = map.blocks.keys().fold(Vec3::ZERO, |s, &[x, _, z]| s + Vec3::new(x as f32 + 0.5, 0.0, z as f32 + 0.5)) / n;
+    if path == MAP_FILE {
+        crate::newyork::join(&mut map);
+    }
     commands.insert_resource(MapRes { map, generation: 1 });
     commands.insert_resource(Editor {
         saved: 1,
@@ -1136,7 +1139,7 @@ fn ui(
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Save").clicked() {
-                ed.status = match map.map.save(MAP_FILE) {
+                ed.status = match crate::newyork::save(&map.map, MAP_FILE) {
                     Ok(()) => {
                         ed.saved = map.generation;
                         format!("saved {MAP_FILE}")
@@ -1146,7 +1149,8 @@ fn ui(
             }
             if ui.button("Load").clicked() {
                 ed.status = match Map::load(MAP_FILE) {
-                    Ok(m) => {
+                    Ok(mut m) => {
+                        crate::newyork::join(&mut m);
                         map.map = m;
                         map.generation += 1;
                         ed.saved = map.generation;

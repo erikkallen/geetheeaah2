@@ -56,7 +56,7 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 
 | Chain | Missions |
 |---|---|
-| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun) |
+| Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun), `jake_4_ferry` (unlocks the ferry; across to New York, collect from three men; $5,000) |
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
 | Vince, who plans robberies | `vince_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `vince_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
@@ -178,7 +178,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
 | `time_left()` | seconds left on the timer, or nil |
 | `reward(money)` | pays the player |
-| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). |
+| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). `"ferry"`: the ferry to New York runs (ferry.rs). |
 | `wanted(level)` | raises the wanted level to `level` (if it's lower), as if the police were told where the player is. At 2 stars or less a respray at any garage loses them; from 3 on the police shoot. |
 | `road_block()` | from 3 stars the next road block (`src/roadblocks.rs`) comes as soon as there's a place for it ahead of the player's car |
 | `mark(handle)` | a pulsing pink ring on the ground round a car or person, until `unmark`, until it's gone or dead, or until the mission ends. Mark the one that counts when others look the same. The first mark shows the "A marked job" hint. |

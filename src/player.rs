@@ -239,12 +239,12 @@ fn walk(
     driving: Res<Driving>,
     defs: Res<StaminaDefs>,
     cars: Query<&Car>,
-    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, &mut Stamina, Has<Sinking>, Has<Jacking>)>,
+    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, &mut Stamina, Has<Sinking>, Has<Jacking>, Has<crate::common::Ferried>)>,
 ) {
-    let (e, p, w, t, stamina, sinking, jacking) = &mut *player;
+    let (e, p, w, t, stamina, sinking, jacking, ferried) = &mut *player;
     w.moving = false;
     let dt = time.delta_secs();
-    if driving.0.is_some() || *sinking || *jacking {
+    if driving.0.is_some() || *sinking || *jacking || *ferried {
         stamina.step(&defs.player, false, dt);
         return;
     }
@@ -325,7 +325,7 @@ fn enter_exit(
     mut driving: ResMut<Driving>,
     mut crimes: MessageWriter<Crime>,
     mut broke_in: MessageWriter<BrokeIn>,
-    player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>)>,
+    player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>, Without<crate::common::Ferried>)>,
     cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>, Has<Sinking>), Without<crate::damage::Wreck>>,
 ) {
     if !keys.just_pressed(ENTER_KEY) {

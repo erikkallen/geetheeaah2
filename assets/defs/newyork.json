@@ -1,0 +1,13 @@
+{
+  "objects": {
+    "trash_bags": { "sprite": "trash_bags", "size": 0.3, "lift": 0.02, "radius": 0.0, "cars_pass": true },
+    "burn_barrel": { "sprite": "burn_barrel", "size": 0.18, "lift": 0.02, "radius": 0.09 },
+    "subway_entrance": { "sprite": "subway_entrance", "size": 0.4, "lift": 0.02, "radius": 0.2 },
+    "tree_bare": { "sprite": "tree_bare", "size": 0.55, "lift": 0.35, "radius": 0.06, "trunk": 0.025 },
+    "fence_chain": { "sprite": "fence_chain", "size": 1.0, "lift": 0.0, "radius": 0.0 },
+    "manhole": { "sprite": "manhole", "size": 0.3, "lift": 0.012 },
+    "crates": { "sprite": "crates", "size": 0.3, "lift": 0.02, "radius": 0.12 },
+    "wrecked_car": { "sprite": "wreck_car", "size": 0.25, "lift": 0.02, "radius": 0.18 },
+    "ferry_dock": { "sprite": "ferry_dock", "size": 0.6, "lift": 0.02 }
+  }
+}
