@@ -7,9 +7,9 @@
       "parts": { "roof_lights": [[12.5, 32], [19.5, 32]] },
       "damage": { "health": 140 },
       "handling": {
-        "max_speed": 2.125,
-        "accel": 1.55,
-        "brake": 6.0,
+        "max_speed": 2.44,
+        "accel": 1.78,
+        "brake": 6.9,
         "grip": 10.0,
         "steer_speed": 14.0
       }

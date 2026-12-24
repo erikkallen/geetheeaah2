@@ -1,12 +1,12 @@
 {
   "mission_timers": {
-    "lola_2_singer": { "base": 10, "per_cell": 1.0 },
-    "lola_3_packages": { "base": 35, "per_cell": 1.0 },
-    "lola_4_icecream": { "base": 15, "per_cell": 1.5 },
-    "vince_1_stickup": { "base": 8, "per_cell": 1.0 },
-    "vince_2_bank": { "base": 6, "per_cell": 1.3 },
-    "moe_1_fare": { "base": 6, "per_cell": 1.1 },
-    "moe_3_heat": { "base": 8, "per_cell": 1.6 },
-    "quill_3_ledger": { "base": 115, "per_cell": 1.2 }
+    "lola_2_singer": { "base": 10, "per_cell": 0.87 },
+    "lola_3_packages": { "base": 35, "per_cell": 0.87 },
+    "lola_4_icecream": { "base": 15, "per_cell": 1.3 },
+    "vince_1_stickup": { "base": 8, "per_cell": 0.87 },
+    "vince_2_bank": { "base": 6, "per_cell": 1.13 },
+    "moe_1_fare": { "base": 6, "per_cell": 0.96 },
+    "moe_3_heat": { "base": 8, "per_cell": 1.39 },
+    "quill_3_ledger": { "base": 115, "per_cell": 1.04 }
   }
 }

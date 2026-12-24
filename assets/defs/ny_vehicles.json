@@ -16,9 +16,9 @@
       },
       "damage": { "health": 130 },
       "handling": {
-        "max_speed": 1.6,
-        "accel": 0.95,
-        "brake": 3.8,
+        "max_speed": 1.84,
+        "accel": 1.09,
+        "brake": 4.37,
         "max_steer": 0.54,
         "steer_falloff": 0.5,
         "steer_speed": 6.5,
@@ -31,7 +31,7 @@
       "sprites": ["ny_cab"],
       "service": { "ny_cab": "taxi" },
       "damage": { "health": 120 },
-      "handling": { "max_speed": 1.7, "accel": 1.15, "brake": 4.5, "steer_speed": 9.0, "grip": 6.5 }
+      "handling": { "max_speed": 1.95, "accel": 1.32, "brake": 5.17, "steer_speed": 9.0, "grip": 6.5 }
     },
     "ny_wagon": {
       "extends": "ny_sedan",
@@ -39,7 +39,7 @@
       "sprites": ["ny_wagon"],
       "wreck": "ny_wreck_wagon",
       "damage": { "health": 140 },
-      "handling": { "max_speed": 1.5, "accel": 0.85, "steer_speed": 6.0, "grip": 5.0 }
+      "handling": { "max_speed": 1.72, "accel": 0.98, "steer_speed": 6.0, "grip": 5.0 }
     },
     "ny_police_car": {
       "extends": "ny_sedan",
@@ -48,7 +48,7 @@
       "wreck": "ny_wreck_police",
       "parts": { "roof_lights": [[13.5, 38], [22.5, 38]] },
       "damage": { "health": 160 },
-      "handling": { "max_speed": 2.05, "accel": 1.5, "brake": 5.5, "steer_falloff": 0.4, "steer_speed": 12.0, "grip": 8.5 }
+      "handling": { "max_speed": 2.36, "accel": 1.72, "brake": 6.32, "steer_falloff": 0.4, "steer_speed": 12.0, "grip": 8.5 }
     },
     "ny_limo": {
       "extends": "ny_sedan",
@@ -63,7 +63,7 @@
         "axles": [16, 78]
       },
       "damage": { "health": 160 },
-      "handling": { "max_speed": 1.75, "accel": 1.05, "brake": 4.2, "max_steer": 0.56, "steer_speed": 6.0, "grip": 6.5 }
+      "handling": { "max_speed": 2.01, "accel": 1.21, "brake": 4.83, "max_steer": 0.56, "steer_speed": 6.0, "grip": 6.5 }
     },
     "ny_van": {
       "extends": "ny_sedan",
@@ -72,7 +72,7 @@
       "wreck": "ny_wreck_van",
       "parts": { "axles": [15, 57] },
       "damage": { "health": 140, "burn_rate": 6 },
-      "handling": { "max_speed": 1.2, "accel": 0.7, "brake": 3.4, "steer_speed": 6.0, "grip": 6.0, "height": 0.4 }
+      "handling": { "max_speed": 1.38, "accel": 0.8, "brake": 3.91, "steer_speed": 6.0, "grip": 6.0, "height": 0.4 }
     },
     "ny_truck": {
       "extends": "truck",
@@ -86,7 +86,7 @@
         "axles": [14.5, 71]
       },
       "damage": { "health": 240 },
-      "handling": { "max_speed": 1.12, "accel": 0.63, "brake": 3.0, "steer_speed": 5.0 }
+      "handling": { "max_speed": 1.29, "accel": 0.72, "brake": 3.45, "steer_speed": 5.0 }
     },
     "ny_ambulance": {
       "extends": "ambulance",
@@ -99,7 +99,7 @@
         "indicators": [[6.5, 8], [29.5, 8], [6.5, 63], [29.5, 63]]
       },
       "damage": { "health": 170 },
-      "handling": { "max_speed": 1.7, "accel": 1.05, "grip": 7.5, "steer_speed": 9.0 }
+      "handling": { "max_speed": 1.95, "accel": 1.21, "grip": 7.5, "steer_speed": 9.0 }
     },
     "ny_muscle": {
       "extends": "car",
@@ -116,9 +116,9 @@
       },
       "damage": { "health": 110 },
       "handling": {
-        "max_speed": 2.65,
-        "accel": 2.3,
-        "brake": 5.0,
+        "max_speed": 3.05,
+        "accel": 2.64,
+        "brake": 5.75,
         "max_steer": 0.55,
         "steer_speed": 11.0,
         "grip": 7.0,
@@ -129,7 +129,7 @@
     "ny_motorbike": {
       "extends": "motorbike",
       "sprites": ["ny_motorbike"],
-      "handling": { "max_speed": 2.15, "accel": 2.1, "max_steer": 0.7, "steer_speed": 11.0, "grip": 7.0 }
+      "handling": { "max_speed": 2.47, "accel": 2.42, "max_steer": 0.7, "steer_speed": 11.0, "grip": 7.0 }
     }
   }
 }

@@ -17,8 +17,8 @@
       },
       "damage": { "health": 150 },
       "handling": {
-        "max_speed": 1.8,
-        "accel": 1.2,
+        "max_speed": 2.07,
+        "accel": 1.38,
         "max_steer": 0.5,
         "height": 0.4
       }

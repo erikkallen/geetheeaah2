@@ -70,7 +70,7 @@ const SEARCH_RADIUS: f32 = 8.0;
 const SEARCH_SPOT_SECS: f32 = 8.0;
 const SEARCH_REACHED: f32 = 2.0;
 /// Searching, police cars go at most this fast (cells/s).
-const SEARCH_SPEED: f32 = 1.0;
+const SEARCH_SPEED: f32 = 1.15;
 const OFFICER_SEARCH: f32 = 4.0;
 const OFFICER_SPOT_SECS: f32 = 5.0;
 /// At most this many police cars at once (fewer at low levels: one per star).

@@ -180,7 +180,7 @@ fn keep_traffic(
 
 /// Drive on the right: lane centre this far from the road's middle.
 const LANE: f32 = 0.19;
-const CRUISE_SPEED: f32 = 1.1;
+const CRUISE_SPEED: f32 = 1.27;
 /// Turn arcs have this radius, unless the vehicle can't turn that tight (`turn_radius`). Up to
 /// about 1.06 a right turn stays off the sidewalk corner.
 const TURN_RADIUS: f32 = 0.75;
