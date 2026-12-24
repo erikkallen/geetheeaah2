@@ -147,6 +147,11 @@ impl Guard {
         self.car = Some(car);
     }
 
+    /// The alarm goes for them now, wherever the player is.
+    pub fn alarm(&mut self) {
+        (self.alert, self.shoot_in) = (self.alert.max(1.0), self.shoot_in.max(0.5));
+    }
+
     /// Shooting, or after the player.
     #[cfg(test)]
     pub fn alarmed(&self) -> bool {

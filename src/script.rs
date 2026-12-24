@@ -31,6 +31,7 @@ pub const CALLS: &[&str] = &[
     "objective", "target", "timer", "time_left", "reward", "unlock", "fail", "passed", "stay_in_car", "let_out", "drop_off", "crash_costs",
     "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "road_cells", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
     "mark", "unmark", "rings_at", "wanted", "spawn_guard", "spawn_target", "flee_in", "give_gun",
+    "walk_to", "position", "set_look", "crashes", "road_block", "spawn_object", "carry", "alarm",
 ];
 
 const PRELUDE: &str = r#"

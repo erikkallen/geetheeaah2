@@ -10,7 +10,7 @@ until the player has done it, and then the next line runs.
 | What you want | What to do |
 |---|---|
 | A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, the phone it names with `rings_at` rings for it (see [Which phone rings](#which-phone-rings)). |
-| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`) and Ramona's (`ramona_*`) chains run side by side. |
+| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`), Ramona's (`ramona_*`) and Doyle's (`doyle_*`) chains run side by side. |
 | A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
 | A new game function | See [Adding a game function](#adding-a-game-function). |
 
@@ -59,6 +59,7 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 | Jake, who you owe $500,000 | `jake_1_intro` (the debt), `jake_2_cars` (steal a sports or upgraded car, deliver it across town; $2,000 for a sports car, a tenth off per crash), `jake_3_cop` (kill a cop, lose three stars; $4,000, unlocks the shotgun) |
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
+| Doyle, who plans robberies | `doyle_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `doyle_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
 
 ## An example
 
@@ -110,6 +111,20 @@ spawn_guard(k.at + vec(0.8, 0, 0), k.heading, man)
 mark(man)
 objective("Kill Nando Salazar before he drives off")
 if not wait_kill(man) then fail("Nando got away") end
+```
+
+A robbery with you at the wheel (`assets/missions/doyle_1_stickup.luau`, shortened):
+
+```lua
+wait_stop(store, 1.0)
+local eddie = let_out(store)[1]                 -- out on that side, and he stays with the script
+set_look(eddie, "robber")
+walk_to(eddie, { store, inside })               -- to the kerb, then through the door
+wait_seconds(10)
+carry(eddie, "money_bag")
+walk_to(eddie, store, true)                     -- back to the kerb, running
+wanted(2)
+if not wait_pick_up(eddie, 1.5) then fail("Eddie is dead") end
 ```
 
 A side job that loops, like `assets/missions/taxi.luau`:
@@ -165,12 +180,19 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `reward(money)` | pays the player |
 | `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). |
 | `wanted(level)` | raises the wanted level to `level` (if it's lower), as if the police were told where the player is. At 2 stars or less a respray at any garage loses them; from 3 on the police shoot. |
+| `road_block()` | from 3 stars the next road block (`src/roadblocks.rs`) comes as soon as there's a place for it ahead of the player's car |
 | `mark(handle)` | a pulsing pink ring on the ground round a car or person, until `unmark`, until it's gone or dead, or until the mission ends. Mark the one that counts when others look the same. The first mark shows the "A marked job" hint. |
 | `unmark(handle or nil)` | takes the marks off that car or person; `nil`: every mark |
 | `fail(reason)` | MISSION FAILED with `reason`; the script ends |
 | `passed(line)` | MISSION PASSED now (with `line`, or the money earned since the last one); the script goes on (for side jobs that loop) |
 | `stay_in_car(reason)` | from now on, getting out of the mission car fails the mission with `reason` |
-| `let_out()` | the passengers get out beside the mission car |
+| `let_out(towards)` | the passengers get out beside the mission car and go their way. With a place, `towards`: on that side of the car, and they stand there until `walk_to` or `wait_pick_up`. Returns a list of their handles. |
+| `walk_to(person, place or list, run)` | sends someone from `let_out(place)` or `spawn_person` to a place, or past each place of a list in turn (straight, through anything in the way: go through a door by way of the kerb in front of it). They stay there. With `run = true` they hurry. `wait_pick_up` waits until they are there; then they get in. |
+| `position(handle)` | where that car or person is, or nil: gone, dead or a wreck |
+| `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"` |
+| `carry(person, object)` | puts a map object (a name from the defs, with a square image) on their back, e.g. `"money_bag"`; it goes when they get in |
+| `spawn_object(name, pos, angle)` | puts up a map object (a name from the defs, with a square image) until the mission ends, e.g. `"bank_sign"`. Only to look at: nothing bumps into it. |
+| `crashes()` | the mission car's crashes so far (0 again after a repair): compare with the count at the start of a drive |
 | `drop_off()` | the passengers leave the car without being spawned (into the hospital); returns how many |
 | `crash_costs(seconds)` | from now on each crash of the mission car (damage.rs counts them) takes `seconds` off the timer; `0` or nil: off |
 | `hospital()` | the road cell centre by the hospital sign (where an ambulance stops), or nil on a map without a hospital |
@@ -180,8 +202,9 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from the road nearest `from` (within 4 cells): `{ at, road, heading, cells }`, or nil. `at` is where a person stands, `road` the road cell's centre, `heading` faces the road. A car parked at the side of that road: `spawn_car(sprite, k.road + vector.normalize(k.at - k.road) * 0.25, k.heading + math.pi / 2)`. |
 | `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil. `to` can be a list of places: the length of a route past all of them, each time to the nearest one left. For timers, see [Timers](#timers). |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
-| `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: `"candy"`, or nil for a random one. Returns its handle. |
+| `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: as `set_look`, or nil for a random one. Returns its handle. |
 | `spawn_guard(pos, heading, boss)` | an armed guard (dark suit) at the free spot nearest `pos`. With a `boss` (a person's handle) they stay with them, else at that spot. The alarm goes when they see the player with a gun in hand, or very close, hear the player shoot or an explosion, or when one of them or the boss is hurt; it reaches everyone with the same boss and guards nearby. Then they shoot, and come after the player a little. Dead, they drop their gun. Returns their handle. They stop, and go once out of view, when the mission ends. See `src/guards.rs`. |
+| `alarm(guard)` | the alarm goes for that guard (and who is with them) now, wherever the player is |
 | `spawn_target(pos, heading, armed)` | someone to kill (white suit and hat), who stands there until the alarm goes: then they run from the player, or with `armed = true` they stay and shoot, and take more bullets. Returns their handle. |
 | `flee_in(target, car)` | when the alarm goes, that (unarmed) target runs to `car` (from `spawn_car`), whose driver takes them away over the roads. Arrow and mark go along. With the car on fire or its driver pulled out they get out and run; a car that blows up kills them; if they can't get to it they run off on foot. |
 | `give_gun(kind, ammo)` | gives the player a gun (`assets/defs/weapons.json`), or its ammo if they have it; `ammo` default: that of a pickup |
@@ -210,6 +233,8 @@ the slowest vehicle meant for it. `cargo test each_island` checks that on the re
 | `lola_2_singer` | the west side to the club | 30 | 27 s | 40 s |
 | `lola_3_packages` | the hospital, past all four | 60 | 76 s (15 s to find a car) | 95 s |
 | `lola_4_icecream` | the gun shop, past all three | 46 | 66 s (truck) | 84 s |
+| `doyle_1_stickup` | the diner to the video store | 18 | 18 s | 26 s |
+| `doyle_2_bank` | the last of the crew to the bank | 12 to 18 | 16 to 23 s (old car) | 22 to 29 s |
 
 ## When a mission fails
 

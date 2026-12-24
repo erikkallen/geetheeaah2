@@ -55,6 +55,10 @@ pub const STOP_SPEED: f32 = 0.3;
 const ESCAPE: f32 = 15.0;
 /// How fast someone picked up walks to the car (cells per second).
 const GET_IN_SPEED: f32 = 0.8;
+/// ...and who is told to run (`walk_to`).
+const HURRY_SPEED: f32 = 1.2;
+/// Where someone has what they `carry`, from their middle (they face -z).
+const ON_BACK: Vec3 = Vec3::new(0.0, 0.03, 0.09);
 /// Seconds a crash's cost shows by the timer.
 const CRASH_SHOWN: f32 = 2.0;
 
@@ -443,14 +447,28 @@ impl Phones {
 
 /// A person a script spawned waving (`spawn_person(at, heading, true)`): they stand at `at`
 /// facing `heading` while a mission is on, the hand `wave` over their head. When the car that
-/// picks them up stops, they walk to its door (`now`: where they are).
+/// picks them up stops, they walk to its door (`now`: where they are). Also the passengers let out
+/// for something (`let_out(place)`), without a wave: they go where `walk_to` sends them.
 #[derive(Component)]
 pub struct Waiting {
     at: Vec3,
     now: Vec3,
     heading: f32,
-    wave: Entity,
+    wave: Option<Entity>,
+    /// `walk_to`: the places still to pass on the way to `at`, that one last; before anything else.
+    path: Vec<Vec3>,
+    run: bool,
 }
+
+impl Waiting {
+    fn new(at: Vec3, heading: f32, wave: Option<Entity>) -> Waiting {
+        Waiting { at, now: at, heading, wave, path: Vec::new(), run: false }
+    }
+}
+
+/// Something a script put down (`spawn_object`): gone once no mission is on.
+#[derive(Component)]
+pub struct Prop;
 
 /// Where someone at `from` gets into `c`: beside it, on their side.
 fn door(c: &Car, from: Vec3) -> Vec3 {
@@ -525,7 +543,7 @@ impl Plugin for MissionsPlugin {
                 (m.run, m.answered) = (None, None);
                 *g = Guidance::default();
             })
-            .add_systems(Update, (hold_waiting, release_patients).in_set(Stage::Combat))
+            .add_systems(Update, (hold_waiting, release_patients, clear_props).in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
             .add_systems(Update, follow_marks.in_set(Stage::Presentation))
             // after the camera has moved this frame
@@ -642,21 +660,27 @@ fn hold_waiting(
     });
     for (e, mut w, mut p, mut walk, mut t, dead) in &mut people {
         if dead || missions.run.is_none() {
-            commands.entity(w.wave).try_despawn();
+            if let Some(wave) = w.wave {
+                commands.entity(wave).try_despawn();
+            }
             commands.entity(e).remove::<Waiting>();
             continue;
         }
         let car = pick_up.filter(|(people, radius, c)| people.contains(&e) && stopped_by(c, w.now, *radius)).map(|p| p.2);
-        let to = car.map_or(w.at, |c| door(c, w.now));
-        let next = w.now.move_towards(to, GET_IN_SPEED * time.delta_secs());
+        let to = w.path.first().copied().unwrap_or_else(|| car.map_or(w.at, |c| door(c, w.now)));
+        let next = w.now.move_towards(to, if w.run { HURRY_SPEED } else { GET_IN_SPEED } * time.delta_secs());
         let way = next.xz() - w.now.xz();
         (p.pos, walk.moving) = (next, way != Vec2::ZERO);
+        if next == to && !w.path.is_empty() {
+            w.path.remove(0);
+            w.heading = p.heading; // they stay the way they came
+        }
         p.heading = if walk.moving { way.x.atan2(-way.y) } else { w.heading };
         walk.walked += way.length();
         w.now = next;
         *t = sprite::transform(p.pos, p.heading, crate::shapes::PERSON_LIFT);
-        if let Ok((mut t, mut vis)) = waves.get_mut(w.wave) {
-            vis.set_if_neq(if car.is_some() { Visibility::Hidden } else { Visibility::Inherited });
+        if let Some(Ok((mut t, mut vis))) = w.wave.map(|w| waves.get_mut(w)) {
+            vis.set_if_neq(if walk.moving { Visibility::Hidden } else { Visibility::Inherited });
             let s = time.elapsed_secs();
             *t = sprite::transform(w.now + Vec3::new(0.0, 0.0, -0.3 - 0.04 * (s * 6.0).sin().abs()), 0.35 * (s * 8.0).sin(), 0.5);
         }
@@ -671,6 +695,12 @@ fn release_patients(mut commands: Commands, missions: Res<Missions>, mut people:
     for (e, mut down) in &mut people {
         down.left = 0.0;
         commands.entity(e).remove::<Patient>();
+    }
+}
+
+fn clear_props(mut commands: Commands, missions: Res<Missions>, props: Query<Entity, With<Prop>>) {
+    if missions.run.is_none() {
+        props.iter().for_each(|e| commands.entity(e).despawn());
     }
 }
 
@@ -707,6 +737,11 @@ fn people(lua: &Lua, what: Value) -> mlua::Result<Vec<Entity>> {
         return Err(mlua::Error::runtime("whom? an empty list"));
     }
     Ok(people)
+}
+
+/// The look a script names.
+fn look(name: &str) -> mlua::Result<usize> {
+    crate::pedestrians::look(name).ok_or_else(|| mlua::Error::runtime(format!("no look {name:?}")))
 }
 
 /// What a game function did.
@@ -750,6 +785,7 @@ struct Ctx<'w, 's> {
     guards: Query<'w, 's, (&'static mut Guard, Option<&'static Aboard>)>,
     damage: Query<'w, 's, &'static crate::damage::VehicleDamage>,
     shops: Option<Res<'w, crate::shops::ShopDefs>>,
+    road_blocks: Option<ResMut<'w, crate::roadblocks::RoadBlocks>>,
     died: MessageReader<'w, 's, Died>,
     busted: MessageReader<'w, 's, Busted>,
 }
@@ -804,7 +840,7 @@ fn run_missions(scripts: Res<Scripts>, mut missions: ResMut<Missions>, mut cx: C
             missions.run = Some(run);
         }
         Some(end) => {
-            cx.let_out(&mut run);
+            cx.let_out(&mut run, None);
             let banner = match end {
                 End::Passed(line) => {
                     if let Some(c) = run.chain {
@@ -884,7 +920,7 @@ impl Ctx<'_, '_> {
         let picked = match wait {
             Wait::PickUp { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, waiting)| {
                 // the hurt are loaded where they lie, who waits first walks to the car
-                let there = |w: &Waiting| self.mission_car(run).is_some_and(|c| w.now.xz().distance(door(c, w.now).xz()) < 0.05);
+                let there = |w: &Waiting| w.path.is_empty() && self.mission_car(run).is_some_and(|c| w.now.xz().distance(door(c, w.now).xz()) < 0.05);
                 !dead && self.stopped_near(run, p.pos, *radius) && waiting.is_none_or(there)
             })),
             Wait::HandOver { people, radius } => people.iter().position(|&p| self.people.get(p).is_ok_and(|(p, _, dead, _)| !dead && self.beside(p.pos, *radius))),
@@ -948,7 +984,7 @@ impl Ctx<'_, '_> {
             (Wait::PickUp { people, .. }, Reply::Aboard(picked)) => {
                 if let Some(person) = picked.map(|i| people[i]) {
                     if let Ok((.., Some(w))) = self.people.get(person) {
-                        self.commands.entity(w.wave).try_despawn();
+                        w.wave.map(|w| self.commands.entity(w).try_despawn());
                     }
                     self.commands.entity(person).try_despawn();
                 }
@@ -959,7 +995,7 @@ impl Ctx<'_, '_> {
                 // handed over: they're done waiting, and on their way
                 if let Some(person) = picked.map(|i| people[i]) {
                     if let Ok((.., Some(w))) = self.people.get(person) {
-                        self.commands.entity(w.wave).try_despawn();
+                        w.wave.map(|w| self.commands.entity(w).try_despawn());
                     }
                     self.commands.entity(person).try_remove::<Waiting>();
                     self.unmark(Some(person));
@@ -1137,7 +1173,51 @@ impl Ctx<'_, '_> {
                 none()
             }
             "let_out" => {
-                self.let_out(run);
+                let towards: Option<mlua::Vector> = lua.unpack_multi(args)?;
+                let out: Vec<Ent> = self.let_out(run, towards.map(v3)).into_iter().map(Ent).collect();
+                ret(out.into_lua(lua)?)
+            }
+            "walk_to" => {
+                let (Ent(who), way, hurry): (Ent, Value, Option<bool>) = lua.unpack_multi(args)?;
+                let path: Vec<Vec3> = match way {
+                    Value::Table(t) => t.sequence_values::<mlua::Vector>().map(|p| p.map(v3)).collect::<mlua::Result<_>>()?,
+                    v => vec![v3(lua.unpack(v)?)],
+                };
+                let Some(&at) = path.last() else { return Err(mlua::Error::runtime("where to? an empty list")) };
+                // queued: they may have been spawned just now
+                self.commands.entity(who).queue_silenced(move |mut who: EntityWorldMut| {
+                    let Some((pos, heading)) = who.get::<Pedestrian>().map(|p| (p.pos, p.heading)) else { return };
+                    let mut w = who.entry::<Waiting>().or_insert_with(|| Waiting::new(pos, heading, None)).into_mut();
+                    (w.at, w.path, w.run) = (at, path, hurry == Some(true));
+                });
+                none()
+            }
+            "position" => {
+                let Ent(e) = lua.unpack_multi(args)?;
+                ret(self.place(e).map(vector).into_lua(lua)?)
+            }
+            "set_look" => {
+                let (Ent(who), name): (Ent, String) = lua.unpack_multi(args)?;
+                crate::pedestrians::set_look(&mut self.commands, who, look(&name)?);
+                none()
+            }
+            "crashes" => ret(self.crashes(run).into_lua(lua)?),
+            "road_block" => {
+                if let Some(blocks) = &mut self.road_blocks {
+                    blocks.wait = 0.0;
+                }
+                none()
+            }
+            "spawn_object" => {
+                let (name, at, angle): (String, mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
+                let (e, lift) = self.object(&name)?;
+                self.commands.entity(e).insert((InPlay, Prop, sprite::transform(v3(at), angle.unwrap_or(0.0), lift)));
+                none()
+            }
+            "carry" => {
+                let (Ent(who), name): (Ent, String) = lua.unpack_multi(args)?;
+                let (e, _) = self.object(&name)?;
+                self.commands.entity(e).insert((ChildOf(who), Transform::from_translation(ON_BACK)));
                 none()
             }
             "drop_off" => {
@@ -1209,6 +1289,15 @@ impl Ctx<'_, '_> {
                 let e = guards::spawn(&mut self.commands, &self.map.map, v3(at), heading.unwrap_or(0.0), role, None);
                 ret(Ent(e).into_lua(lua)?)
             }
+            "alarm" => {
+                let Ent(who) = lua.unpack_multi(args)?;
+                self.commands.entity(who).queue_silenced(|mut who: EntityWorldMut| {
+                    if let Some(mut g) = who.get_mut::<Guard>() {
+                        g.alarm();
+                    }
+                });
+                none()
+            }
             "flee_in" => {
                 let (Ent(who), Ent(car)): (Ent, Ent) = lua.unpack_multi(args)?;
                 // queued: they may have been spawned just now
@@ -1231,7 +1320,7 @@ impl Ctx<'_, '_> {
             }
             "spawn_person" => {
                 let (at, heading, waving, look): (mlua::Vector, Option<f32>, Option<bool>, Option<String>) = lua.unpack_multi(args)?;
-                let look = look.map(|n| crate::pedestrians::look(&n).ok_or_else(|| mlua::Error::runtime(format!("no look \"{n}\"")))).transpose()?;
+                let look = look.map(|n| self::look(&n)).transpose()?;
                 let (at, heading) = (v3(at), heading.unwrap_or(0.0));
                 let e = crate::pedestrians::spawn_pedestrian(&mut self.commands, at, heading);
                 if let Some(look) = look {
@@ -1245,7 +1334,7 @@ impl Ctx<'_, '_> {
                         let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
                         world.entity_mut(wave).insert((Mesh3d(mesh), MeshMaterial3d(material)));
                     });
-                    self.commands.entity(e).insert(Waiting { at, now: at, heading, wave });
+                    self.commands.entity(e).insert(Waiting::new(at, heading, Some(wave)));
                 }
                 ret(Ent(e).into_lua(lua)?)
             }
@@ -1258,6 +1347,22 @@ impl Ctx<'_, '_> {
             }
             _ => Err(mlua::Error::runtime("not a game function")),
         }
+    }
+
+    /// Map object `name` of assets/defs, drawn, for the caller to place; and how high its origin goes.
+    fn object(&mut self, name: &str) -> mlua::Result<(Entity, f32)> {
+        let def = self.defs.objects.get(name).ok_or_else(|| mlua::Error::runtime(format!("no object {name:?}")))?;
+        let (sprite, size, lift) = (def.sprite.clone(), def.size, def.lift + crate::shapes::OBJECT_LIFT);
+        let texture = self.assets.load(format!("textures/{sprite}.png"));
+        let e = self.commands.spawn_empty().id();
+        self.commands.queue(move |world: &mut World| {
+            let mesh = world.resource_mut::<Assets<Mesh>>().add(crate::shapes::object(&sprite, [size, size], lift));
+            let material = world.resource_mut::<Assets<StandardMaterial>>().add(sprite::material(texture));
+            if let Ok(mut e) = world.get_entity_mut(e) {
+                e.insert((Mesh3d(mesh), MeshMaterial3d(material)));
+            }
+        });
+        Ok((e, lift))
     }
 
     /// The map's garage cells, at the height a car stands on them.
@@ -1276,10 +1381,11 @@ impl Ctx<'_, '_> {
         if earned > 0 { crate::hud::money_text(earned) } else { String::new() }
     }
 
-    /// The passengers get out, beside the mission's car.
-    fn let_out(&mut self, run: &mut Run) {
-        let Some((pos, heading, half)) = self.mission_car(run).map(|c| (c.pos, c.heading, c.half)) else { return };
-        let side = right(heading) * (half.y + 0.15);
+    /// The passengers get out, beside the mission's car, and go their way; with `towards` on that
+    /// side, and they stand there for the script to send somewhere (`walk_to`).
+    fn let_out(&mut self, run: &mut Run, towards: Option<Vec3>) -> Vec<Entity> {
+        let mut out = Vec::new();
+        let Some((pos, heading, side)) = self.mission_car(run).map(|c| (c.pos, c.heading, towards.map_or(right(c.heading) * (c.half.y + 0.15), |to| (door(c, to) - c.pos).xz()))) else { return out };
         let ahead = Vec2::new(heading.sin(), -heading.cos());
         for i in 0..std::mem::take(&mut run.passengers) {
             // one after another along the car
@@ -1288,8 +1394,13 @@ impl Ctx<'_, '_> {
             if let Some(&look) = run.looks.get(i as usize) {
                 crate::pedestrians::set_look(&mut self.commands, e, look);
             }
+            if towards.is_some() {
+                self.commands.entity(e).insert(Waiting::new(pos + Vec3::new(at.x, 0.0, at.y), heading, None));
+            }
+            out.push(e);
         }
         run.looks.clear();
+        out
     }
 
     /// The objective line and the arrow, for the wait on.
