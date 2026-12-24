@@ -165,7 +165,7 @@ for x, z in LAND | piers:
         ground(x, z, IDX["sidewalk_worn" if (x, z) in ringed else "ny_concrete" if x < -32 and z > 12 else "lot_rubble" if 50 < x < 65 else "quay_stone"])
     else:
         ground(x, z, IDX["sidewalk_worn"])
-wet = {(x + a, z + b) for x, z in LAND | piers | on_bridge for a, b in disc(3)} | set(span((49, 14, 68, 20))) | set(span((49, 54, 68, 62)))
+wet = {(x + a, z + b) for x, z in LAND | piers | on_bridge | set(span(SHIP)) for a, b in disc(2)} | set(span((49, 14, 68, 20))) | set(span((49, 54, 68, 62)))
 for c in wet - LAND - piers - on_bridge:
     ground(*c, IDX["water"])
 
@@ -324,7 +324,7 @@ SPECIAL = [
     ((91, 37), "w", 5, "s", "hospital", "Brooklyn hospital"),
     ((75, 53), "w", 5, "s", "gun shop", "Brooklyn gun shop"),
 ]
-CHURCHES = {"Harlem church": (6, -26, "s"), "East Side church": (38, -16, "s"), "midtown church": (-19, 19, "n"),
+CHURCHES = {"Harlem church": (6, -23, "s"), "East Side church": (38, -16, "s"), "midtown church": (-19, 19, "n"),
             "Trinity": (4, 53, "n"), "Brooklyn church": (83, 60, "n")}
 open_lots, yards, gardens = [], [], []
 keep_clear = set()  # sidewalk where nothing may stand: ramps, stairs, the ways in
@@ -408,7 +408,7 @@ def neon_square(x0, z0, x1, z1):
     """Broadway's square: open paving, wet from the rain, with the signs on every side."""
     for x in range(x0, x1 + 1):
         for z in range(z0, z1 + 1):
-            ground(x, z, IDX["ny_plaza_wet" if (x + z) % 3 == 0 else "ny_plaza"])
+            ground(x, z, IDX["ny_plaza_wet" if rng.random() < 0.3 else "ny_plaza"])
     # a theatre in the middle, all adverts, more of them leaning back on its roof
     ads = ("ny_ad_cola", "ny_ad_tv", "ny_ad_show", "ny_ad_smoke")
     cx, cz = x0 + 2, z0 + 5
@@ -721,6 +721,8 @@ for x, z in sorted(rd):  # every fifth cell of a straight road a lamp, sides alt
     side = (x + z) // 5 % 2
     if x == EL_X and conn == {"n", "s"} and z % 2:
         continue  # a pillar stands there
+    if doors := door_front & set(nb4((x, z))):  # not in front of a door
+        side = max(doors) > (x, z)
     if conn == {"n", "s"}:
         obj(x + (POST if side else 1 - POST), z + 0.5, "street_light", 0.5, angle=PI / 2 if side else -PI / 2, lift=0.6, radius=0.04, trunk=0.015)
     else:
@@ -777,6 +779,18 @@ for i, (x, z) in enumerate(((17.5, -18), (-28.5, 10), (12.5, 45), (30.5, 38), (-
     done = any(put("subway_entrance", x + dx, z + (1.68 if side else -0.68), PI / 2) for dx in (0, 1, -1, 2, -2, 3) for side in (1, 0))
     assert done, f"no room for the subway at {(x, z)}"
 
+for x0, z0, w, d in open_lots:
+    for u in range(w):  # a fence along the street, a length of it gone
+        for z, s in ((z0, "n"), (z0 + d - 1, "s")):
+            if (x0 + u, z + SIDES[s][1]) in ringed and rng.random() < 0.6:
+                edge_obj(x0 + u, z, s, "fence_chain", 1.0, 0.125)
+
+for x, z in LAND:  # the mouths of the alleys stay open
+    for dx, dz in SIDES.values():
+        gap = lambda c: (c[0], 1, c[1]) not in blocks and (c[0] + dz, 1, c[1] + dx) in blocks and (c[0] - dz, 1, c[1] - dx) in blocks
+        if gap((x + dx, z + dz)) or gap((x, z)):
+            keep_clear.add((x, z))
+
 STUFF = {"Harlem": ("trash_bags",) * 5 + ("burn_barrel", "burn_barrel", "crates", "trash_can_full", "dumpster", "hydrant"),
          "East Side": ("trash_bags",) * 4 + ("trash_can_full", "newspaper_box", "mailbox", "dumpster", "crates", "hydrant"),
          "midtown": ("trash_bags", "trash_bags", "newspaper_box", "newspaper_box", "hot_dog_cart", "news_stand", "mailbox", "trash_can_full", "hydrant"),
@@ -802,10 +816,6 @@ for px, pz, a in bay_spots:  # meters where it costs something to park
         put("parking_meter", *((px + 0.3, pz - 0.24 * s) if a else (px - 0.24 * s, pz + 0.3)), 0.0)
 
 for x0, z0, w, d in open_lots:
-    for u in range(w):  # a fence along the street, a length of it gone
-        for z, s in ((z0, "n"), (z0 + d - 1, "s")):
-            if (x0 + u, z + SIDES[s][1]) in ringed and rng.random() < 0.6:
-                edge_obj(x0 + u, z, s, "fence_chain", 1.0, 0.125)
     for name in ("burn_barrel", "trash_bags", "crates", "trash_bags", "tree_bare", "wrecked_car", "trash_bags"):
         tries(8, name, lambda: (x0 + rng.uniform(0.4, w - 0.4), z0 + rng.uniform(0.4, d - 0.4)))
 for x0, z0, w, d in gardens:
@@ -910,6 +920,10 @@ def hollow():
 
 
 hollow()
+turnable = {T(n): IDX[n] for n in ("sidewalk_worn", "ny_concrete", "ny_plaza_wet", "lot_rubble", "ny_lawn", "grass_dead", "ny_mud", "ny_path")}
+for k, (faces, _) in blocks.items():  # the same cracks and puddles all over, but not all the same way round
+    if k[1] == 0 and faces[0] in turnable and rng.random() < 0.5:
+        faces[0] = tile(turnable[faces[0]], rng.randint(1, 3))
 
 # ---------------------------------------------------------------- checks, and out with it
 seen = flood((24, 24), lambda c: c in rd)

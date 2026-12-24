@@ -294,7 +294,7 @@ def write_map(name, compact=False):
     text = re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":")
     if compact:
         text = text.replace(",rot:0", "").replace(",flip:false", "").replace(",collides:true", "")
-        text = re.sub(r"(,None)+\)", ")", text)
+        text = "#![enable(implicit_some)]\n" + re.sub(r"Some\((\([^()]*\))\)", r"\1", re.sub(r"(,None)+\)", ")", text))
     (ROOT / "assets" / name).write_text(text)
 
 
