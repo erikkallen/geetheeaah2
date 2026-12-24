@@ -1,6 +1,6 @@
 {
   "taxis": {
-    "sprites": ["car_yellow", "ny_cab"],
+    "sprites": ["car_yellow"],
     "pickup_cells": [3, 10],
     "trip_cells": [15, 50],
     "base": 20,
