@@ -51,12 +51,12 @@ fn game_events_ask_for_their_sounds() {
     game.get_mut::<Car>(car).impact = 3.0;
     game.frame();
     let heard = once(&game);
-    for s in [Sfx::Gunshot, Sfx::Explosion, Sfx::Door, Sfx::Busted, Sfx::Wasted, Sfx::Crash] {
+    for s in [Sfx::Gunshot, Sfx::Explosion, Sfx::Door, Sfx::Busted, Sfx::Wasted, Sfx::Smash] {
         assert!(heard.contains(&s), "{s:?} not asked for: {heard:?}");
     }
     game.get_mut::<Car>(car).impact = 3.0;
     game.frame();
-    assert!(!once(&game).contains(&Sfx::Crash), "one crash sound per bump, not per frame");
+    assert!(!once(&game).contains(&Sfx::Smash), "one crash sound per bump, not per frame");
 
     // loops: the alarm (not the frozen car's), the siren only while wanted
     assert!(loops(&game).contains(&(alarm, Sfx::Alarm)));
@@ -101,11 +101,22 @@ fn game_events_ask_for_their_sounds() {
     assert!(loops(&game).contains(&(ai, Sfx::Traffic)) && !loops(&game).contains(&(car, Sfx::Traffic)), "{:?}", loops(&game));
     game.world().entity_mut(ai).despawn();
 
-    // on foot: footsteps
+    // the gun in hand has its own shot
+    game.world().entity_mut(player).insert(crate::common::Weapon { kind: "shotgun".into(), ammo: 0 });
+    game.world().write_message(ShotFired { shooter: player, from: at, heading: 0.0 });
+    game.frame();
+    assert!(once(&game).contains(&Sfx::Shotgun) && !once(&game).contains(&Sfx::Gunshot));
+    game.world().entity_mut(player).remove::<crate::common::Weapon>();
+
+    // on foot: footsteps, by the ground
     game.drive(None);
     game.place(at - Vec3::Z * 1.5);
     game.press(KeyCode::KeyA);
-    assert!(game.until(1.0, |g| once(g).contains(&Sfx::Step)), "no footsteps");
+    assert!(game.until(1.0, |g| once(g).contains(&Sfx::StepSoft)), "no footsteps on the grass");
+    game.release(KeyCode::KeyA);
+    game.place(Vec3::new(35.5, 1.0, 1.5));
+    game.press(KeyCode::KeyA);
+    assert!(game.until(1.0, |g| once(g).contains(&Sfx::Step)), "no footsteps on the road");
 
     // MISSION PASSED and a dialog line going by
     game.world().insert_resource(crate::missions::Guidance { banner: Some((true, String::new())), ..default() });

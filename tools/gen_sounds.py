@@ -1,432 +1,683 @@
-"""Generate the game's sounds into assets/sounds/*.ogg: simple synthesis (square waves, sweeps,
-noise bursts) for the retro look. Mono, 22050 Hz, encoded with ffmpeg (libvorbis).
+"""Generate the game's sounds into assets/sounds/*.ogg: synthesis with numpy, encoded with ffmpeg
+(libvorbis). Mono, 44100 Hz. Music (the radio's songs) is in tools/radio.py.
 
-Loops (engine, tyres, horn, alarm, sirens, phone, rain, wind, street, shark, radio) are cut to whole periods so they repeat without
-a click; the engine is pitched up by the game (playback speed), so it is one low note.
-Each sound uses its own random.Random(seed): changing one never changes another.
-Usage: python3 tools/gen_sounds.py [out_dir]
+A sound with several takes is written as name_1.ogg, name_2.ogg...: `Sfx::file` in src/audio.rs has
+their number, the game picks one. Loops are made round: filters, echoes and everything mixed in go
+on past the end at the start, so they repeat without a click. Engines are pitched by the game
+(0.7 at rest to 1.8 at top speed).
+Each sound has its own loudness (`SOUNDS`: dB, its loudest tenth of a second as the ear weighs it),
+so the balance is in one table. Each take has its own random numbers: changing one never changes another.
+Usage: python3 tools/gen_sounds.py [--only name,name] [out_dir]
 """
-import math, random, struct, subprocess, sys, tempfile, wave
+import subprocess, sys, zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-RATE = 22050
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent.parent / "assets/sounds")
+import numpy as np
+
+SR = 44100
+TAU = 2 * np.pi
 
 
+# ---------------------------------------------------------------- tools
 def n(secs):
-    return int(secs * RATE)
+    return int(round(secs * SR))
 
 
-def square(phase):
-    return 1.0 if phase % 1.0 < 0.5 else -1.0
+def times(secs):
+    return np.arange(n(secs)) / SR
 
 
-def tone(freqs, secs, wave_fn=square, whole=False):
-    """A tone following `freqs(t)` (Hz). `whole`: frequency scaled so the phase ends on a whole
-    cycle (for loops)."""
-    count = n(secs)
-    phases, p = [], 0.0
-    for i in range(count):
-        phases.append(p)
-        p += freqs(i / RATE) / RATE
-    k = round(p) / p if whole and p > 0 else 1.0
-    return [wave_fn(ph * k) for ph in phases]
+def noise(secs, rng):
+    return rng.standard_normal(n(secs))
 
 
-def noise(secs, rng, smooth=0.0):
-    """White noise; `smooth` 0..1 low-passes it (one pole)."""
-    out, y = [], 0.0
-    for _ in range(n(secs)):
-        y = smooth * y + (1 - smooth) * rng.uniform(-1, 1)
-        out.append(y)
-    return out
+def shape(x, curve):
+    """Through a filter: `curve(frequencies)` is how much of each stays. Round, for loops."""
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    return np.fft.irfft(np.fft.rfft(x) * curve(f), len(x))
 
 
-def env(samples, attack=0.005, decay=None):
-    """Short fade-in, and an exponential decay with time constant `decay` (seconds) if given."""
-    out = []
-    for i, s in enumerate(samples):
-        t = i / RATE
-        a = min(1.0, t / attack) if attack else 1.0
-        d = math.exp(-t / decay) if decay else 1.0
-        out.append(s * a * d)
-    return out
+def band(x, lo=0, hi=SR, steep=2):
+    """Between `lo` and `hi` Hz; at the ends of a one-shot it needs some silence to ring into."""
+    def curve(f):
+        low = 1 / np.sqrt(1 + (lo / np.maximum(f, 1e-3)) ** (2 * steep)) if lo else 1.0
+        return low / np.sqrt(1 + (f / hi) ** (2 * steep))
+    return shape(x, curve)
 
 
-def mix(*tracks):
-    length = max(len(t) for t in tracks)
-    return [sum(t[i] for t in tracks if i < len(t)) for i in range(length)]
+def peak_at(x, centres, width=0.12, floor=0.0):
+    """Resonances: (Hz, how strong) each, as a horn, a pipe or a throat has them."""
+    return shape(x, lambda f: floor + sum(a * np.exp(-(np.log(np.maximum(f, 1) / c) / width) ** 2) for c, a in centres))
 
-
-def gain(samples, g):
-    return [s * g for s in samples]
-
-
-def cat(*tracks):
-    return [s for t in tracks for s in t]
-
-
-def silence(secs):
-    return [0.0] * n(secs)
-
-
-def notes(seq, wave_fn=square):
-    """(Hz, seconds) one after another, each with a short decay."""
-    return cat(*[env(tone(lambda t, f=f: f, d, wave_fn), decay=d * 0.7) if f else silence(d) for f, d in seq])
-
-
-def sine(phase):
-    return math.sin(2 * math.pi * phase)
-
-
-def triangle(phase):
-    x = phase % 1.0
-    return 4 * x - 1 if x < 0.5 else 3 - 4 * x
-
-
-def engine():
-    # 55 Hz rumble: square plus a fifth, a little noise; exactly 27 periods of 400 samples
-    period = 400
-    rng = random.Random(101)
-    s = [0.6 * square(i / period) + 0.3 * square(i * 1.5 / period) + 0.15 * rng.uniform(-1, 1) for i in range(period * 27)]
-    return gain(s, 0.5)
-
-
-def tyres():
-    rng = random.Random(102)
-    hiss = noise(0.6, rng, 0.3)
-    squeal = tone(lambda t: 1100 + 60 * math.sin(2 * math.pi * 5 * t), 0.6, triangle, whole=True)
-    return gain(mix(gain(hiss, 0.5), gain(squeal, 0.35)), 0.6)
-
-
-def horn():
-    a = tone(lambda t: 400, 0.5, whole=True)
-    b = tone(lambda t: 500, 0.5, whole=True)
-    return gain(mix(a, b), 0.25)
-
-
-def alarm():
-    # whoop-whoop: 0.25 s up at 1300 Hz, 0.25 s at 900 Hz
-    return gain(tone(lambda t: 1300 if t % 0.5 < 0.25 else 900, 1.0, whole=True), 0.3)
-
-
-def siren_police():
-    # a wail: up and down over 2 s
-    return gain(tone(lambda t: 750 + 450 * math.sin(math.pi * t) ** 2, 2.0, triangle, whole=True), 0.5)
-
-
-def siren_ambulance():
-    # hi-lo
-    return gain(tone(lambda t: 960 if t % 1.0 < 0.5 else 770, 1.0, triangle, whole=True), 0.5)
-
-
-def phone():
-    # a ring burst (440 + 480 Hz, warbling at 20 Hz), then quiet
-    ring = tone(lambda t: 460 + 20 * square(20 * t), 0.8, whole=True)
-    return cat(gain(ring, 0.3), silence(1.2))
-
-
-def crash():
-    rng = random.Random(103)
-    bang = env(noise(0.5, rng, 0.5), decay=0.12)
-    thump = env(tone(lambda t: 70 - 40 * t, 0.3, triangle), decay=0.08)
-    return gain(mix(bang, gain(thump, 0.8)), 0.9)
-
-
-def explosion():
-    rng = random.Random(104)
-    boom = env(noise(1.4, rng, 0.85), attack=0.01, decay=0.35)
-    rumble = env(tone(lambda t: 50 - 20 * t, 1.4, triangle), decay=0.4)
-    return gain(mix(gain(boom, 2.5), rumble), 0.8)
-
-
-def gunshot():
-    rng = random.Random(105)
-    return gain(env(noise(0.2, rng, 0.2), attack=0.0, decay=0.03), 0.9)
-
-
-def punch():
-    rng = random.Random(106)
-    thud = env(tone(lambda t: 140 - 300 * t, 0.12, triangle), decay=0.03)
-    return gain(mix(thud, env(gain(noise(0.12, rng, 0.6), 0.6), decay=0.02)), 0.9)
-
-
-def step():
-    rng = random.Random(107)
-    return gain(env(noise(0.05, rng, 0.7), attack=0.002, decay=0.012), 0.5)
-
-
-def knock():
-    # a metal clang: a few out-of-tune partials
-    parts = [env(tone(lambda t, f=f: f, 0.4, sine), decay=0.1) for f in (523, 811, 1307)]
-    return gain(mix(*parts), 0.3)
-
-
-def door():
-    rng = random.Random(108)
-    clunk = env(tone(lambda t: 180, 0.12, square), decay=0.025)
-    return gain(mix(gain(clunk, 0.5), env(noise(0.12, rng, 0.4), decay=0.02)), 0.6)
-
-
-def click():
-    return gain(env(tone(lambda t: 1500, 0.03), attack=0.0, decay=0.01), 0.3)
-
-
-C, E, G = 523.25, 659.25, 783.99
-
-
-def passed():
-    return gain(notes([(C, 0.12), (E, 0.12), (G, 0.12), (C * 2, 0.5)]), 0.3)
-
-
-def failed():
-    return gain(notes([(G / 2, 0.2), (E / 2, 0.2), (C / 2, 0.2), (C / 2 * 0.94, 0.6)]), 0.3)
-
-
-def wasted():
-    # a slow fall
-    return gain(env(tone(lambda t: 300 * 0.5 ** t, 1.6), decay=0.9), 0.3)
-
-
-def busted():
-    # "bwah bwah", then a siren blip
-    low = notes([(220, 0.3), (0, 0.05), (165, 0.5)])
-    blip = gain(tone(lambda t: 900 + 600 * t * 4, 0.25, triangle), 0.6)
-    return gain(cat(low, silence(0.1), blip), 0.3)
-
-
-def smooth(samples, k):
-    """One-pole low-pass: k 0 (nothing) .. 1 (everything gone)."""
-    out, y = [], 0.0
-    for s in samples:
-        y = k * y + (1 - k) * s
-        out.append(y)
-    return out
-
-
-def rough(samples, k):
-    """What `smooth` takes away: a high-pass."""
-    return [s - l for s, l in zip(samples, smooth(samples, k))]
-
-
-def looped(samples, fade):
-    """A loop out of a sound that isn't periodic (noise): its last `fade` seconds blend into its start."""
-    f = n(fade)
-    size = len(samples) - f
-    turn = [math.pi / 2 * i / f for i in range(f)]
-    return [samples[i] * math.sin(turn[i]) + samples[size + i] * math.cos(turn[i]) for i in range(f)] + samples[f:size]
-
-
-def swell(samples, volume):
-    """Each sample times volume(t)."""
-    return [s * volume(i / RATE) for i, s in enumerate(samples)]
-
-
-def add(buf, samples, at):
-    """Mixes `samples` into the loop `buf` from sample `at`, on past its end round to its start."""
-    for i, s in enumerate(samples):
-        buf[(at + i) % len(buf)] += s
-
-
-def echo(samples, delay, level, times=3):
-    """Between tall buildings: it comes back a few times, quieter."""
-    return mix(samples, *[cat(silence(delay * k), gain(samples, level**k)) for k in range(1, times + 1)])
-
-
-def rain():
-    # the hiss of it all, and drops ticking close by
-    rng = random.Random(109)
-    hiss = looped(smooth(rough(noise(4.5, rng), 0.8), 0.35), 0.5)
-    for _ in range(260):
-        drop = env(tone(lambda t, f=rng.uniform(1200, 3200): f, 0.012, sine), attack=0.001, decay=0.003)
-        add(hiss, gain(drop, rng.uniform(0.1, 0.4)), rng.randrange(len(hiss)))
-    return gain(hiss, 0.7)
-
-
-def wind():
-    # dull noise with a howl in it that comes and goes (whole swells in 8 s)
-    rng = random.Random(110)
-    low = looped(smooth(smooth(noise(9.0, rng), 0.93), 0.9), 1.0)
-    howl, y, v = [], 0.0, 0.0
-    for i, s in enumerate(noise(9.0, rng)):  # a resonance around 400 Hz, wandering
-        w = 2 * math.pi * (400 + 130 * math.sin(2 * math.pi * i / RATE / 4)) / RATE
-        v += w * (0.05 * s - 0.06 * v - y)
-        y += w * v
-        howl.append(y)
-    howl = looped(howl, 1.0)
-    gust = lambda t: 0.6 + 0.3 * math.sin(2 * math.pi * t / 8) + 0.1 * math.sin(2 * math.pi * t * 3 / 8)
-    return gain(swell(mix(gain(low, 4.0), gain(howl, 2.2)), gust), 0.45)
-
-
-def street():
-    # far traffic: a dull roar that swells as things go by, a little hiss of tyres, engines humming
-    rng = random.Random(111)
-    roar = looped(smooth(smooth(noise(13.0, rng), 0.96), 0.9), 1.0)
-    tyres = looped(smooth(rough(noise(13.0, rng), 0.9), 0.75), 1.0)
-    by = lambda t: 0.6 + 0.25 * math.sin(2 * math.pi * t / 6) + 0.15 * math.sin(2 * math.pi * t * 5 / 12 + 1)
-    hum = mix(*[gain(tone(lambda t, f=f: f, 12.0, triangle, whole=True), 0.05) for f in (62, 83.5, 111)])
-    other = lambda t: 0.5 + 0.5 * math.sin(2 * math.pi * t / 4 + 2)
-    return gain(mix(swell(gain(roar, 6.0), by), swell(gain(tyres, 0.35), other), swell(hum, by)), 0.5)
-
-
-def far_siren():
-    # blocks away: dull, coming and going, echoing off the walls
-    wail = tone(lambda t: 620 + 380 * math.sin(math.pi * t / 2.2) ** 2, 5.0, triangle)
-    wail = swell(wail, lambda t: math.sin(math.pi * t / 5.0) ** 2)
-    return gain(echo(smooth(wail, 0.75), 0.23, 0.45), 0.6)
-
-
-def far_horn():
-    honk = lambda secs: env(tone(lambda t: 370, secs, square), attack=0.02) + silence(0.09)
-    low = lambda secs: env(tone(lambda t: 466, secs, square), attack=0.02) + silence(0.09)
-    pair = lambda secs: swell(mix(honk(secs), low(secs)), lambda t: min(1.0, max(0.0, secs - t) / 0.03))
-    return gain(echo(smooth(smooth(cat(pair(0.16), pair(0.55)), 0.7), 0.6), 0.19, 0.4), 0.3)
-
-
-def subway():
-    # under the street: a rumble that swells, wheels over the rail joints in twos, a faint squeal
-    rng = random.Random(112)
-    secs = 7.0
-    rumble = gain(smooth(smooth(noise(secs, rng), 0.95), 0.93), 9.0)
-    clacks = silence(secs)
-    t = 0.5
-    while t < secs - 0.6:
-        for off in (0.0, 0.13):
-            hit = mix(env(tone(lambda t: 95 - 200 * t, 0.12, triangle), decay=0.04), env(gain(noise(0.05, rng, 0.8), 1.2), decay=0.015))
-            add(clacks, gain(hit, 0.6), n(t + off))
-        t += 0.62
-    squeal = gain(tone(lambda t: 1750 + 40 * math.sin(2 * math.pi * 3 * t), secs, sine), 0.03)
-    return gain(swell(mix(rumble, clacks, squeal), lambda t: math.sin(math.pi * t / secs) ** 1.5), 0.75)
-
-
-def thunder():
-    # a crack, then it rolls away in lumps
-    rng = random.Random(113)
-    secs = 5.0
-    roll = smooth(smooth(noise(secs, rng), 0.93), 0.9)
-    lumps = [(0.12, 1.0, 0.25), (0.7, 0.7, 0.35), (1.35, 0.8, 0.4), (2.3, 0.45, 0.6), (3.2, 0.25, 0.7)]
-    loud = lambda t: sum(a * math.exp(-(((t - at) / w) ** 2)) for at, a, w in lumps) * min(1.0, (secs - t) / 0.5)
-    crack = env(noise(0.35, rng, 0.35), attack=0.002, decay=0.07)
-    return gain(mix(swell(gain(roll, 11.0), loud), gain(crack, 0.5)), 0.9)
-
-
-def swim():
-    # an arm through the water: a soft swish, a few bubbles
-    rng = random.Random(114)
-    swish = swell(smooth(rough(noise(0.42, rng), 0.93), 0.6), lambda t: math.sin(math.pi * t / 0.42) ** 2)
-    drops = silence(0.42)
-    for at in (0.16, 0.23, 0.31):
-        add(drops, gain(env(tone(lambda t, f=rng.uniform(420, 700): f + 1800 * t, 0.05, sine), decay=0.015), 0.25), n(at))
-    return gain(mix(gain(swish, 1.3), drops), 0.6)
-
-
-def splash():
-    # something heavy falls in: a thump, the water thrown up, drops coming down again
-    rng = random.Random(115)
-    thump = env(tone(lambda t: 120 - 160 * t, 0.25, triangle), decay=0.06)
-    spray = env(smooth(rough(noise(1.1, rng), 0.95), 0.45), attack=0.02, decay=0.22)
-    drops = silence(1.1)
-    for _ in range(26):
-        blip = env(tone(lambda t, f=rng.uniform(500, 1300): f + 2500 * t, 0.04, sine), decay=0.01)
-        add(drops, gain(blip, 0.15), n(rng.uniform(0.25, 1.0)))
-    return gain(swell(mix(gain(thump, 0.8), gain(spray, 1.6), drops), lambda t: min(1.0, (1.1 - t) / 0.1)), 0.4)
-
-
-def shark():
-    # something big under you: a heartbeat, low, with a growl of water under it (loops; faster as it nears)
-    rng = random.Random(116)
-    beat = silence(1.4)
-    for at, loud in ((0.05, 1.0), (0.36, 0.7)):
-        add(beat, gain(env(tone(lambda t: 88 - 60 * t, 0.3, triangle), attack=0.01, decay=0.08), loud), n(at))
-    growl = looped(smooth(smooth(noise(1.7, rng), 0.95), 0.9), 0.3)
-    return gain(mix(beat, gain(growl, 3.0)), 0.8)
-
-
-def bite():
-    # water rushing up, then (0.7 s in: water.rs CLOSES) the jaws snap shut
-    rng = random.Random(117)
-    rush = swell(smooth(rough(noise(0.7, rng), 0.95), 0.5), lambda t: (t / 0.7) ** 2)
-    snap = mix(env(noise(0.3, rng, 0.3), attack=0.001, decay=0.04), env(tone(lambda t: 160 - 250 * t, 0.3, square), decay=0.05))
-    return gain(cat(gain(rush, 1.2), gain(snap, 0.8), silence(0.05)), 0.62)
-
-
-def radio():
-    """Sixteen bars of electro, as on a New York car radio in 1983: drum machine, synth bass, a
-    few chords and a lead in the second half. 108 beats a minute is 12,250 samples a beat. Our own tune."""
-    beat = 12250
-    buf = [0.0] * (beat * 4 * 16)
-    rng = random.Random(118)
-    at = lambda bar, step: bar * 4 * beat + step * beat // 4
-    kick = env(tone(lambda t: 48 + 130 * math.exp(-t * 35), 0.28, sine), attack=0.001, decay=0.11)
-    snare = mix(env(noise(0.2, rng, 0.2), attack=0.001, decay=0.055), gain(env(tone(lambda t: 190, 0.12, triangle), decay=0.03), 0.6))
-    hat = env(rough(noise(0.05, rng), 0.5), attack=0.0, decay=0.012)
-    open_hat = env(rough(noise(0.2, rng), 0.5), attack=0.0, decay=0.07)
-    bell = env(mix(tone(lambda t: 562, 0.2), tone(lambda t: 845, 0.2)), attack=0.001, decay=0.045)
-    pitch = lambda semis: 55.0 * 2 ** (semis / 12)  # from the low A
-    fade = lambda s: swell(s, lambda t: min(1.0, max(0.0, len(s) / RATE - t) / 0.01))
-
-    def bass(semis, steps):
-        secs = steps * beat / 4 / RATE * 0.92
-        saw = lambda p: 2 * (p % 1.0) - 1
-        raw = mix(gain(tone(lambda t: pitch(semis), secs, saw), 0.7), gain(tone(lambda t: pitch(semis) * 1.006, secs, square), 0.4))
-        dull, y = [], 0.0
-        for i, s in enumerate(raw):  # the filter closes on every note
-            y += (0.05 + 0.3 * math.exp(-i / RATE / 0.07)) * (s - y)
-            dull.append(y)
-        return fade(env(dull, attack=0.003, decay=0.35))
-
-    def chord(notes_, secs):
-        parts = [tone(lambda t, f=pitch(s) * k: f, secs, triangle) for s in notes_ for k in (0.997, 1.004)]
-        return fade(env(mix(*parts), attack=0.01, decay=0.3))
-
-    def lead(semis, steps):
-        secs = steps * beat / 4 / RATE * 0.95
-        return fade(env(smooth(tone(lambda t: pitch(semis) * (1 + 0.006 * math.sin(2 * math.pi * 5.5 * t)), secs), 0.45), attack=0.008, decay=0.5))
-
-    # root and chord of each bar (semitones above A), twice through
-    roots = [0, 0, 3, 5, 0, 0, 8, 7]
-    chords = [(24, 27, 31), (24, 27, 34), (27, 31, 34), (26, 29, 33), (24, 27, 31), (24, 29, 32), (24, 27, 32), (23, 26, 31)]
-    line = [(0, 0, 3), (3, 12, 1), (4, 0, 2), (7, 10, 1), (8, 0, 2), (10, 12, 2), (13, 7, 1), (14, 10, 2)]  # step, above the root, length
-    tune = {8: [(0, 36, 3), (3, 39, 3), (6, 43, 4), (12, 41, 4)], 9: [(0, 39, 6), (8, 36, 2), (10, 34, 6)], 10: [(0, 39, 3), (3, 43, 3), (6, 46, 6)], 11: [(0, 45, 4), (4, 41, 4), (8, 38, 8)],
-            12: [(0, 36, 3), (3, 39, 3), (6, 43, 4), (12, 48, 4)], 13: [(0, 46, 6), (8, 43, 2), (10, 41, 6)], 14: [(0, 44, 4), (4, 43, 4), (8, 39, 6)], 15: [(0, 38, 4), (4, 35, 4), (8, 31, 6)]}
-    for bar in range(16):
-        for s in (0, 3, 8, 10) if bar % 2 == 0 else (0, 6, 8, 11):
-            add(buf, gain(kick, 0.85), at(bar, s))
-        for s in (4, 12) + ((15,) if bar % 4 == 3 else ()):
-            add(buf, gain(snare, 0.5), at(bar, s))
-        for s in range(16):
-            add(buf, gain(open_hat if s % 8 == 6 else hat, 0.22 if s % 2 == 0 else 0.13), at(bar, s))
-        if bar % 4 >= 2 or bar >= 8:
-            for s in (2, 5, 9, 13):
-                add(buf, gain(bell, 0.07), at(bar, s))
-        for s, up, steps in line:
-            add(buf, gain(bass(roots[bar % 8] + up, steps), 0.75), at(bar, s))
-        for s in (2, 7, 10):
-            add(buf, gain(chord(chords[bar % 8], 0.3), 0.055), at(bar, s))
-        for s, semis, steps in tune.get(bar, []):
-            add(buf, gain(lead(semis, steps), 0.2), at(bar, s))
-    return gain(buf, 0.45)
-
-
-SOUNDS = [engine, tyres, horn, alarm, siren_police, siren_ambulance, phone, crash, explosion, gunshot, punch, step, knock, door, click, passed, failed, wasted, busted,
-          rain, wind, street, far_siren, far_horn, subway, thunder, swim, splash, shark, bite, radio]
-
-
-def write(name, samples):
-    peak = max(1e-9, max(abs(s) for s in samples))
-    scale = min(1.0, 0.95 / peak)
-    with tempfile.NamedTemporaryFile(suffix=".wav") as tmp:
-        with wave.open(tmp.name, "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(RATE)
-            w.writeframes(b"".join(struct.pack("<h", int(max(-1.0, min(1.0, s * scale)) * 32767)) for s in samples))
-        out = OUT / f"{name}.ogg"
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", tmp.name, "-c:a", "libvorbis", "-q:a", "1", "-map_metadata", "-1", "-fflags", "+bitexact", str(out)], check=True)
+
+def decay(secs, tau, attack=0.001):
+    t = times(secs)
+    return np.minimum(1, t / attack) * np.exp(-t / tau)
+
+
+def glide(freq, whole=False):
+    """The phase (in cycles) of a tone following `freq` (Hz per sample); `whole`: ends on a whole cycle."""
+    p = np.cumsum(freq) / SR
+    return p * (round(p[-1]) / p[-1]) if whole else p
+
+
+def saw(phase):
+    """Without the harsh aliasing of a plain one (polyBLEP)."""
+    d = np.maximum(np.diff(phase, append=2 * phase[-1] - phase[-2]), 1e-9)
+    p = phase % 1.0
+    y = 2 * p - 1
+    a, b = p < d, p > 1 - d
+    q = p[a] / d[a]
+    y[a] -= 2 * q - q * q - 1
+    q = (p[b] - 1) / d[b]
+    y[b] -= q * q + 2 * q + 1
+    return y
+
+
+def square(phase, width=0.5):
+    return saw(phase) - saw(phase + width)
+
+
+def put(buf, x, at, level=1.0, wrap=False):
+    """Mixes `x` into `buf` from `at` seconds; `wrap`: past the end round to the start (loops)."""
+    i = n(at)
+    if wrap:
+        np.add.at(buf, (i + np.arange(len(x))) % len(buf), x * level)
+    elif i < len(buf):
+        x = x[: len(buf) - i]
+        buf[i:i + len(x)] += x * level
+    return buf
+
+
+def ring(freqs, decays, levels, secs, rng):
+    """Something struck: a sum of tones dying away."""
+    t = times(secs)
+    return sum(a * np.exp(-t / d) * np.sin(TAU * f * t + rng.uniform(0, TAU)) for f, d, a in zip(freqs, decays, levels))
+
+
+def room(x, secs, rng, wet, lo=150, hi=4000, wrap=False, gap=0.01):
+    """The echo of a street or a hall, `secs` long."""
+    ir = band(noise(secs * 1.2, rng), lo, hi) * np.exp(-6.9 * times(secs * 1.2) / secs)  # (filtered after, its start would ring at its end)
+    ir[: n(gap)] = 0
+    ir /= np.sqrt((ir ** 2).sum())
+    if wrap:
+        ir = np.pad(ir, (0, -len(ir) % len(x))).reshape(-1, len(x)).sum(0)
+        return x + wet * np.fft.irfft(np.fft.rfft(x) * np.fft.rfft(ir), len(x))
+    size = len(x) + len(ir)
+    return np.pad(x, (0, len(ir))) + wet * np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)
+
+
+def hard(x, drive):
+    """Driven till it bends: louder, rougher, never past 1."""
+    return np.tanh(x / (np.abs(x).max() + 1e-9) * drive)
+
+
+def grains(secs, rng, count, lo, hi, tau, spread=lambda r: r.random()):
+    """Many tiny clicks: gravel, glass, crunching snow, rain."""
+    out = np.zeros(n(secs))
+    for _ in range(count):
+        g = rng.standard_normal(n(tau * 5)) * decay(tau * 5, tau, 0.0003)
+        put(out, g, spread(rng) * (secs - tau * 5), rng.uniform(0.2, 1) ** 2)
+    return band(np.pad(out, n(0.05)), lo, hi)[n(0.05):][:len(out)]
+
+
+def swells(secs, rng, parts=3):
+    """A slow, round, random going up and down, 0..1."""
+    t = times(secs) / secs
+    y = sum(np.sin(TAU * (k * t + rng.random())) / k ** 0.5 for k in range(1, parts + 1))
+    return (y - y.min()) / (y.max() - y.min())
+
+
+# ---------------------------------------------------------------- vehicles
+def engine(k, rng):
+    """Firing cylinders ringing in an exhaust pipe: a car's four, a sports car's V8, a truck's
+    diesel, a motorbike's uneven two."""
+    fire, order, pipe, hiss, drive, clatter = [
+        (62, [1, .86, .95, .8], [(95, 1), (190, .7), (420, .35), (900, .12)], .10, 1.6, .0),
+        (84, [1, .55, .9, .7, .6, 1, .5, .85], [(80, 1), (170, 1), (330, .7), (760, .4), (1500, .15)], .12, 2.6, .0),
+        (46, [1, .9, .8, .95, .85, .9], [(60, 1), (125, .9), (260, .4), (520, .2)], .10, 1.8, .5),
+        (58, [1, .8], [(110, 1), (240, .9), (520, .5), (1250, .3)], .08, 2.4, .1),
+    ][k]
+    rounds = round(2.0 * fire / len(order))
+    secs = rounds * len(order) / fire
+    x = np.zeros(n(secs))
+    soft = np.zeros(n(secs))
+    for i in range(rounds * len(order)):
+        late = 0.22 if k == 3 and i % 2 else 0.0  # the bike's limp
+        at = (i + late + rng.normal(0, 0.012)) / fire
+        a = order[i % len(order)] * rng.uniform(0.92, 1.05)
+        puff = decay(0.03, 0.0035, 0.0012) - 0.5 * decay(0.03, 0.007, 0.004)
+        put(x, puff, at % secs, a, wrap=True)
+        put(soft, decay(0.012, 0.0016) * rng.standard_normal(n(0.012)), at % secs, a, wrap=True)
+    body = peak_at(x, pipe, 0.35, 0.03)
+    body = body / np.abs(body).max()
+    air = band(noise(secs, rng), 400, 2600) * (0.5 + 0.5 * np.clip(body, 0, 1))
+    y = hard(body + hiss * air / np.abs(air).max(), drive)
+    if clatter:
+        c = peak_at(soft, [(1100, 1), (2300, .8), (3400, .4)], 0.2)
+        y = y + clatter * 0.35 * c / np.abs(c).max()
+    return band(y, 38, 5000)
+
+
+def tyres(k, rng):
+    """Rubber sticking and slipping: a few wandering squeals over a hiss."""
+    secs = 1.6
+    t = times(secs) / secs
+    y = np.zeros(n(secs))
+    for f, a in [((820, 1), (1240, .7), (1660, .35)), ((690, 1), (1010, .8), (2050, .3))][k]:
+        wander = 1 + 0.03 * np.sin(TAU * (3 * t + rng.random())) + 0.018 * np.sin(TAU * (11 * t + rng.random()))
+        rough = shape(noise(secs, rng), lambda q: (q < 90) * 1.0)
+        tone = saw(glide(f * wander * (1 + 0.012 * rough / rough.std()), whole=True))
+        y += a * tone * (0.65 + 0.35 * swells(secs, rng, 9))
+    y = peak_at(y, [(900, 1), (1700, .9), (3000, .5)], 0.3, 0.05)
+    hiss = band(noise(secs, rng), 1200, 6000) * (0.6 + 0.4 * swells(secs, rng, 12))
+    return y / y.std() + 0.45 * hiss / hiss.std()
+
+
+def horn(k, rng):
+    """Two notes through a trumpet: a car, a sports car, a truck's air horns, a motorbike's beep."""
+    pair = [(415, 523), (494, 622), (185, 233, 277), (610, 0)][k]
+    secs = 1.0
+    y = sum(saw(glide(np.full(n(secs), float(f)), whole=True)) for f in pair if f)
+    y = peak_at(hard(y, 1.6), [[(900, 1), (2100, .8)], [(1100, 1), (2600, .9)], [(380, 1), (900, .8), (1700, .4)], [(1300, 1), (2700, .5)]][k], 0.45, 0.12)
+    return y
+
+
+def alarm(k, rng):
+    """The car's own idea of a panic: whoops, two tones, a horn in bursts."""
+    secs = 2.0
+    t = times(secs)
+    if k == 0:
+        y = square(glide(700 + 900 * (t * 2.5 % 1.0), whole=True))
+    elif k == 1:
+        y = square(glide(np.where(t * 3 % 1 < 0.5, 1180.0, 880.0), whole=True), 0.35)
+    else:
+        on = (t * 2 % 1 < 0.55) * 1.0
+        y = (saw(glide(np.full(len(t), 440.0), True)) + saw(glide(np.full(len(t), 554.0), True))) * shape(on, lambda f: 1 / (1 + (f / 60) ** 2))
+    return room(peak_at(y, [(1250, 1), (2500, .8)], 0.35, 0.08), 0.5, rng, 0.35, wrap=True)
+
+
+def siren(freq, rng):
+    y = hard(saw(glide(freq, whole=True)), 1.5)
+    return room(peak_at(y, [(750, .9), (1400, 1), (2600, .45)], 0.35, 0.04), 0.9, rng, 0.4, wrap=True)
+
+
+def siren_police(k, rng):
+    """The slow wail, and the quick yelp."""
+    t = times(5.0 if k == 0 else 1.6)
+    up = 0.5 - 0.5 * np.cos(TAU * t / 5.0) if k == 0 else 1 - np.abs((t / 0.4) % 1 * 1.6 - 0.8).clip(0, 0.8) / 0.8
+    return siren(620 + 830 * up ** 0.8, rng)
+
+
+def siren_ambulance(k, rng):
+    """Hi-lo, and a slow warble."""
+    t = times(2.4)
+    high = 0.5 + 0.5 * np.tanh(12 * np.sin(TAU * t / 1.2))
+    return siren(690 + 230 * high if k == 0 else 800 + 260 * np.sin(TAU * t / 0.6), rng)
+
+
+def door(k, rng):
+    """The handle, the hinge, and it falls shut."""
+    y = np.zeros(n(0.6))
+    put(y, band(noise(0.02, rng), 1500, 7000) * decay(0.02, 0.003), 0.0, 0.5)
+    put(y, band(noise(0.02, rng), 1500, 7000) * decay(0.02, 0.002), 0.045, 0.35)
+    at = 0.2 + 0.03 * k
+    put(y, ring([78, 131, 214, 338, 560], [.07, .055, .04, .025, .015], [1, .9, .6, .4, .25], 0.35, rng), at)
+    put(y, band(noise(0.1, rng), 200, 2800) * decay(0.1, 0.012), at, 0.8)
+    put(y, band(noise(0.03, rng), 2200, 8000) * decay(0.03, 0.004), at + 0.012, 0.3)
+    return room(y, 0.25, rng, 0.2)
+
+
+def metal(rng, secs, lo, hi, count, tau):
+    """Sheet metal hit: tones at odd distances, the high ones gone first."""
+    f = np.exp(rng.uniform(np.log(lo), np.log(hi), count))
+    return ring(f, tau * (lo / f) ** 0.45 * rng.uniform(0.6, 1.3, count), (lo / f) ** 0.3 * rng.uniform(0.3, 1, count), secs, rng)
+
+
+def crash(k, rng):
+    """A bump: a thud, a dented panel, bits falling."""
+    y = np.zeros(n(0.9))
+    t = times(0.3)
+    put(y, np.sin(TAU * glide(110 * np.exp(-t / 0.08) + 45)) * decay(0.3, 0.06), 0, 1.0)
+    put(y, metal(rng, 0.6, 170, 3200, 26, 0.12) * decay(0.6, 0.2), 0.0, 0.28)
+    put(y, band(noise(0.3, rng), 250, 5000) * decay(0.3, 0.035), 0, 0.9)
+    put(y, grains(0.6, rng, 26, 1500, 8000, 0.003, lambda r: r.random() ** 1.6), 0.05, 0.9)
+    return room(hard(y, 2.0), 0.5, rng, 0.25)
+
+
+def smash(k, rng):
+    """A hard crash: the front folds up, a window goes."""
+    y = np.zeros(n(1.8))
+    t = times(0.5)
+    put(y, np.sin(TAU * glide(130 * np.exp(-t / 0.1) + 36)) * decay(0.5, 0.11), 0, 1.3)
+    for at, a in ((0, 1), (0.05 + rng.uniform(0, .03), .7), (0.13 + rng.uniform(0, .05), .5)):  # it folds in steps
+        put(y, metal(rng, 0.9, 110, 3800, 34, 0.2) * decay(0.9, 0.25), at, 0.28 * a)
+        put(y, band(noise(0.4, rng), 180, 5500) * decay(0.4, 0.05), at, a)
+    glass = np.zeros(n(1.3))
+    for _ in range(46):
+        f = rng.uniform(2600, 8200)
+        put(glass, ring([f, f * 1.51], [.025, .012], [1, .5], 0.12, rng), rng.random() ** 1.7 * 1.1, rng.uniform(0.1, 1) ** 2)
+    put(y, glass, 0.08, 0.4)
+    return room(hard(y, 2.6), 0.9, rng, 0.35)
+
+
+# ---------------------------------------------------------------- fights
+def shot(rng, crack, body, thump, tail, wet, secs=0.45):
+    """A gun: the crack, the muzzle's body, the kick, the street answering."""
+    y = np.zeros(n(secs))
+    put(y, band(noise(0.05, rng), 1200, 14000) * decay(0.05, crack, 0.0002), 0, 1.6)
+    put(y, band(noise(0.25, rng), 220, 3200) * decay(0.25, body, 0.0004), 0, 1.7)
+    t = times(0.25)
+    put(y, np.sin(TAU * glide(thump * np.exp(-t / 0.03) + 48)) * decay(0.25, body * 1.6, 0.0008), 0, 1.3)
+    y = hard(y, 3.2)
+    slap = np.zeros(n(secs + 0.2))
+    put(slap, y, 0)
+    put(slap, band(np.pad(y, (0, n(0.1))), 200, 1800), 0.085 + rng.uniform(0, .03), 0.16)  # off the wall across
+    return room(slap, tail, rng, wet, 120, 3000)
+
+
+def gunshot(k, rng):
+    return shot(rng, 0.004, 0.018, 190, 0.8, 0.30)
+
+
+def smg(k, rng):
+    return shot(rng, 0.003, 0.010, 230, 0.4, 0.18, 0.25)
+
+
+def shotgun(k, rng):
+    y = shot(rng, 0.007, 0.042, 140, 1.3, 0.45, 0.8)
+    for at, f in ((0.42, 1), (0.55, 1.25)):  # and the pump
+        put(y, metal(rng, 0.09, 700 * f, 5000, 12, 0.02) * 0.12 + band(noise(0.09, rng), 900, 6000) * decay(0.09, 0.012) * 0.25, at, 0.5)
+    return y
+
+
+def launcher(k, rng):
+    t = times(1.1)
+    whoosh = band(noise(1.1, rng), 250, 2400) * np.minimum(1, t / 0.03) * np.exp(-t / 0.35)
+    y = np.zeros(n(1.1))
+    put(y, whoosh / whoosh.std() * 0.3, 0.02)
+    put(y, np.sin(TAU * glide(150 * np.exp(-t / 0.06) + 50)) * decay(1.1, 0.09), 0, 1.2)
+    return room(y, 0.9, rng, 0.3)
+
+
+def explosion(k, rng):
+    """The blast, the boom under it, the fire's roar, things coming down."""
+    secs = 3.2
+    t = times(secs)
+    y = np.zeros(n(secs))
+    put(y, band(noise(0.2, rng), 500, 12000) * decay(0.2, 0.012, 0.0003), 0, 1.4)
+    put(y, np.sin(TAU * glide(75 * np.exp(-t / 0.18) + 30)) * decay(secs, 0.42, 0.002), 0, 1.6)
+    low, high = band(noise(secs, rng), 30, 260), band(noise(secs, rng), 200, 1700)
+    put(y, low / low.std() * decay(secs, 0.55, 0.004), 0, 0.6)
+    put(y, high / high.std() * decay(secs, 0.16, 0.003), 0, 0.55)
+    flutter = 1 + 0.5 * shape(noise(secs, rng), lambda f: (f < 14) * 12.0)
+    put(y, low / low.std() * flutter * np.exp(-((t - 0.7) / 0.6) ** 2), 0, 0.12)
+    y = hard(y, 3.0)
+    put(y, grains(2.2, rng, 70, 700, 6000, 0.004, lambda r: r.random() ** 1.3), 0.35, 0.25)
+    for _ in range(5):
+        put(y, metal(rng, 0.4, 400, 4000, 9, 0.07), rng.uniform(0.5, 1.9), rng.uniform(0.01, 0.035))
+    return room(y, 1.8, rng, 0.4, 60, 1800)
+
+
+def punch(k, rng):
+    t = times(0.18)
+    f = rng.uniform(95, 135)
+    y = np.sin(TAU * glide(f * np.exp(-t / 0.05) + 45)) * decay(0.18, 0.03)
+    slap = band(noise(0.18, rng), 350, 2600) * decay(0.18, rng.uniform(0.006, 0.011), 0.0006)
+    cloth = band(noise(0.18, rng), 900, 4500) * decay(0.18, 0.03, 0.01)
+    return room(hard(y + 1.1 * slap / np.abs(slap).max() + 0.1 * cloth, 1.8), 0.15, rng, 0.15)
+
+
+def knock(k, rng):
+    """A post or a bin on the bumper: a bar's own odd tones."""
+    f = [212, 287, 168][k]
+    y = ring([f, f * 2.76, f * 5.4, f * 8.9, f * 1.51], [.35, .22, .12, .06, .18], [1, .8, .5, .3, .4], 0.9, rng)
+    y = y * 0.3 + np.pad(band(noise(0.05, rng), 500, 6000) * decay(0.05, 0.006), (0, n(0.9) - n(0.05)))
+    return room(y, 0.4, rng, 0.2)
+
+
+# ---------------------------------------------------------------- on foot
+def step(k, rng):
+    """A shoe on stone: heel, then sole."""
+    y = np.zeros(n(0.16))
+    for at, a in ((0, 1), (rng.uniform(0.035, 0.05), 0.45)):
+        put(y, band(noise(0.04, rng), 700, 4200) * decay(0.04, rng.uniform(.003, .005), 0.0004), at, a)
+        put(y, np.sin(TAU * rng.uniform(105, 140) * times(0.06)) * decay(0.06, 0.012), at, 0.35 * a)
+    put(y, band(noise(0.08, rng) * np.hanning(n(0.08)), 2500, 7000), 0.03, 0.05)
+    return room(y, 0.18, rng, 0.2)
+
+
+def step_soft(k, rng):
+    """On grass, sand or earth."""
+    y = grains(0.2, rng, 60, 300, 3000, 0.004, lambda r: r.beta(2, 3))
+    thud = np.sin(TAU * 85 * times(0.2)) * decay(0.2, 0.022, 0.004)
+    return y / np.abs(y).max() + 0.6 * thud
+
+
+def step_snow(k, rng):
+    """Snow crunches: pressed, then it gives."""
+    y = grains(0.26, rng, 150, 900, 6500, 0.0022, lambda r: r.beta(2, 2.5))
+    squeak = band(noise(0.26, rng), 1500, 2300) * np.exp(-((times(0.26) - 0.13) / 0.05) ** 2)
+    return y / np.abs(y).max() + 0.25 * squeak / np.abs(squeak).max()
+
+
+# ---------------------------------------------------------------- water
+def bubbles(secs, rng, count, lo, hi):
+    y = np.zeros(n(secs))
+    for _ in range(count):
+        f, d = rng.uniform(lo, hi), rng.uniform(0.006, 0.02)
+        t = times(d * 5)
+        put(y, np.sin(TAU * glide(f * (1 + 6 * t))) * decay(d * 5, d, 0.002), rng.random() * (secs - d * 5), rng.uniform(0.2, 1) ** 2)
+    return y
+
+
+def swim(k, rng):
+    t = times(0.6)
+    y = band(noise(0.6, rng), 350, 3800) * np.sin(np.pi * t / 0.6) ** 1.5 * (1 - 0.6 * t / 0.6)
+    return y / np.abs(y).max() + 0.6 * bubbles(0.6, rng, 9, 350, 900)
+
+
+def splash(k, rng):
+    secs = 1.7
+    y = np.zeros(n(secs))
+    t = times(0.4)
+    put(y, np.sin(TAU * glide(120 * np.exp(-t / 0.07) + 45)) * decay(0.4, 0.08), 0, 0.9)
+    spray = band(noise(secs, rng), 500, 7000) * decay(secs, 0.3, 0.02)
+    put(y, spray / np.abs(spray).max(), 0.01, 1.1)
+    put(y, bubbles(1.4, rng, 60, 300, 1600), 0.2, 0.35)
+    return room(y, 0.5, rng, 0.15)
+
+
+def shark(k, rng):
+    """Something big under you: two low strings, closing in, over a slow heart."""
+    secs = 1.6
+    y = np.zeros(n(secs))
+    for at, f in ((0.0, 41.2), (0.8, 43.65)):
+        t = times(0.6)
+        bow = saw(glide(np.full(len(t), f * 2))) + saw(glide(np.full(len(t), f * 2.01))) + saw(glide(np.full(len(t), f)))
+        put(y, band(bow, 40, 700) * np.minimum(1, t / 0.05) * np.exp(-t / 0.28), at, 0.5, wrap=True)
+        beat = np.sin(TAU * glide(70 * np.exp(-t / 0.05) + 40)) * decay(0.6, 0.07, 0.004)
+        put(y, beat, at, 1.0, wrap=True)
+    return room(y, 1.2, rng, 0.35, 50, 900, wrap=True)
+
+
+def bite(k, rng):
+    y = np.zeros(n(1.3))
+    for at in (0.0, 0.16):
+        put(y, grains(0.14, rng, 40, 700, 6000, 0.003), at, 1.2)
+        t = times(0.2)
+        put(y, np.sin(TAU * glide(140 * np.exp(-t / 0.04) + 50)) * decay(0.2, 0.04), at, 0.8)
+    put(y, splash(0, rng), 0.05, 0.6)
+    return hard(y, 1.8)
+
+
+# ---------------------------------------------------------------- all around
+def rain(k, rng):
+    secs = 9.0
+    hiss = shape(noise(secs, rng), lambda f: (f / 2500) ** 0.5 / (1 + (f / 5200) ** 2.4) * (f > 150))
+    low = band(noise(secs, rng), 180, 700)
+    y = hiss / hiss.std() * (0.9 + 0.1 * swells(secs, rng, 6)) + 0.35 * low / low.std()
+    drops = np.zeros(n(secs))
+    for _ in range(900):  # on tin, stone and puddles near you
+        f = np.exp(rng.uniform(np.log(700), np.log(5200)))
+        put(drops, np.sin(TAU * f * times(0.02)) * decay(0.02, rng.uniform(.0015, .005), 0.0003), rng.random() * secs, rng.uniform(.1, 1) ** 3, wrap=True)
+    return y * 0.2 + drops * 0.8
+
+
+def wind(k, rng):
+    secs = 16.0
+    y = band(noise(secs, rng), 60, 260) * 3 * (0.4 + 0.6 * swells(secs, rng, 4))
+    for f in (330, 460, 640, 900):  # round corners and through wires, each when it likes
+        howl = peak_at(noise(secs, rng), [(f, 1)], 0.05)
+        y += howl / howl.std() * 0.5 * swells(secs, rng, 5) ** 2.5 * (330 / f) ** 0.6
+    return y
+
+
+def street(k, rng):
+    """The city far off: a rumble, cars going by streets away, a hum."""
+    secs = 24.0
+    t = times(secs)
+    y = band(noise(secs, rng), 35, 170) * 5 * (0.7 + 0.3 * swells(secs, rng, 4))
+    for _ in range(9):
+        at, wide = rng.random() * secs, rng.uniform(0.9, 2.2)
+        near = (t - at + secs / 2) % secs - secs / 2
+        car = band(noise(secs, rng), 180, rng.uniform(700, 1500))
+        y += car / car.std() * np.exp(-(near / wide) ** 2) * rng.uniform(0.25, 0.6)
+    for f in (60, 120, 181):
+        y += 0.05 * np.sin(TAU * round(f * secs) / secs * t)
+    return room(y, 1.5, rng, 0.3, 60, 900, wrap=True)
+
+
+def surf(k, rng):
+    """The sea along a beach: waves run up, foam runs back."""
+    secs = 22.0
+    t = times(secs)
+    y = band(noise(secs, rng), 50, 260) * 1.5
+    deep, foam = band(noise(secs, rng), 120, 900), band(noise(secs, rng), 900, 6500)
+    for at in (0.5, 8.3, 14.9):
+        since = (t - at) % secs
+        y += deep / deep.std() * (since / 1.8) ** 2 * np.exp(2 - 2 * since / 1.8) * 0.8
+        y += foam / foam.std() * (since / 3.0) ** 2.5 * np.exp(2.5 - 2.5 * since / 3.0) * 0.4
+    return y
+
+
+def crickets(k, rng):
+    """A warm night: a few of them, each with its own note and pace."""
+    secs = 12.0
+    y = np.zeros(n(secs))
+    for f, every, pulses, a in ((4300, 0.75, 4, 1), (4720, 1.0, 5, .6), (3950, 0.6, 3, .45), (5200, 1.5, 9, .25)):
+        t = times(0.022)
+        chirp = np.sin(TAU * f * t) * np.hanning(len(t))
+        for i in range(round(secs / every)):
+            for p in range(pulses):
+                put(y, chirp, (i * every + rng.uniform(0, .03) + p * 0.036) % secs, a * rng.uniform(.7, 1), wrap=True)
+    return room(y, 0.6, rng, 0.3, 2000, 7000, wrap=True)
+
+
+def gull(k, rng):
+    """A seagull's cry, a few in a row, falling."""
+    y = np.zeros(n(2.4))
+    at = 0.0
+    for i in range([2, 4, 3][k]):
+        d = [0.55, 0.28, 0.4][k] * rng.uniform(0.85, 1.1)
+        t = times(d) / d
+        f = [1250, 1450, 1100][k] * (1 + 0.45 * np.sin(np.pi * np.minimum(1, t * 1.5)) - 0.25 * t) * (1 + 0.02 * np.sin(TAU * 38 * t * d))
+        cry = peak_at(saw(glide(f)), [(1500, 1), (2900, .8), (4300, .3)], 0.25, 0.02) * np.sin(np.pi * t) ** 0.6
+        put(y, cry, at, rng.uniform(0.7, 1))
+        at += d + rng.uniform(0.06, 0.14)
+    return room(y, 1.2, rng, 0.4, 500, 4000)
+
+
+def far(x, rng, hi, secs=2.2):
+    """Streets away: dull, and mostly echo."""
+    return room(band(np.pad(x, n(0.1)), 150, hi), secs, rng, 1.0, 150, hi, gap=0.05)
+
+
+def far_siren(k, rng):
+    t = times(6.0)
+    f = 620 + 700 * (0.5 - 0.5 * np.cos(TAU * t / 3.0)) if k == 0 else 700 + 200 * np.tanh(9 * np.sin(TAU * t / 1.3))
+    return far(saw(glide(f)) * np.sin(np.pi * t / 6.0) ** 1.5, rng, 1300)
+
+
+def far_horn(k, rng):
+    y = np.zeros(n(1.6))
+    for at, d in [((0, .14), (.24, .7)), ((0, .9),), ((0, .1), (.17, .1), (.34, .4))][k]:
+        t = times(d)
+        tone = sum(saw(glide(np.full(len(t), f))) for f in [(392, 494), (311, 370), (466, 587)][k])
+        put(y, tone * np.minimum(1, np.minimum(t, d - t) / 0.02), at)
+    return far(y, rng, 1500)
+
+
+def subway(k, rng):
+    """Under the street: it swells, the wheels go over the joints in twos, the rails sing."""
+    secs = 8.0
+    t = times(secs)
+    y = band(noise(secs, rng), 28, 130) * 6
+    at = 0.3
+    while at < secs - 0.6:
+        for off, a in ((0, 1), (0.14, .8)):
+            hit = ring([58, 97, 143, 410], [.09, .07, .05, .02], [1, .8, .5, .15], 0.3, rng)
+            put(y, hit, at + off, 0.9 * a)
+        at += 0.68
+    sing = peak_at(noise(secs, rng), [(1720, 1), (2380, .5)], 0.012)
+    y += sing / sing.std() * 0.05 * swells(secs, rng, 7) ** 2
+    return room(y * np.sin(np.pi * t / secs) ** 1.4, 1.5, rng, 0.4, 40, 700)
+
+
+def thunder(k, rng):
+    """A crack (the first two takes), then it rolls about and away."""
+    secs = 6.5
+    t = times(secs)
+    roll = band(noise(secs, rng), 25, [260, 180, 110][k])
+    loud = np.zeros(n(secs))
+    for i in range(9):
+        at = [0.05, 0.1, 0.6][k] + i * rng.uniform(0.35, 0.65)
+        loud += np.exp(-((t - at) / rng.uniform(.15, .5)) ** 2) * rng.uniform(.4, 1) * np.exp(-i / 3.5)
+    y = roll / roll.std() * loud * 0.4
+    if k < 2:
+        put(y, grains(0.5, rng, 90, 300, 7000, 0.006, lambda r: r.random() ** 2.5), 0, [1.6, 0.7][k])
+        put(y, band(noise(0.5, rng), 90, 2500) * decay(0.5, 0.07, 0.002), 0.02, [1.2, .6][k])
+    return room(y * np.minimum(1, (secs - t) / 0.8), 3.0, rng, 0.6, 30, 500)
+
+
+# ---------------------------------------------------------------- phone, menus and banners
+def phone(k, rng):
+    """A payphone's two brass bells and the clapper between them; then quiet."""
+    y = np.zeros(n(3.0))
+    for i in range(24):
+        f = (1130, 1410)[i % 2]
+        put(y, ring([f, f * 2.02, f * 2.98, f * 4.1], [.16, .09, .05, .03], [1, .5, .4, .2], 0.5, rng), i * 0.05 + rng.uniform(0, .003), rng.uniform(.8, 1))
+        put(y, band(noise(0.01, rng), 2000, 9000) * decay(0.01, 0.001), i * 0.05, 0.4)
+    return room(y, 0.5, rng, 0.2, wrap=True)
+
+
+def click(k, rng):
+    y = np.sin(TAU * glide(np.full(n(0.06), 1250.0))) * decay(0.06, 0.008) + 0.4 * np.sin(TAU * 2500 * times(0.06)) * decay(0.06, 0.004)
+    return y
+
+
+def note(m):
+    return 440 * 2 ** ((m - 69) / 12)
+
+
+def brass(m, secs, bright=1.0):
+    """A synth's brass: three saws, opening up and closing."""
+    t = times(secs + 0.25)
+    x = sum(saw(glide(np.full(len(t), note(m) * d))) for d in (0.994, 1.0, 1.007))
+    dull, sharp = band(x, 60, 900), band(x, 60, 1200 + 4200 * bright)
+    gate = np.minimum(1, t / 0.012) * np.where(t < secs, 1, np.exp(-(t - secs) / 0.06))
+    return (dull + (sharp - dull) * np.exp(-t / 0.18)) * gate / 3
+
+
+def tune(parts, secs, rng, wet=0.35):
+    """(when, how long, notes, brightness): chords of brass in a hall."""
+    y = np.zeros(n(secs))
+    for at, d, ms, b in parts:
+        for m in ms:
+            put(y, brass(m, d, b), at)
+    return room(y, 1.6, rng, wet, 200, 5000)
+
+
+def bell(m, secs=1.2):
+    t = times(secs)
+    return np.sin(TAU * note(m) * t + 2.5 * np.exp(-t / 0.15) * np.sin(TAU * note(m) * 3.5 * t)) * decay(secs, 0.35)
+
+
+def passed(k, rng):
+    y = tune([(0, .13, (60, 64, 67), .8), (.18, .13, (60, 64, 67), .8), (.36, .3, (65, 69, 72), 1), (.72, 1.1, (67, 71, 74, 79), 1)], 2.6, rng)
+    for i, m in enumerate((79, 83, 86, 91)):
+        put(y, bell(m), 0.74 + i * 0.09, 0.5)
+    return y
+
+
+def failed(k, rng):
+    return tune([(0, .22, (57, 60, 64), .6), (.3, .22, (55, 58, 62), .5), (.6, 1.2, (50, 53, 57, 45), .35)], 2.4, rng)
+
+
+def wasted(k, rng):
+    """The floor goes: a hit, and a chord sinking away."""
+    secs = 3.0
+    t = times(secs)
+    sink = 2 ** (-np.clip(t - 0.4, 0, 9) * 0.35)
+    x = sum(saw(glide(note(m) * sink * d)) for m in (45, 52, 57, 60) for d in (0.995, 1.005))
+    y = band(x, 40, 900) * np.minimum(1, t / 0.02) * np.exp(-t / 1.1) / 8
+    put(y, np.sin(TAU * glide(90 * np.exp(-t / 0.1) + 32)) * decay(secs, 0.5), 0, 1.2)
+    put(y, band(noise(0.4, rng), 100, 3000) * decay(0.4, 0.05), 0, 0.6)
+    return room(y, 2.2, rng, 0.5, 80, 2500)
+
+
+def busted(k, rng):
+    """Two stabs, and the cell door."""
+    y = tune([(0, .12, (45, 57, 60, 63), .9), (.24, .5, (44, 56, 59, 62), .8)], 2.2, rng)
+    put(y, metal(rng, 1.2, 180, 4200, 30, 0.35), 0.85, 0.10)
+    put(y, np.sin(TAU * 62 * times(0.3)) * decay(0.3, 0.07), 0.85, 0.5)
+    return y
+
+
+# (sound, takes, loudness in dB, bitrate quality)
+SOUNDS = [
+    (engine, 4, -19, 4), (tyres, 2, -17, 4), (horn, 4, -14, 4), (alarm, 3, -15.5, 4), (siren_police, 2, -13.5, 4), (siren_ambulance, 2, -13.5, 4), (door, 3, -20, 4),
+    (crash, 4, -14, 4), (smash, 3, -11, 4), (gunshot, 3, -12, 5), (smg, 3, -14, 5), (shotgun, 2, -10.5, 5), (launcher, 1, -13, 4), (explosion, 3, -10, 4),
+    (punch, 4, -18, 4), (knock, 3, -15, 4), (step, 5, -28, 4), (step_soft, 4, -29, 4), (step_snow, 5, -27, 4),
+    (swim, 3, -20, 4), (splash, 2, -14.5, 4), (shark, 1, -23, 4), (bite, 1, -12, 4),
+    (rain, 1, -14, 3), (wind, 1, -23, 3), (street, 1, -23, 3), (surf, 1, -21, 3), (crickets, 1, -21, 3), (gull, 3, -14, 4),
+    (far_siren, 2, -13, 3), (far_horn, 3, -13, 3), (subway, 1, -20, 3), (thunder, 3, -15, 3),
+    (phone, 1, -14, 4), (click, 1, -22, 4), (passed, 1, -13, 5), (failed, 1, -15, 5), (wasted, 1, -14, 5), (busted, 1, -14, 5),
+]
+
+
+def loudness(x):
+    """The loudest tenth of a second, dB, weighed as the ear does (A)."""
+    x = np.pad(x, (0, SR // 5))
+    q = np.fft.rfftfreq(len(x), 1 / SR) ** 2
+    a = 12194 ** 2 * q * q / ((q + 20.6 ** 2) * np.sqrt((q + 107.7 ** 2) * (q + 737.9 ** 2)) * (q + 12194 ** 2) + 1e-9) * 1.2589
+    c = np.cumsum(np.r_[0, np.fft.irfft(np.fft.rfft(x) * a, len(x)) ** 2])
+    w = SR // 10
+    return 10 * np.log10(max((c[w:] - c[:-w]).max() / w, 1e-12))
+
+
+def finish(x, db, loop):
+    """At its loudness; peaks bent, not cut; a one-shot ends in silence."""
+    x = x - x.mean()
+    if not loop:
+        loud = np.nonzero(np.abs(x) > np.abs(x).max() * 0.002)[0][-1] + 1
+        x = x[:loud].copy()
+        out = min(len(x) // 4, n(0.03))
+        x[-out:] *= np.linspace(1, 0, out)
+    for _ in range(4):  # bending takes a little off again
+        x = x * 10 ** ((db - loudness(x)) / 20)
+        x = np.where(np.abs(x) > 0.6, np.sign(x) * (0.6 + 0.25 * np.tanh((np.abs(x) - 0.6) / 0.25)), x)
+    return x
+
+
+def write(out, name, x, quality):
+    pcm = (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", str(quality),
+                    "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", str(out / f"{name}.ogg")], input=pcm, check=True)
+
+
+LOOPS = {"engine", "tyres", "horn", "alarm", "siren_police", "siren_ambulance", "shark", "rain", "wind", "street", "surf", "crickets", "phone"}
+
+
+def make(job):
+    out, name, k, takes, db, quality = job
+    if name == "radio":
+        import radio
+        x, loop = radio.song(k), True
+    else:
+        x, loop = globals()[name](k, np.random.default_rng(zlib.crc32(f"{name}{k}".encode()))), name in LOOPS
+    write(out, f"{name}_{k + 1}" if takes > 1 else name, finish(x, db, loop), quality)
 
 
 if __name__ == "__main__":
-    OUT.mkdir(parents=True, exist_ok=True)
-    for fn in SOUNDS:
-        write(fn.__name__, fn())
-    print(f"{len(SOUNDS)} sounds in {OUT}")
+    args = sys.argv[1:]
+    only = args[args.index("--only") + 1].split(",") if "--only" in args else None
+    rest = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--only")]
+    out = Path(rest[0]) if rest else Path(__file__).parent.parent / "assets/sounds"
+    out.mkdir(parents=True, exist_ok=True)
+    table = [(fn.__name__, takes, db, q) for fn, takes, db, q in SOUNDS] + [("radio", 4, -17, 4)]
+    jobs = [(out, name, k, takes, db, q) for name, takes, db, q in table if only is None or name in only for k in range(takes)]
+    with ProcessPoolExecutor(6) as pool:
+        list(pool.map(make, jobs))
+    print(f"{len(jobs)} sounds in {out}")

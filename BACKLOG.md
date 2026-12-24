@@ -21,7 +21,8 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
-- `fix/traffic-lights-trees`: New York's traffic lights shine red, yellow and green on the four streets of their junction (`signals` in `src/newyork.rs`; traffic doesn't stop for them yet), bare trees have branches, cars placed by a mission (`spawn_car`) have no alarm, everyone walks and drives 15% faster (mission timers per road cell are shorter to match; taxi and ambulance timers are not).
+- `feat/red-lights-and-sounds`: traffic stops for red lights (`Signals` in `src/newyork.rs`, `next_light` in `traffic.rs`; `CarAi::rush` drives on; `cargo test lights_dont_jam -- --ignored --nocapture` measures the jams), and all sounds made anew with several takes each (`tools/gen_sounds.py`, songs in `tools/radio.py`; loudness per sound in one table, `SOUNDS`). Not listened to by the agent.
+- `fix/traffic-lights-trees`: New York's traffic lights shine red, yellow and green on the four streets of their junction (`signals` in `src/newyork.rs`), bare trees have branches, cars placed by a mission (`spawn_car`) have no alarm, everyone walks and drives 15% faster (mission timers per road cell are shorter to match; taxi and ambulance timers are not).
 - **New York as level 2** (`docs/new-york.md`): `feat/levels` (levels, travelling, saving per level), `feat/ny-map`, `feat/ny-cast` (cars, police, people), `feat/ny-weather` (rain, snow, sounds), `feat/ny-missions` (Moe, Odette and Quill, 10 missions; `rings_after`, `drive_to`, `remove` for scripts). `cargo test in_the_real_streets -- --ignored` drives the tail on the real map.
 - `feat/church-saving`: save on the mat in a church, not during a job, a mission or while wanted; "Load game" on the title screen (`src/save.rs`).
 - `feat/new-york`: New York by ferry, unlocked by Jake's fourth mission (`assets/newyork.ron`, `tools/newyork.py`, `src/newyork.rs`, `src/ferry.rs`; `FERRY=1` runs it without the mission).

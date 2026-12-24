@@ -107,7 +107,7 @@ fn strength(age: f32, fade: f32) -> f32 {
 }
 
 /// Whether the ground under (x, z), with the floor at `y`, takes marks.
-fn hard(map: &Map, x: f32, y: f32, z: f32, soft: &[u16]) -> bool {
+pub(crate) fn hard(map: &Map, x: f32, y: f32, z: f32, soft: &[u16]) -> bool {
     let Some(b) = map.blocks.get(&[x.floor() as i32, (y - 0.01).floor() as i32, z.floor() as i32]) else { return false };
     match b.surface {
         Surface::Road | Surface::Crossing | Surface::Garage => true,

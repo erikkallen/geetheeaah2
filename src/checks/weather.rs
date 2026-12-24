@@ -36,17 +36,17 @@ fn rain_makes_roads_slippery_and_the_first_city_has_none() {
     game.place(Vec3::new(2.5, 1.0, 0.5));
     let dry = slip(&mut game);
     assert_eq!((game.res::<Weather>(), game.res::<Effects>()), (&Weather::default(), &Effects::default()), "the city: no weather");
-    assert!(!hears(&game, Sfx::Street) && !hears(&game, Sfx::Rain));
+    assert!(hears(&game, Sfx::Street) && !hears(&game, Sfx::Rain));
 
     game.res_mut::<Forced>().0 = Some(Kind::Rain);
     game.frames(2);
     let defs = game.res::<WeatherDefs>().clone();
     assert_eq!(game.res::<Effects>().grip, defs.rain.grip);
-    assert!(hears(&game, Sfx::Rain) && !hears(&game, Sfx::Street), "rain, but no New York around");
+    assert!(hears(&game, Sfx::Rain));
     let wet = slip(&mut game);
     assert!(wet.0 > dry.0 * 1.05 && wet.1 > dry.1 * 1.1, "dry {dry:?}, wet {wet:?}");
 
-    // a level with weather: New York's street sounds, the radio at the wheel; and gone again
+    // a level with weather, the radio at the wheel; and the weather gone again
     game.res_mut::<Forced>().0 = None;
     game.res_mut::<Level>().weather = vec!["rain".into(), "snow".into()];
     let car = game.car("car_red", Vec3::new(4.5, 1.0, 2.5), 0.0, true);
@@ -56,5 +56,5 @@ fn rain_makes_roads_slippery_and_the_first_city_has_none() {
     game.res_mut::<Level>().weather.clear();
     game.frames(2);
     assert_eq!((game.res::<Weather>(), game.res::<Effects>()), (&Weather::default(), &Effects::default()));
-    assert!(!hears(&game, Sfx::Radio));
+    assert!(hears(&game, Sfx::Radio) && !hears(&game, Sfx::Rain), "the radio stays on");
 }

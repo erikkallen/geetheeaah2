@@ -9,9 +9,12 @@
 //! other loops leave. They come from the side they are on (`pan`, `place`). While the game is
 //! paused (a dialog, the pause menu) they hold (`Requests::holds`); clicks are still heard.
 //!
-//! Where the level has weather (`Level::weather`: New York) there is more all around: rain,
-//! wind, the city far off, thunder, and a radio in the cars you drive (`ambience`). Those loops
-//! have no place in the world, only a volume (`faint`), and don't count for the limits.
+//! There is more all around (`ambience`): rain, wind and thunder where the level has them, the
+//! city far off, the sea, gulls and crickets, and a radio in the cars you drive. Those loops have
+//! no place in the world, only a volume (`faint`), and don't count for the limits.
+//!
+//! Most sounds have several takes (`Sfx::file`): engines and horns by kind of car, one-shots
+//! another one each time, a little higher or lower.
 //!
 //! Volume (master, effects, mute) is kept in `$XDG_DATA_HOME/geetheeaah2/sound.json`, next to
 //! the hints' seen list. Off in scenarios and tests (no audio device on the headless screen):
@@ -55,7 +58,11 @@ const CRASH_SPEED: f32 = 1.0;
 /// A footstep every two strides of the walk cycle (player.rs `STRIDE`).
 const STEP: f32 = 0.24;
 /// A one-shot's entity goes after this long even if it never played (no audio device).
-const VOICE_SECS: f32 = 3.0;
+const VOICE_SECS: f32 = 5.0;
+/// A crash this hard folds the car up and breaks a window.
+const SMASH_SPEED: f32 = 2.2;
+/// The sea is heard from this many cells away.
+const SEA: i32 = 8;
 
 pub struct SoundPlugin;
 
@@ -92,10 +99,19 @@ pub enum Sfx {
     AmbulanceSiren,
     Phone,
     Crash,
+    /// A hard one.
+    Smash,
     Explosion,
+    /// A pistol, and the other guns.
     Gunshot,
+    Smg,
+    Shotgun,
+    Launcher,
     Punch,
+    /// On stone; on grass, sand or earth; on snow.
     Step,
+    StepSoft,
+    StepSnow,
     Knock,
     Door,
     Click,
@@ -118,6 +134,10 @@ pub enum Sfx {
     Splash,
     Shark,
     Bite,
+    /// The first city's: the sea near you, crickets at night, a seagull.
+    Surf,
+    Crickets,
+    Gull,
 }
 
 impl Sfx {
@@ -134,16 +154,16 @@ impl Sfx {
 
     /// All around, not from a place: always kept, next to the limits.
     fn ambient(self) -> bool {
-        matches!(self, Sfx::Rain | Sfx::Wind | Sfx::Street | Sfx::Radio)
+        matches!(self, Sfx::Rain | Sfx::Wind | Sfx::Street | Sfx::Radio | Sfx::Surf | Sfx::Crickets)
     }
 
     /// Seconds a one-shot's entity stays at most (it goes when the sound ends; this is for when
     /// there is no audio device): longer than the sound.
     fn secs(self) -> f32 {
-        if matches!(self, Sfx::Subway | Sfx::FarSiren | Sfx::Thunder) { 8.0 } else { VOICE_SECS }
+        if matches!(self, Sfx::Subway | Sfx::FarSiren | Sfx::Thunder) { 12.0 } else { VOICE_SECS }
     }
 
-    const ALL: [Sfx; 32] = [
+    const ALL: [Sfx; 41] = [
         Sfx::Engine,
         Sfx::Traffic,
         Sfx::Tyres,
@@ -176,42 +196,70 @@ impl Sfx {
         Sfx::Splash,
         Sfx::Shark,
         Sfx::Bite,
+        Sfx::Smash,
+        Sfx::Smg,
+        Sfx::Shotgun,
+        Sfx::Launcher,
+        Sfx::StepSoft,
+        Sfx::StepSnow,
+        Sfx::Surf,
+        Sfx::Crickets,
+        Sfx::Gull,
     ];
 
-    fn file(self) -> &'static str {
+    /// Its file in assets/sounds, and how many takes of it there are (`name_1`, `name_2`...:
+    /// tools/gen_sounds.py). A loop has the take of whose it is, a one-shot another each time.
+    fn file(self) -> (&'static str, usize) {
         match self {
-            Sfx::Engine | Sfx::Traffic => "engine",
-            Sfx::Tyres => "tyres",
-            Sfx::Horn => "horn",
-            Sfx::Alarm => "alarm",
-            Sfx::PoliceSiren => "siren_police",
-            Sfx::AmbulanceSiren => "siren_ambulance",
-            Sfx::Phone => "phone",
-            Sfx::Crash => "crash",
-            Sfx::Explosion => "explosion",
-            Sfx::Gunshot => "gunshot",
-            Sfx::Punch => "punch",
-            Sfx::Step => "step",
-            Sfx::Knock => "knock",
-            Sfx::Door => "door",
-            Sfx::Click => "click",
-            Sfx::Passed => "passed",
-            Sfx::Failed => "failed",
-            Sfx::Wasted => "wasted",
-            Sfx::Busted => "busted",
-            Sfx::Rain => "rain",
-            Sfx::Wind => "wind",
-            Sfx::Street => "street",
-            Sfx::FarSiren => "far_siren",
-            Sfx::FarHorn => "far_horn",
-            Sfx::Subway => "subway",
-            Sfx::Thunder => "thunder",
-            Sfx::Radio => "radio",
-            Sfx::Swim => "swim",
-            Sfx::Splash => "splash",
-            Sfx::Shark => "shark",
-            Sfx::Bite => "bite",
+            // car, sports car, truck, motorbike (`car_kind`)
+            Sfx::Engine | Sfx::Traffic => ("engine", 4),
+            Sfx::Horn => ("horn", 4),
+            Sfx::Tyres => ("tyres", 2),
+            Sfx::Alarm => ("alarm", 3),
+            Sfx::PoliceSiren => ("siren_police", 2),
+            Sfx::AmbulanceSiren => ("siren_ambulance", 2),
+            Sfx::Phone => ("phone", 1),
+            Sfx::Crash => ("crash", 4),
+            Sfx::Smash => ("smash", 3),
+            Sfx::Explosion => ("explosion", 3),
+            Sfx::Gunshot => ("gunshot", 3),
+            Sfx::Smg => ("smg", 3),
+            Sfx::Shotgun => ("shotgun", 2),
+            Sfx::Launcher => ("launcher", 1),
+            Sfx::Punch => ("punch", 4),
+            Sfx::Step => ("step", 5),
+            Sfx::StepSoft => ("step_soft", 4),
+            Sfx::StepSnow => ("step_snow", 5),
+            Sfx::Knock => ("knock", 3),
+            Sfx::Door => ("door", 3),
+            Sfx::Click => ("click", 1),
+            Sfx::Passed => ("passed", 1),
+            Sfx::Failed => ("failed", 1),
+            Sfx::Wasted => ("wasted", 1),
+            Sfx::Busted => ("busted", 1),
+            Sfx::Rain => ("rain", 1),
+            Sfx::Wind => ("wind", 1),
+            Sfx::Street => ("street", 1),
+            Sfx::FarSiren => ("far_siren", 2),
+            Sfx::FarHorn => ("far_horn", 3),
+            Sfx::Subway => ("subway", 1),
+            Sfx::Thunder => ("thunder", 3),
+            // the first two are the first city's songs
+            Sfx::Radio => ("radio", 4),
+            Sfx::Swim => ("swim", 3),
+            Sfx::Splash => ("splash", 2),
+            Sfx::Shark => ("shark", 1),
+            Sfx::Bite => ("bite", 1),
+            Sfx::Surf => ("surf", 1),
+            Sfx::Crickets => ("crickets", 1),
+            Sfx::Gull => ("gull", 3),
         }
+    }
+
+    /// The paths of its takes.
+    fn files(self) -> Vec<String> {
+        let (name, takes) = self.file();
+        (1..=takes).map(|k| if takes == 1 { format!("sounds/{name}.ogg") } else { format!("sounds/{name}_{k}.ogg") }).collect()
     }
 }
 
@@ -243,6 +291,8 @@ pub struct Loop {
     pub sfx: Sfx,
     pub at: Vec3,
     pub speed: f32,
+    /// Which take of it (round again past the last).
+    pub take: usize,
 }
 
 /// 1 at the player, 0 from `RANGE` on, falling faster near the edge.
@@ -391,7 +441,7 @@ fn crashes(mut req: ResMut<Requests>, cars: Query<(Entity, &Car), Without<Frozen
     let now: HashSet<Entity> = cars.iter().filter(|(_, c)| c.impact >= CRASH_SPEED).map(|(e, _)| e).collect();
     for (e, c) in &cars {
         if now.contains(&e) && !touching.contains(&e) {
-            req.once.push((Sfx::Crash, Some(c.pos)));
+            req.once.push((if c.impact < SMASH_SPEED { Sfx::Crash } else { Sfx::Smash }, Some(c.pos)));
         }
     }
     *touching = now;
@@ -411,9 +461,16 @@ fn events(
     people: Query<&Pedestrian>,
     cars: Query<&Car>,
     players: Query<(), With<Player>>,
+    guns: Query<&crate::common::Weapon>,
 ) {
     let once = &mut req.once;
-    once.extend(shots.read().map(|s| (Sfx::Gunshot, Some(s.from))));
+    let gun = |e| match guns.get(e).map_or("", |w| w.kind.as_str()) {
+        "smg" => Sfx::Smg,
+        "shotgun" => Sfx::Shotgun,
+        "launcher" => Sfx::Launcher,
+        _ => Sfx::Gunshot, // a pistol; officers and guards
+    };
+    once.extend(shots.read().map(|s| (gun(s.shooter), Some(s.from))));
     once.extend(booms.read().map(|b| (Sfx::Explosion, Some(b.at))));
     once.extend(punches.read().map(|p| (Sfx::Punch, people.get(p.target).ok().map(|t| t.pos))));
     once.extend(knocks.read().filter_map(|k| map.map.objects.get(k.object)).map(|o| (Sfx::Knock, Some(Vec3::from(o.pos)))));
@@ -422,11 +479,23 @@ fn events(
     once.extend(died.read().filter(|d| players.contains(d.entity)).map(|_| (Sfx::Wasted, None)));
 }
 
-/// The player's footsteps, on foot.
-fn steps(mut req: ResMut<Requests>, driving: Res<Driving>, player: Single<(&Player, &Walk)>, mut last: Local<f32>) {
+/// The player's footsteps, on foot, by what is underfoot.
+fn steps(
+    mut req: ResMut<Requests>,
+    driving: Res<Driving>,
+    map: Res<crate::editor::MapRes>,
+    ground: Option<Res<crate::tracks::TrackDefs>>,
+    weather: Option<Res<Weather>>,
+    player: Single<(&Player, &Walk)>,
+    mut last: Local<f32>,
+) {
     let (p, w) = *player;
     if driving.0.is_none() && w.moving && (w.walked / STEP).floor() != (*last / STEP).floor() {
-        req.once.push((Sfx::Step, Some(p.pos)));
+        let hard = ground.is_none_or(|g| crate::tracks::hard(&map.map, p.pos.x, p.pos.y, p.pos.z, &g.soft_tiles));
+        let road = map.map.surface_at(p.pos.x, p.pos.y, p.pos.z, crate::common::PERSON_HEIGHT, crate::common::PERSON_STEP).is_some_and(|s| s.drivable());
+        // (the traffic wears the snow off the roads)
+        let snow = weather.is_some_and(|w| w.white > 0.35) && !road;
+        req.once.push((if snow { Sfx::StepSnow } else if hard { Sfx::Step } else { Sfx::StepSoft }, Some(p.pos)));
     }
     *last = w.walked;
 }
@@ -434,6 +503,17 @@ fn steps(mut req: ResMut<Requests>, driving: Res<Driving>, player: Single<(&Play
 /// An engine's playback speed: higher the faster the car goes.
 fn pitch(c: &Car) -> f32 {
     0.7 + 1.1 * (c.vel.length() / c.handling.max_speed.max(0.1)).min(1.5)
+}
+
+/// Which engine and horn it has: 0 a car, 1 a fast one, 2 a truck, 3 a motorbike.
+fn car_kind(c: &Car) -> usize {
+    if c.rider {
+        3
+    } else if c.half.y > 0.14 {
+        2
+    } else {
+        (c.handling.max_speed > 2.3) as usize
+    }
 }
 
 /// What goes on while it lasts: the player's engine, tyres and horn, traffic's engines,
@@ -453,40 +533,42 @@ fn loops(
     police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
     ambulances: Query<(Entity, &Car, &Ambulance), Without<Frozen>>,
 ) {
-    let mut add = |owner, sfx, at, speed| req.loops.push(Loop { owner, sfx, at, speed });
+    // alarms, sirens and tyres: each car its own
+    let own = |e: Entity| e.to_bits() as u32 as usize;
+    let mut add = |owner, sfx, at, speed, take| req.loops.push(Loop { owner, sfx, at, speed, take });
     if let Some((e, c)) = driving.0.and_then(|e| Some((e, cars.get(e).ok()?))) {
-        add(e, Sfx::Engine, c.pos, pitch(c));
+        add(e, Sfx::Engine, c.pos, pitch(c), car_kind(c));
         if marks.laying(e) {
-            add(e, Sfx::Tyres, c.pos, 1.0);
+            add(e, Sfx::Tyres, c.pos, 1.0, own(e));
         }
         if keys.pressed(HORN_KEY) {
-            add(e, Sfx::Horn, c.pos, 1.0);
+            add(e, Sfx::Horn, c.pos, 1.0, car_kind(c));
         }
     }
     for (e, c) in &traffic {
         if driving.0 != Some(e) && c.vel.length() > TRAFFIC_SPEED {
-            add(e, Sfx::Traffic, c.pos, pitch(c));
+            add(e, Sfx::Traffic, c.pos, pitch(c), car_kind(c));
         }
     }
     for (e, c) in &alarms {
-        add(e, Sfx::Alarm, c.pos, 1.0);
+        add(e, Sfx::Alarm, c.pos, 1.0, own(e));
     }
     if wanted.level > 0 {
         for (e, c, p) in &police {
             if !p.out {
-                add(e, Sfx::PoliceSiren, c.pos, 1.0);
+                add(e, Sfx::PoliceSiren, c.pos, 1.0, own(e));
             }
         }
     }
     let on_duty = missions.as_ref().is_some_and(|m| m.side_job() == Some(crate::ambulance::SCRIPT));
     for (e, c, a) in &ambulances {
         if matches!(a.job, Job::Fetch(_)) || (on_duty && driving.0 == Some(e)) {
-            add(e, Sfx::AmbulanceSiren, c.pos, 1.0);
+            add(e, Sfx::AmbulanceSiren, c.pos, 1.0, own(e));
         }
     }
     // the nearest one ringing
     if let Some(p) = guidance.and_then(|g| g.calls.iter().map(|c| c.at).min_by(|a, b| a.distance(req.ear).total_cmp(&b.distance(req.ear)))) {
-        req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx: Sfx::Phone, at: p, speed: 1.0 });
+        req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx: Sfx::Phone, at: p, speed: 1.0, take: 0 });
     }
 }
 
@@ -517,20 +599,41 @@ fn water(
     for (e, s) in &sharks {
         let at = Vec3::new(s.at.x, p.pos.y, s.at.y);
         let near = 1.0 - (at.distance(p.pos) / 1.5).min(1.0);
-        req.loops.push(Loop { owner: e, sfx: Sfx::Shark, at, speed: 0.85 + 0.6 * near });
+        req.loops.push(Loop { owner: e, sfx: Sfx::Shark, at, speed: 0.85 + 0.6 * near, take: 0 });
     }
 }
 
 /// How loud all that is around is, next to the world's own sounds.
-const RAIN_VOLUME: f32 = 0.5;
+const RAIN_VOLUME: f32 = 0.6;
 const WIND_VOLUME: f32 = 0.45;
 const STREET_VOLUME: f32 = 0.4;
 const RADIO_VOLUME: f32 = 0.35;
+const SURF_VOLUME: f32 = 0.4;
+const CRICKETS_VOLUME: f32 = 0.25;
 /// Seconds between far sirens, horns and subways (random in between).
 const FAR_EVERY: (f32, f32) = (9.0, 30.0);
 
-/// The level's weather and the city around: rain (duller indoors), wind, far traffic, now and
-/// then something in the distance, thunder; at the wheel, the radio (not on a motorbike).
+/// How many cells it is to the sea (or a river) from `at`, up to `SEA`.
+fn sea_near(map: &crate::map::Map, at: Vec3) -> Option<i32> {
+    let wet = |x: f32, z: f32| map.blocks.get(&[x.floor() as i32, 0, z.floor() as i32]).is_none_or(|b| b.surface == crate::map::Surface::Water);
+    (0..=SEA).find(|&r| (0..12).any(|k| { let (s, c) = (k as f32 * std::f32::consts::TAU / 12.0).sin_cos(); wet(at.x + r as f32 * c, at.z + r as f32 * s) }))
+}
+
+/// What `ambience` keeps: its random numbers, seconds to the next far sound and to the next look
+/// for the sea, how near that is (0..1) and how loud it is by now.
+#[derive(Default)]
+struct Around {
+    rng: Rng,
+    far: f32,
+    look: f32,
+    sea: f32,
+    surf: f32,
+}
+
+/// All around you: rain (duller indoors), wind and thunder; far traffic, the sea near the shore,
+/// now and then something in the distance. Where it never rains there are gulls by day and
+/// crickets at night, else sirens and the subway. At the wheel, the radio (not on a motorbike):
+/// each car is on one of the level's two stations.
 #[allow(clippy::too_many_arguments)]
 fn ambience(
     mut req: ResMut<Requests>,
@@ -538,40 +641,58 @@ fn ambience(
     level: Option<Res<crate::levels::Level>>,
     weather: Option<Res<Weather>>,
     effects: Option<Res<Effects>>,
+    map: Res<crate::editor::MapRes>,
     view: Option<Res<crate::editor::MeshView>>,
+    tod: Option<Res<crate::daynight::TimeOfDay>>,
     driving: Res<Driving>,
     cars: Query<&Car>,
-    mut far: Local<(Rng, f32)>,
+    mut mine: Local<Around>,
 ) {
     let (Some(level), Some(w), Some(effects)) = (level, weather, effects) else { return };
     let ear = req.ear;
+    let mine = &mut *mine;
+    let dt = time.delta_secs();
+    let sunny = level.weather.is_empty();
+    let night = tod.map_or(0.0, |t| crate::daynight::light_at(t.hours).night);
     let indoors = if view.is_some_and(|v| !v.see_through.is_empty()) { 0.35 } else { 1.0 };
+    mine.look -= dt;
+    if mine.look <= 0.0 {
+        mine.look = 0.5;
+        mine.sea = sea_near(&map.map, ear).map_or(0.0, |r| 1.0 - r as f32 / (SEA + 1) as f32);
+    }
+    mine.surf += (mine.sea - mine.surf).clamp(-dt, dt);
     let mut around = |sfx, volume: f32| {
         if volume > 0.0 {
-            req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0 });
+            req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0, take: 0 });
         }
     };
     around(Sfx::Rain, w.rain * RAIN_VOLUME * indoors);
     around(Sfx::Wind, w.rain.max(w.snow) * WIND_VOLUME * indoors);
+    around(Sfx::Surf, mine.surf * SURF_VOLUME * indoors);
+    around(Sfx::Street, STREET_VOLUME * if sunny { 0.6 } else { 1.0 } * indoors);
+    if sunny {
+        around(Sfx::Crickets, night * (1.0 - w.rain) * CRICKETS_VOLUME * indoors);
+    }
     if effects.thunder {
         req.once.push((Sfx::Thunder, Some(faint(ear, 0.9 * indoors))));
     }
-    if level.weather.is_empty() {
-        return;
+    if let Some(e) = driving.0.filter(|&e| cars.get(e).is_ok_and(|c| !c.rider)) {
+        let take = e.to_bits() as usize % 2 + if sunny { 0 } else { 2 };
+        req.loops.push(Loop { owner: e, sfx: Sfx::Radio, at: faint(ear, RADIO_VOLUME), speed: 1.0, take });
     }
-    let mut around = |sfx, volume: f32| req.loops.push(Loop { owner: Entity::PLACEHOLDER, sfx, at: faint(ear, volume), speed: 1.0 });
-    around(Sfx::Street, STREET_VOLUME * indoors);
-    if driving.0.and_then(|e| cars.get(e).ok()).is_some_and(|c| !c.rider) {
-        around(Sfx::Radio, RADIO_VOLUME);
-    }
-    let (rng, left) = &mut *far;
-    *left -= time.delta_secs();
-    if *left <= 0.0 {
-        *left = rng.range(FAR_EVERY.0, FAR_EVERY.1);
-        let sfx = [Sfx::FarSiren, Sfx::FarHorn, Sfx::FarHorn, Sfx::Subway][rng.pick(4)];
+    mine.far -= dt;
+    if mine.far <= 0.0 {
+        let rng = &mut mine.rng;
+        mine.far = rng.range(FAR_EVERY.0, FAR_EVERY.1);
+        let sounds = match (sunny, night > 0.5) {
+            (false, _) => [Sfx::FarSiren, Sfx::FarHorn, Sfx::FarHorn, Sfx::Subway],
+            (true, false) if mine.sea > 0.0 => [Sfx::Gull; 4],
+            (true, false) => [Sfx::Gull, Sfx::Gull, Sfx::FarHorn, Sfx::FarHorn],
+            (true, true) => [Sfx::FarSiren, Sfx::FarHorn, Sfx::FarHorn, Sfx::FarHorn],
+        };
         // from some side, never close
-        let side = Vec3::X * rng.range(-SIDE, SIDE);
-        req.once.push((sfx, Some(faint(ear, rng.range(0.2, 0.45)) + side)));
+        let (sfx, volume) = (sounds[rng.pick(4)], rng.range(0.2, 0.45) * indoors);
+        req.once.push((sfx, Some(faint(ear, volume) + Vec3::X * rng.range(-SIDE, SIDE))));
     }
 }
 
@@ -624,7 +745,20 @@ fn ui_clicks(mut req: ResMut<Requests>, menus: Query<(Entity, &Menu)>, mut items
 }
 
 #[derive(Resource)]
-struct Clips(HashMap<Sfx, Handle<AudioSource>>);
+struct Clips(HashMap<Sfx, Vec<Handle<AudioSource>>>);
+
+/// A one-shot is never the same twice running: random numbers, and the last take of each.
+#[derive(Default)]
+struct Takes(Rng, HashMap<Sfx, usize>);
+
+impl Takes {
+    fn next(&mut self, sfx: Sfx) -> usize {
+        let n = sfx.file().1;
+        let last = self.1.entry(sfx).or_default();
+        *last = if n == 1 { 0 } else { (*last + 1 + self.0.pick(n - 1)) % n };
+        *last
+    }
+}
 
 /// A one-shot playing: which, seconds until it goes anyway.
 #[derive(Component)]
@@ -635,7 +769,7 @@ struct Voice(Sfx, f32);
 struct LoopVoice(Entity, Sfx);
 
 fn load_clips(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(Clips(Sfx::ALL.iter().map(|&s| (s, assets.load(format!("sounds/{}.ogg", s.file())))).collect()));
+    commands.insert_resource(Clips(Sfx::ALL.iter().map(|&s| (s, s.files().into_iter().map(|f| assets.load(f)).collect())).collect()));
 }
 
 /// Starts, tunes and stops the sounds `Requests` asks for. (No audio device: bevy plays
@@ -649,13 +783,14 @@ fn play(
     time: Res<Time<Real>>,
     mut voices: Query<(Entity, &mut Voice, Option<&SpatialAudioSink>), Without<LoopVoice>>,
     mut playing: Query<(Entity, &LoopVoice, &mut Transform, Option<&mut SpatialAudioSink>)>,
+    mut takes: Local<Takes>,
 ) {
     let hold = |sfx, sink: &SpatialAudioSink| if req.holds(sfx) { sink.pause() } else { sink.play() };
-    let mut wanted: HashMap<(Entity, Sfx), (f32, f32, Transform)> = choose_loops(&req.loops, req.ear)
+    let mut wanted: HashMap<(Entity, Sfx), (f32, f32, Transform, usize)> = choose_loops(&req.loops, req.ear)
         .into_iter()
         .map(|(l, v)| {
             let (at, boost) = place(pan(Some(l.at), req.ear));
-            ((l.owner, l.sfx), (settings.gain(l.sfx, v) * boost, l.speed, at))
+            ((l.owner, l.sfx), (settings.gain(l.sfx, v) * boost, l.speed, at, l.take))
         })
         .collect();
     if settings.muted {
@@ -666,7 +801,7 @@ fn play(
     for (e, l, mut t, sink) in &mut playing {
         n += (l.1 != Sfx::Traffic && !l.1.ambient()) as usize;
         match wanted.remove(&(l.0, l.1)) {
-            Some((v, speed, at)) => {
+            Some((v, speed, at, _)) => {
                 t.set_if_neq(at);
                 if let Some(mut s) = sink {
                     s.set_volume(Volume::Linear(v));
@@ -677,10 +812,10 @@ fn play(
             None => commands.entity(e).despawn(),
         }
     }
-    for ((owner, sfx), (v, speed, at)) in wanted {
+    for ((owner, sfx), (v, speed, at, take)) in wanted {
         if !req.holds(sfx) {
             let settings = PlaybackSettings::LOOP.with_spatial(true).with_volume(Volume::Linear(v)).with_speed(speed);
-            commands.spawn((InPlay, AudioPlayer(clips.0[&sfx].clone()), settings, at, LoopVoice(owner, sfx)));
+            commands.spawn((InPlay, AudioPlayer(clips.0[&sfx][take % sfx.file().1].clone()), settings, at, LoopVoice(owner, sfx)));
         }
     }
     for (e, mut v, sink) in &mut voices {
@@ -705,8 +840,10 @@ fn play(
             continue;
         }
         let (at, boost) = place(pan);
-        let settings = PlaybackSettings::DESPAWN.with_spatial(true).with_volume(Volume::Linear(settings.gain(sfx, v) * boost));
-        let mut voice = commands.spawn((AudioPlayer(clips.0[&sfx].clone()), settings, at, Voice(sfx, sfx.secs())));
+        // the world's sounds a little higher or lower each time
+        let speed = if sfx.screen() { 1.0 } else { takes.0.range(0.94, 1.06) };
+        let settings = PlaybackSettings::DESPAWN.with_spatial(true).with_volume(Volume::Linear(settings.gain(sfx, v) * boost)).with_speed(speed);
+        let mut voice = commands.spawn((AudioPlayer(clips.0[&sfx][takes.next(sfx)].clone()), settings, at, Voice(sfx, sfx.secs())));
         // the click that leaves the game is still heard
         if sfx != Sfx::Click {
             voice.insert(InPlay);
@@ -756,7 +893,7 @@ mod tests {
         assert_eq!(room.iter().map(|c| c.0).collect::<Vec<_>>(), [Sfx::Click, Sfx::Step]);
         assert!(choose_once(&once, ear, MAX_VOICES + 3).is_empty());
 
-        let loops: Vec<Loop> = (0..10).map(|i| Loop { owner: Entity::from_raw_u32(i + 1).unwrap(), sfx: Sfx::Alarm, at: Vec3::new(i as f32, 0.0, 0.0), speed: 1.0 }).collect();
+        let loops: Vec<Loop> = (0..10).map(|i| Loop { owner: Entity::from_raw_u32(i + 1).unwrap(), sfx: Sfx::Alarm, at: Vec3::new(i as f32, 0.0, 0.0), speed: 1.0, take: 0 }).collect();
         let kept = choose_loops(&loops, ear);
         assert_eq!(kept.len(), MAX_LOOPS);
         assert!(kept.iter().all(|(l, _)| l.at.x < MAX_LOOPS as f32), "the nearest ones");
@@ -767,6 +904,15 @@ mod tests {
         assert!(kept.len() == MAX_TRAFFIC && kept.iter().all(|(l, _)| l.at.x < MAX_TRAFFIC as f32), "{kept:?}");
         let crowded = |n: usize| choose_loops(&[&traffic[..], &loops[10 - n..]].concat(), ear).iter().filter(|(l, _)| l.sfx == Sfx::Traffic).count();
         assert_eq!([crowded(MAX_LOOPS), crowded(MAX_LOOPS - 1)], [0, 1], "far alarms before near traffic");
+
+        // every take there is, and nothing in the folder that isn't used
+        let files: HashSet<String> = Sfx::ALL.iter().flat_map(|s| s.files()).collect();
+        let there: HashSet<String> = std::fs::read_dir("assets/sounds").unwrap().map(|f| format!("sounds/{}", f.unwrap().file_name().to_string_lossy())).collect();
+        assert_eq!(files, there);
+        // another take each time, all of them in the end
+        let mut takes = Takes::default();
+        let heard: Vec<usize> = (0..60).map(|_| takes.next(Sfx::Step)).collect();
+        assert!(heard.windows(2).all(|w| w[0] != w[1]) && (0..5).all(|k| heard.contains(&k)), "{heard:?}");
 
         // what is all around: at its volume, whatever else goes on
         let rain = Loop { sfx: Sfx::Rain, at: faint(ear, 0.3), ..loops[0] };
