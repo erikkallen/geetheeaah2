@@ -16,6 +16,7 @@
 
 use crate::AppState;
 use crate::common::{InPlay, Player, Walk, walk_frames};
+use crate::style::{self, Kit, Look, Style};
 use bevy::asset::RenderAssetUsages;
 use bevy::input::{ButtonState, InputSystems};
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -245,23 +246,28 @@ impl Plugin for CharacterPlugin {
     }
 }
 
-const PANEL: Color = Color::srgba(0.05, 0.05, 0.08, 0.92);
-const BUTTON: Color = Color::srgb(0.25, 0.25, 0.32);
 const TEXT: f32 = 22.0;
 
-fn text(s: impl Into<String>) -> impl Bundle {
-    (Text::new(s), TextFont::from_font_size(TEXT), TextColor(Color::WHITE))
+fn text(kit: &Kit, s: impl Into<String>) -> impl Bundle {
+    (Text::new(s), kit.body(TEXT), TextColor(Color::WHITE))
 }
 
-fn button(parent: &mut ChildSpawnerCommands, label: &str, action: Action) {
+fn button(parent: &mut ChildSpawnerCommands, kit: &Kit, label: &str, action: Action) {
     parent
-        .spawn((Node { padding: UiRect::axes(px(12.0), px(4.0)), ..default() }, BackgroundColor(BUTTON), children![text(label)]))
+        .spawn((
+            Node { padding: UiRect::axes(px(14.0), px(3.0)), border: UiRect::all(px(1.0)), border_radius: BorderRadius::all(px(if kit.neon() { 9.0 } else { 3.0 })), ..default() },
+            BackgroundColor(kit.keys().with_alpha(0.12)),
+            BorderColor::all(kit.keys().with_alpha(0.6)),
+            children![text(kit, label)],
+        ))
         .observe(move |_: On<PointerClick>, mut actions: MessageWriter<Action>| {
             actions.write(action);
         });
 }
 
-fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: ResMut<Time<Virtual>>, sprite: Res<PlayerSprite>) {
+fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: ResMut<Time<Virtual>>, sprite: Res<PlayerSprite>, look: Look, state: Res<State<AppState>>) {
+    // the title is neon everywhere
+    let kit = &if *state.get() == AppState::Play { look.kit() } else { look.of(Style::Neon) };
     select.pending = false;
     time.pause();
     let row = || Node { align_items: AlignItems::Center, column_gap: px(8.0), ..default() };
@@ -274,27 +280,27 @@ fn open(mut commands: Commands, mut select: ResMut<CharacterSelect>, mut time: R
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
         ))
         .with_children(|root| {
-            root.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10.0), padding: UiRect::all(px(20.0)), ..default() }, BackgroundColor(PANEL)))
+            root.spawn(kit.panel(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10.0), padding: UiRect::axes(px(28.0), px(18.0)), ..default() }, style::PINK))
                 .with_children(|panel| {
-                    panel.spawn(text("Your character"));
+                    panel.spawn((Text::new(kit.words("your character")), kit.title(44.0)));
                     // the first (standing) frame of the sheet, 4x
                     panel.spawn((Node { width: px(128.0), height: px(128.0), ..default() }, ImageNode { rect: Some(Rect::new(0.0, 0.0, 32.0, 32.0)), ..ImageNode::new(sprite.sheet.clone()) }));
                     for f in FIELDS {
                         panel.spawn(row()).with_children(|r| {
-                            r.spawn((text(format!("{f:?}")), Node { width: px(70.0), ..default() }));
-                            button(r, "<", Action::Change(f, -1));
-                            r.spawn((ValueText(f), text(""), Node { width: px(140.0), justify_content: JustifyContent::Center, ..default() }));
-                            button(r, ">", Action::Change(f, 1));
+                            r.spawn((text(kit, format!("{f:?}")), Node { width: px(70.0), ..default() }));
+                            button(r, kit, "<", Action::Change(f, -1));
+                            r.spawn((ValueText(f), text(kit, ""), Node { width: px(140.0), justify_content: JustifyContent::Center, ..default() }));
+                            button(r, kit, ">", Action::Change(f, 1));
                         });
                     }
                     panel.spawn(row()).with_children(|r| {
-                        r.spawn((text("Name"), Node { width: px(70.0), ..default() }));
-                        r.spawn((NameText, text(""), Node { width: px(200.0), ..default() }));
+                        r.spawn((text(kit, "Name"), Node { width: px(70.0), ..default() }));
+                        r.spawn((NameText, text(kit, ""), Node { width: px(200.0), ..default() }));
                     });
-                    panel.spawn((Text::new("type a name, Enter when done"), TextFont::from_font_size(16.0), TextColor(Color::srgb(0.7, 0.7, 0.7))));
+                    panel.spawn((Text::new("type a name, Enter when done"), kit.body(16.0), TextColor(kit.keys())));
                     panel.spawn(row()).with_children(|r| {
-                        button(r, "Done", Action::Play);
-                        button(r, "Default", Action::Skip);
+                        button(r, kit, "Done", Action::Play);
+                        button(r, kit, "Default", Action::Skip);
                     });
                 });
         });

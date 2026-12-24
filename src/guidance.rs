@@ -9,9 +9,9 @@
 
 use crate::AppState;
 use crate::common::{Car, Driving, InPlay, Player, focus};
-use crate::hud::PANEL;
 use crate::missions::{Callers, Guidance, Missions};
 use crate::schedule::Stage;
+use crate::style::{Glow, Look};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -103,37 +103,29 @@ fn arrow_image() -> Image {
     Image::new(Extent3d { width: n, height: n, depth_or_array_layers: 1 }, TextureDimension::D2, px, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
 }
 
-fn spawn(mut commands: Commands) {
+fn spawn(mut commands: Commands, look: Look) {
+    let kit = look.kit();
     commands.spawn((
         InPlay,
         Node { position_type: PositionType::Absolute, bottom: px(16.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() },
         children![(
             HudObjective,
             Text::new(""),
-            TextFont::from_font_size(22.0),
-            TextColor(Color::WHITE),
-            Node { padding: UiRect::axes(px(12.0), px(4.0)), ..default() },
-            BackgroundColor(PANEL),
+            kit.label(21.0),
+            kit.sign(),
             Visibility::Hidden,
         )],
     ));
-    commands.spawn((
+    let row = (
         InPlay,
         // over the garage menu
         GlobalZIndex(4),
-        Node { position_type: PositionType::Absolute, top: percent(22.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() },
-        children![(
-            HudBanner { left: 0.0 },
-            Text::new(""),
-            TextFont::from_font_size(56.0),
-            TextColor(Color::WHITE),
-            TextLayout::justify(Justify::Center),
-            Node { padding: UiRect::axes(px(20.0), px(6.0)), ..default() },
-            BackgroundColor(PANEL),
-            Visibility::Hidden,
-            children![(TextSpan::new(""), TextFont::from_font_size(28.0), TextColor(Color::WHITE))],
-        )],
-    ));
+        Node { position_type: PositionType::Absolute, top: percent(20.0), width: percent(100.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
+    );
+    let row = commands.spawn(row).id();
+    let banner = kit.banner(&mut commands, row, HudBanner { left: 0.0 }, 92.0);
+    let (font, colour, _) = kit.label(36.0);
+    commands.spawn((ChildOf(banner), TextSpan::new(""), font, colour));
 }
 
 fn objective(guidance: Res<Guidance>, mut q: Query<(&mut Text, &mut Visibility), With<HudObjective>>) {
@@ -173,6 +165,7 @@ fn step(way: &mut Way, from: Vec2, to: Vec2, height: f32, dt: f32, beside: &mut 
 #[allow(clippy::too_many_arguments)]
 fn arrows(
     mut commands: Commands,
+    kit: Look,
     time: Res<Time<Real>>,
     guidance: Res<Guidance>,
     missions: Res<Missions>,
@@ -213,7 +206,7 @@ fn arrows(
     for (at, look) in wanted {
         let Some((_, mut arrow, mut node, mut vis, children)) = arrows.iter_mut().find(|a| a.1.look == look) else {
             let image = image.get_or_insert_with(|| assets.add(arrow_image())).clone();
-            spawn_arrow(&mut commands, look, image);
+            spawn_arrow(&mut commands, kit.kit().body(16.0), look, image);
             continue;
         };
         let Ok(to) = cam.world_to_viewport(eye, at) else {
@@ -239,7 +232,7 @@ fn arrows(
 const LABEL: f32 = 120.0;
 
 /// An arrow, hidden until `arrows` places it.
-fn spawn_arrow(commands: &mut Commands, look: ArrowLook, image: Handle<Image>) {
+fn spawn_arrow(commands: &mut Commands, font: TextFont, look: ArrowLook, image: Handle<Image>) {
     commands.spawn((
         InPlay,
         Node { position_type: PositionType::Absolute, width: px(ARROW), height: px(ARROW), ..default() },
@@ -248,7 +241,7 @@ fn spawn_arrow(commands: &mut Commands, look: ArrowLook, image: Handle<Image>) {
             (Node { width: percent(100.0), height: percent(100.0), ..default() }, ImageNode::new(image).with_color(look.colour), UiTransform::IDENTITY),
             (
                 Text::new(look.label.clone()),
-                TextFont::from_font_size(15.0),
+                font,
                 TextColor(look.colour),
                 TextShadow { offset: Vec2::splat(1.5), color: Color::BLACK },
                 TextLayout::justify(Justify::Center),
@@ -261,21 +254,23 @@ fn spawn_arrow(commands: &mut Commands, look: ArrowLook, image: Handle<Image>) {
 
 fn banner(
     time: Res<Time<Real>>,
+    look: Look,
     mut guidance: ResMut<Guidance>,
-    banner: Single<(&mut HudBanner, &mut Text, &mut TextColor, &mut Visibility, &Children)>,
+    banner: Single<(&mut HudBanner, &mut Text, &mut TextColor, &mut Glow, &mut Visibility, &Children)>,
     mut spans: Query<&mut TextSpan>,
 ) {
-    let (mut b, mut text, mut colour, mut vis, children) = banner.into_inner();
+    let (mut b, mut text, mut colour, mut glow, mut vis, children) = banner.into_inner();
     if let Some((passed, line)) = guidance.banner.take() {
         b.left = BANNER_SECS;
-        text.0 = if passed { "MISSION PASSED\n" } else { "MISSION FAILED\n" }.into();
-        colour.0 = if passed { Color::srgb(1.0, 0.85, 0.2) } else { Color::srgb(0.95, 0.2, 0.15) };
+        let kit = look.kit();
+        text.0 = kit.words(if passed { "mission passed" } else { "mission failed" }) + "\n";
+        (colour.0, glow.colour) = kit.verdict(passed);
         if let Some(mut span) = children.first().and_then(|&c| spans.get_mut(c).ok()) {
             span.0 = line;
         }
     }
     b.left -= time.delta_secs();
-    *vis = if b.left > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+    vis.set_if_neq(if b.left > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
 }
 
 #[cfg(test)]

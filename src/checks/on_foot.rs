@@ -3,7 +3,7 @@
 use super::*;
 use crate::common::{Car, Dead, Driver, Health, Pedestrian, RUN_SPEED, SpawnSettings, WALK_SPEED, Wanted};
 use crate::events::{Busted, Punched, ShotFired};
-use crate::hud::{HudSlot, HudSlotAmmo, HudSlotIcon, HudStamina, SLOT_SELECTED, icon_path};
+use crate::hud::{HudSlot, HudSlotAmmo, HudSlotIcon, HudInHand, HudStamina, icon_path};
 use crate::pedestrians::{Down, Panic};
 use crate::player::{Stamina, StaminaDefs};
 use crate::police::{Officer, Police, SIGHT};
@@ -195,7 +195,7 @@ fn hud_bar(game: &mut Game) -> Vec<String> {
         let icon = children.iter().find(|&&c| game.has::<HudSlotIcon>(c)).map(|&c| game.get::<ImageNode>(c).image.clone());
         let icon = icon.and_then(|i| game.res::<AssetServer>().get_path(&i)).map(|p| p.to_string()).unwrap_or_default();
         let text = children.iter().find(|&&c| game.has::<HudSlotAmmo>(c)).map_or(String::new(), |&c| game.get::<Text>(c).0.clone());
-        let selected = game.get::<BackgroundColor>(s).0 == SLOT_SELECTED;
+        let selected = game.get::<HudInHand>(s).0;
         shown.push(format!("{}:{icon}{}{}", game.get::<HudSlot>(s).0, if selected { "*" } else { "" }, if text.is_empty() { String::new() } else { format!("({text})") }));
     }
     shown

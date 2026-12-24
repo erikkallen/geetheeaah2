@@ -15,20 +15,22 @@
 use crate::AppState;
 use crate::common::{Car, Health, PERSON_HEIGHT, PERSON_STEP, Player, SpawnSettings, Wanted, Weapon};
 use crate::editor::{MapFile, MapRes};
-use crate::hud::{HudHealthIcon, HudSlot, HudSlotIcon, SLOT_SELECTED, icon_path};
+use crate::hud::{HudHealthIcon, HudSlot, HudInHand, HudSlotIcon, icon_path};
 use crate::map::Surface;
 use crate::schedule::Stage;
 use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 19] = [
+const SCENARIOS: [&str; 20] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
     // (screenshot; the values are checked in checks::hud), and the first hint (hints.rs) at the
     // bottom
     "hud",
+    // the same in New York's style. HUD=meter shows any other scenario in it
+    "hud-meter",
     // one of each object preset (but the crane) on open ground around the player: each
     // has a texture file that loads and gets drawn
     "decorations",
@@ -90,6 +92,7 @@ const SCENARIOS: [&str; 19] = [
 /// run on the island with everything, like the game.
 const TEST_MAPS: &[(&str, &str)] = &[
     ("hud", "plain"),
+    ("hud-meter", "plain"),
     ("decorations", "plain"),
     ("perf-town", "town"),
     ("character", "plain"),
@@ -155,7 +158,10 @@ impl Plugin for ScenarioPlugin {
             }
             app.add_systems(Update, perf.after(Stage::Presentation).before(wrap_up));
         }
-        if name == "hud" {
+        if name == "hud-meter" || std::env::var("HUD").is_ok_and(|v| v == "meter") {
+            app.world_mut().resource_mut::<crate::levels::Level>().hud = crate::style::Style::Meter;
+        }
+        if name.starts_with("hud") {
             app.insert_resource(crate::hints::HintSettings { enabled: true, file: None });
         }
         if name == "character" {
@@ -171,7 +177,7 @@ impl Plugin for ScenarioPlugin {
                 Update,
                 (
                     smoke.run_if(is("smoke")),
-                    hud.run_if(is("hud")),
+                    hud.run_if(|s: Res<Scenario>| s.name.starts_with("hud")),
                     decorations.run_if(is("decorations")),
                     decorations_map.run_if(is("decorations-map")),
                     eight_bit.run_if(is("8bit")),
@@ -370,40 +376,81 @@ fn smoke(
     }
 }
 
-/// The HUD with half health, wanted 3 and a pistol, for the screenshot: done once the pistol
-/// and health icons and the map's tiles are loaded and shown (the values are checked in
-/// `checks::hud`).
-#[allow(clippy::too_many_arguments)]
+/// The HUD at the wheel with half health, some armor, wanted 3 and two guns, once the icons and
+/// the map's tiles are loaded and shown: with MISSION PASSED (-passed.png), dead (-wasted.png),
+/// then for the verdict's screenshot with the first hint (the values are checked in `checks::hud`).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn hud(
     mut commands: Commands,
     time: Res<Time>,
     mut scenario: ResMut<Scenario>,
-    mut wanted: ResMut<Wanted>,
-    mut player: Single<(Entity, &mut Health), With<Player>>,
-    slots: Query<(&HudSlot, &BackgroundColor, &Children)>,
+    (mut wanted, mut money, mut driving): (ResMut<Wanted>, ResMut<crate::common::Money>, ResMut<crate::common::Driving>),
+    mut guidance: ResMut<crate::missions::Guidance>,
+    mut player: Single<(Entity, &Player, &mut Health), Without<Car>>,
+    mut cars: Query<&mut Car>,
+    mut message: Single<(&mut crate::hud::HudMessage, &mut Text)>,
+    look: crate::style::Look,
+    slots: Query<(&HudInHand, &Children), With<HudSlot>>,
     slot_icons: Query<(&ImageNode, &InheritedVisibility), With<HudSlotIcon>>,
     health_icon: Single<(&ImageNode, &InheritedVisibility), With<HudHealthIcon>>,
-    assets: Res<AssetServer>,
-    images: Res<Assets<Image>>,
-    mut started: Local<bool>,
+    (assets, images): (Res<AssetServer>, Res<Assets<Image>>),
+    (mut step, mut place): (Local<(usize, f32)>, Local<Vec3>),
 ) {
     // an icon is right when it is visible and shows that texture, loaded
     let icon_ok = |(image, vis): (&ImageNode, &InheritedVisibility), name: &str| {
         vis.get() && image.image == assets.load::<Image>(icon_path(name)) && images.contains(&image.image)
     };
-    let held = slots.iter().find(|(_, bg, _)| bg.0 == SLOT_SELECTED).map(|(_, _, c)| c);
+    let held = slots.iter().find(|(held, _)| held.0).map(|(_, c)| c);
     let held_icon = held.and_then(|c| c.iter().find_map(|e| slot_icons.get(e).ok()));
     let (pistol_icon, health_icon) = (held_icon.is_some_and(|i| icon_ok(i, "icon_pistol")), icon_ok(*health_icon, "icon_health"));
     let loaded = pistol_icon && health_icon && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
-    if !*started {
-        *started = true;
-        let (e, h) = &mut *player;
-        h.hp = h.max / 2.0;
-        wanted.level = 3;
-        commands.entity(*e).insert(Weapon { kind: "pistol".into(), ammo: 12 });
-    } else if loaded || scenario.clock(&time) > SETTLE {
-        let t = scenario.clock(&time);
-        scenario.finish(&time, loaded, format!("pistol icon {pistol_icon}, health icon {health_icon} after {t:.1} s"));
+    let t = scenario.clock(&time);
+    let shot = |name: &str| (Screenshot::primary_window(), save_to_disk(format!("target/scenario-{}-{name}.png", scenario.name)));
+    // two thirds of an ordinary car's top speed, going nowhere
+    if let Some(mut car) = driving.0.and_then(|c| cars.get_mut(c).ok()) {
+        car.vel = crate::common::forward(car.heading) * 2.0;
+        car.pos = *place;
+    }
+    let (now, since) = *step;
+    match now {
+        0 => {
+            let (e, p, h) = &mut *player;
+            h.hp = h.max / 2.0;
+            (wanted.level, money.0) = (3, 12450);
+            let mut bar = crate::weapons::WeaponBar::default();
+            bar.guns = [("pistol", 12), ("smg", 48)].map(|(k, ammo)| Weapon { kind: k.into(), ammo }).into();
+            bar.selected = 1;
+            *place = p.pos;
+            commands.entity(*e).insert((bar, crate::common::Armor { points: 40.0, max: 100.0 }));
+            let spawn = crate::map::CarSpawn { pos: p.pos.into(), angle: 0.0, sprite: "car_red".into(), parked: true, driver: false };
+            driving.0 = Some(crate::vehicles::spawn_car(&mut commands, spawn));
+            *step = (1, t);
+        }
+        // the fonts, the shaders and the camera on its way down
+        1 if loaded && t > since + 1.0 => {
+            guidance.banner = Some((true, "$5,000".into()));
+            *step = (2, t);
+        }
+        2 if t > since + 0.3 => {
+            let (at, save) = shot("passed");
+            commands.spawn(at).observe(save);
+            *step = (3, t);
+        }
+        3 if t > since + 4.0 => {
+            (message.0.left, message.1.0) = (0.5, look.kit().words("wasted"));
+            *step = (4, t);
+        }
+        4 if t > since + 0.2 => {
+            let (at, save) = shot("wasted");
+            commands.spawn(at).observe(save);
+            *step = (5, t);
+        }
+        5 if t > since + 1.0 => {
+            scenario.finish(&time, loaded, format!("pistol icon {pistol_icon}, health icon {health_icon} after {t:.1} s"));
+            *step = (6, t);
+        }
+        _ if t > 2.0 * SETTLE => scenario.finish(&time, false, format!("stuck at step {now}: pistol icon {pistol_icon}, health icon {health_icon}")),
+        _ => {}
     }
 }
 

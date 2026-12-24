@@ -191,20 +191,24 @@ enum HintText {
     Keys,
 }
 
-fn spawn_box(mut commands: Commands) {
-    let line = |which, size, color| (which, Text::new(""), TextFont::from_font_size(size), TextColor(color));
+fn spawn_box(mut commands: Commands, look: crate::style::Look) {
+    let kit = look.kit();
+    let line = |which, size, color| (which, Text::new(""), kit.body(size), TextColor(color));
+    let (font, _, glow) = kit.label(18.0);
     commands.spawn((
         InPlay,
         Node { position_type: PositionType::Absolute, bottom: px(BOTTOM), width: percent(100.0), justify_content: JustifyContent::Center, ..default() },
         children![(
             HintBox,
-            Node { flex_direction: FlexDirection::Column, max_width: px(560.0), padding: UiRect::axes(px(12.0), px(6.0)), row_gap: px(2.0), ..default() },
-            BackgroundColor(crate::hud::PANEL),
+            kit.panel(
+                Node { flex_direction: FlexDirection::Column, max_width: px(560.0), padding: UiRect::axes(px(16.0), px(9.0)), row_gap: px(3.0), ..default() },
+                crate::style::CYAN,
+            ),
             Visibility::Hidden,
             children![
-                line(HintText::Title, 18.0, Color::srgb(1.0, 0.85, 0.1)),
-                line(HintText::Text, 16.0, Color::WHITE),
-                line(HintText::Keys, 14.0, Color::srgb(0.7, 0.9, 1.0)),
+                (HintText::Title, Text::new(""), font, TextColor(kit.heading()), glow),
+                line(HintText::Text, 17.0, Color::WHITE),
+                line(HintText::Keys, 15.0, kit.keys()),
             ],
         )],
     ));

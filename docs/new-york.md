@@ -33,6 +33,7 @@ New York is a second level: its own full map, art, people and story, not a corne
 | `police_car`, `officer` | `police_car`, `officer` | `ny_police_car`, `ny_officer` (sprites `ny_officer_walk`, `_down`, `_dead`) |
 | `ambulance` | `ambulance` | `ny_ambulance` |
 | `people` | `person_1` to `person_9` | `ny_person_1` to `ny_person_10` |
+| `hud` | `neon` | `meter`: the HUD, boxes and pause menu like a taxi meter (`src/style.rs`) |
 | `weather` | none | rain and snow |
 | `grey` | 0 | 1: the colder light (`daynight.rs`) |
 

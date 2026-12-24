@@ -80,27 +80,32 @@ fn keys(mut dialog: ResMut<Dialog>, mut time: ResMut<Time<Virtual>>, mut keys: R
     }
 }
 
-fn spawn_box(mut commands: Commands) {
+fn spawn_box(mut commands: Commands, look: crate::style::Look) {
+    let kit = look.kit();
+    let (font, _, _) = kit.label(23.0);
     commands.spawn((
         InPlay,
         DialogBox,
         GlobalZIndex(5),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(60.0),
-            left: percent(15.0),
-            width: percent(70.0),
-            flex_direction: FlexDirection::Column,
-            row_gap: px(6.0),
-            padding: UiRect::all(px(14.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.9)),
+        kit.panel(
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(60.0),
+                left: percent(15.0),
+                width: percent(70.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6.0),
+                padding: UiRect::axes(px(20.0), px(14.0)),
+                ..default()
+            },
+            crate::style::PINK,
+        ),
         Visibility::Hidden,
         children![
-            (DialogSpeaker, Text::new(""), TextFont::from_font_size(22.0), TextColor::default()),
-            (DialogText, Text::new(""), TextFont::from_font_size(22.0), TextColor(Color::WHITE)),
-            (Text::new("Enter / E"), TextFont::from_font_size(14.0), TextColor(Color::srgb(0.6, 0.6, 0.6)), Node { align_self: AlignSelf::End, ..default() }),
+            (DialogSpeaker, Text::new(""), font, TextColor::default()),
+            kit.checkers(false),
+            (DialogText, Text::new(""), kit.body(22.0), TextColor(Color::WHITE)),
+            (Text::new("Enter / E"), kit.body(15.0), TextColor(kit.keys()), Node { align_self: AlignSelf::End, ..default() }),
         ],
     ));
 }

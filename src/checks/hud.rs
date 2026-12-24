@@ -3,7 +3,7 @@
 use super::*;
 use crate::common::{Health, SpawnSettings, Wanted, Weapon};
 use crate::events::Damage;
-use crate::hud::{HudHealth, HudName, HudMessage, HudSlot, HudSlotAmmo, HudSlotIcon, HudStars, SLOT_SELECTED, icon_path};
+use crate::hud::{HudHealth, HudName, HudMessage, HudSlot, HudSlotAmmo, HudSlotIcon, HudInHand, HudStar, icon_path};
 
 fn with_hud() -> Game {
     Game::build(maps::plain(), SpawnSettings::none(), |app| {
@@ -23,10 +23,9 @@ fn health_stars_ammo_and_wasted() {
     game.frames(3);
     let bar = game.all::<HudHealth>()[0];
     assert_eq!(game.get::<Node>(bar).width, percent(50.0));
-    let stars = game.all::<HudStars>()[0];
-    let unlit = game.get::<Children>(stars)[0];
-    assert_eq!((game.get::<Text>(stars).0.as_str(), game.get::<TextSpan>(unlit).0.as_str()), ("***", "**"));
-    let held = game.all::<HudSlot>().into_iter().find(|&s| game.get::<BackgroundColor>(s).0 == SLOT_SELECTED).expect("a slot in hand");
+    let lit = |g: &mut Game| g.all::<HudStar>().into_iter().filter(|&s| g.get::<HudStar>(s).lit(g.get::<ImageNode>(s))).count();
+    assert_eq!(lit(&mut game), 3);
+    let held = game.all::<HudSlot>().into_iter().find(|&s| game.get::<HudInHand>(s).0).expect("a slot in hand");
     let ammo = game.get::<Children>(held).iter().find(|&c| game.has::<HudSlotAmmo>(c)).expect("an ammo count");
     assert_eq!(game.get::<Text>(ammo).0, "12");
     // the weapon bar shows the pistol's icon, and every weapon's exists in both looks
@@ -44,7 +43,7 @@ fn health_stars_ammo_and_wasted() {
     game.world().write_message(Damage { target: p, amount: 10_000.0, source: None });
     game.frames(3);
     let message = game.all::<HudMessage>()[0];
-    assert_eq!(game.get::<Text>(message).0, "WASTED");
+    assert_eq!(game.get::<Text>(message).0, "Wasted");
     assert_ne!(*game.get::<Visibility>(message), Visibility::Hidden);
 }
 

@@ -19,7 +19,7 @@ use crate::common::{Armor, Driving, Health, InPlay, Money, Player, Wanted};
 use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::events::{Busted, Died};
-use crate::hud::{PANEL, money_text};
+use crate::hud::money_text;
 use crate::missions::Missions;
 use crate::pickups::ARMOR_MAX;
 use crate::schedule::Stage;
@@ -336,22 +336,23 @@ pub enum MenuText {
     Footer,
 }
 
-fn spawn_menu(mut commands: Commands, mut menu: ResMut<ShopMenu>) {
+fn spawn_menu(mut commands: Commands, look: crate::style::Look, mut menu: ResMut<ShopMenu>) {
+    let kit = look.kit();
     *menu = ShopMenu::default();
-    let text = |t: MenuText| (t, Text::new(""), TextFont::from_font_size(MENU_TEXT), TextColor(Color::WHITE));
+    let text = |t: MenuText| (t, Text::new(""), kit.body(MENU_TEXT), TextColor(Color::WHITE));
     let centre = commands
-        .spawn((InPlay, Node { position_type: PositionType::Absolute, height: percent(100.0), left: px(12.0), align_items: AlignItems::Center, ..default() }))
+        .spawn((InPlay, Node { position_type: PositionType::Absolute, height: percent(100.0), left: px(12.0), padding: UiRect::top(px(crate::hud::STATUS_BOTTOM)), align_items: AlignItems::Center, ..default() }))
         .id();
     let panel = commands
         .spawn((
             ShopMenuPanel,
-            Node { flex_direction: FlexDirection::Column, row_gap: px(10.0), padding: UiRect::all(px(16.0)), ..default() },
-            BackgroundColor(PANEL),
+            kit.panel(Node { flex_direction: FlexDirection::Column, row_gap: px(10.0), padding: UiRect::all(px(20.0)), ..default() }, crate::style::PINK),
             Visibility::Hidden,
             ChildOf(centre),
         ))
         .id();
-    commands.spawn((text(MenuText::Title), ChildOf(panel)));
+    commands.spawn((MenuText::Title, Text::new(""), kit.label(MENU_TEXT), ChildOf(panel)));
+    commands.spawn((kit.checkers(false), ChildOf(panel)));
     let grid = commands
         .spawn((Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::auto(2), column_gap: px(24.0), row_gap: px(2.0), ..default() }, ChildOf(panel)))
         .id();

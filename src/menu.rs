@@ -13,6 +13,7 @@ use crate::dialog::Dialog;
 use crate::editor::{Editor, MapRes, MeshView};
 use crate::levels::Edited;
 use crate::save::{Save, SaveFile};
+use crate::style::{self, Kit, Look, Style};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
 use bevy::input::mouse::{AccumulatedMouseScroll, accumulate_mouse_scroll_system, mouse_button_input_system};
@@ -55,6 +56,7 @@ pub struct Menu {
     pub selected: usize,
     /// Quit was picked with unsaved map edits: it says so, the next time it quits.
     warned: bool,
+    style: Style,
 }
 
 /// Line `n` of the menu.
@@ -87,13 +89,14 @@ fn toggle_play(
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     mut time: ResMut<Time<Virtual>>,
+    look: Look,
     menus: Query<(), With<Menu>>,
 ) {
     if keys.just_pressed(KeyCode::F5) {
         next.set(if *state.get() == AppState::Editor { AppState::Play } else { AppState::Editor });
     } else if keys.just_pressed(KeyCode::Escape) && *state.get() == AppState::Play && menus.is_empty() {
         time.pause();
-        spawn_pause(&mut commands);
+        spawn_pause(&mut commands, &look.kit());
     }
 }
 
@@ -182,10 +185,14 @@ fn act(
 }
 
 /// The chosen line is lit.
-fn paint(menus: Query<&Menu, Changed<Menu>>, mut lines: Query<(&Line, &mut BackgroundColor)>) {
+fn paint(menus: Query<&Menu, Changed<Menu>>, mut lines: Query<(&Line, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow)>) {
     for menu in &menus {
-        for (line, mut colour) in &mut lines {
-            colour.0 = if line.0 == menu.selected { HOT_PINK } else { NIGHT.with_alpha(0.8) };
+        let (light, back) = if menu.style == Style::Neon { (style::PINK, style::HOT_PINK) } else { (style::AMBER, Color::srgb_u8(120, 66, 10)) };
+        for (line, mut colour, mut edge, mut glow) in &mut lines {
+            let chosen = line.0 == menu.selected;
+            colour.0 = if chosen { back.with_alpha(0.75) } else { NIGHT.with_alpha(if menu.style == Style::Neon { 0.8 } else { 0.35 }) };
+            *edge = BorderColor::all(light.with_alpha(if chosen { 1.0 } else { 0.25 }));
+            *glow = BoxShadow::new(light.with_alpha(if chosen { 0.6 } else { 0.0 }), px(0), px(0), px(0), px(10));
         }
     }
 }
@@ -210,7 +217,6 @@ fn circle(time: Res<Time>, ed: Res<Editor>, mut cam: Single<&mut Transform, With
 // from tools/textures/_palette.py
 const NIGHT: Color = Color::srgb_u8(46, 40, 64);
 const PLUM: Color = Color::srgb_u8(112, 28, 84);
-const HOT_PINK: Color = Color::srgb_u8(212, 36, 120);
 const NEON_PINK: Color = Color::srgb_u8(255, 88, 168);
 const ORANGE: Color = Color::srgb_u8(240, 148, 56);
 const LEMON: Color = Color::srgb_u8(255, 234, 152);
@@ -218,9 +224,9 @@ const CREAM: Color = Color::srgb_u8(250, 236, 212);
 const VIOLET: Color = Color::srgb_u8(88, 48, 144);
 
 /// The whole window, its content in a column in the middle.
-fn screen(items: &'static [Item], selected: usize, z: i32) -> impl Bundle {
+fn screen(items: &'static [Item], selected: usize, z: i32, style: Style) -> impl Bundle {
     (
-        Menu { items, selected, warned: false },
+        Menu { items, selected, warned: false, style },
         GlobalZIndex(z),
         Node {
             position_type: PositionType::Absolute,
@@ -235,24 +241,22 @@ fn screen(items: &'static [Item], selected: usize, z: i32) -> impl Bundle {
     )
 }
 
-fn heading(text: &str, size: f32) -> impl Bundle {
-    (Text::new(text), TextFont::from_font_size(size), TextColor(CREAM), TextShadow { offset: Vec2::splat(size * 0.05), color: HOT_PINK })
-}
-
 /// `saved`: what's in the save, under "Load game".
-fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item], saved: Option<String>) {
+fn lines(parent: &mut ChildSpawnerCommands, kit: &Kit, items: &'static [Item], saved: Option<String>) {
     for (i, &item) in items.iter().enumerate() {
         let below = saved.clone().filter(|_| item == Item::Load);
         parent
             .spawn((
                 Line(i),
-                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
+                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, border: UiRect::all(px(2.0)), border_radius: BorderRadius::all(px(if kit.neon() { 14.0 } else { 3.0 })), ..default() },
                 BackgroundColor::default(),
-                children![(Text::new(item.label()), TextFont::from_font_size(26.0), TextColor(Color::WHITE))],
+                BorderColor::default(),
+                BoxShadow::default(),
+                children![(Text::new(item.label()), kit.label(25.0))],
             ))
             .with_children(|line| {
                 if let Some(text) = below {
-                    line.spawn((Text::new(text), TextLayout::justify(Justify::Center), TextFont::from_font_size(14.0), TextColor(CREAM)));
+                    line.spawn((Text::new(text), TextLayout::justify(Justify::Center), kit.body(15.0), TextColor(CREAM)));
                 }
             })
             // moving, not just being there: a mouse lying still doesn't fight the keys
@@ -267,10 +271,11 @@ fn lines(parent: &mut ChildSpawnerCommands, items: &'static [Item], saved: Optio
                 picked.write(item);
             });
     }
-    parent.spawn((Text::new("Up / Down and Enter, or the mouse"), TextFont::from_font_size(14.0), TextColor(CREAM)));
+    parent.spawn((Text::new("Up / Down and Enter, or the mouse"), kit.body(15.0), TextColor(CREAM)));
 }
 
-fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<Res<SaveFile>>) {
+fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<Res<SaveFile>>, look: Look) {
+    let kit = look.of(Style::Neon);
     let saved = file.and_then(|f| Save::read(f.0.as_deref()?));
     // a save: that's where most will want to go on
     let selected = if saved.is_some() { 1 } else { 0 };
@@ -288,23 +293,24 @@ fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<
         ColorStop::percent(ORANGE.with_alpha(0.35), 100.0),
     ];
     commands
-        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, selected, 0), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
+        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, selected, 0, kit.style), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
         .with_children(|root| {
             // the sun behind the name: a row of no height, so the name is drawn over it
             root.spawn(Node { height: px(0.0), justify_content: JustifyContent::Center, ..default() }).with_child((
                 Node { position_type: PositionType::Absolute, top: px(-90.0), width: px(320.0), height: px(320.0), border_radius: BorderRadius::MAX, ..default() },
                 BackgroundGradient::from(LinearGradient::to_bottom(sun)),
             ));
-            root.spawn((heading("GEETHEEAAH 2", 104.0), Node { margin: UiRect::bottom(px(110.0)), ..default() }));
-            lines(root, TITLE, Some(saved.map_or("save your game in a church".into(), |s| s.summary())));
+            root.spawn((Text::new("Geetheeaah 2"), kit.title(150.0), Node { margin: UiRect::bottom(px(110.0)), ..default() }));
+            lines(root, &kit, TITLE, Some(saved.map_or("save your game in a church".into(), |s| s.summary())));
         });
 }
 
-fn spawn_pause(commands: &mut Commands) {
+fn spawn_pause(commands: &mut Commands, kit: &Kit) {
+    let back = if kit.neon() { NIGHT } else { Color::srgb_u8(12, 10, 16) };
     commands
-        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 0, 20), BackgroundColor(NIGHT.with_alpha(0.75))))
+        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 0, 20, kit.style), BackgroundColor(back.with_alpha(0.75))))
         .with_children(|root| {
-            root.spawn((heading("PAUSED", 64.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
-            lines(root, PAUSE, None);
+            root.spawn((Text::new(kit.words("paused")), kit.title(88.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
+            lines(root, kit, PAUSE, None);
         });
 }

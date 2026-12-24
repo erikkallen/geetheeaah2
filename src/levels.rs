@@ -49,6 +49,8 @@ pub struct Level {
     pub weather: Vec<String>,
     /// How grey the light is: 0 in the sun, 1 at its bleakest (daynight.rs).
     pub grey: f32,
+    /// How the HUD, boxes and menus look (style.rs): `neon` or `meter`.
+    pub hud: crate::style::Style,
 }
 
 impl Default for Level {
@@ -67,6 +69,7 @@ impl Default for Level {
             people: (1..=9).map(|i| format!("person_{i}")).collect(),
             weather: Vec::new(),
             grey: 0.0,
+            hud: crate::style::Style::Neon,
         }
     }
 }
@@ -231,6 +234,7 @@ mod tests {
         assert_eq!(levels.0.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), [CITY, "newyork"]);
         assert_eq!(levels.0[0], Level::default());
         assert_eq!(levels.get("atlantis").name, CITY);
+        assert_eq!([levels.0[0].hud, levels.0[1].hud], [crate::style::Style::Neon, crate::style::Style::Meter]);
         assert_eq!(levels.across(&levels.0[1]).unwrap().name, CITY);
 
         let missing = || "no_such_thing".to_string();

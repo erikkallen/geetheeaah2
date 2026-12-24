@@ -8,7 +8,7 @@
 use crate::AppState;
 use crate::common::{Car, Driving, Ferried, Health, InPlay, Money, Player, Sinking, Wanted, forward};
 use crate::editor::MapRes;
-use crate::hud::PANEL;
+use crate::style::{Glow, Look};
 use crate::levels::{CITY, Edited, GoTo, Level, Levels};
 use crate::map::Map;
 use crate::missions::{Guidance, Missions, Wait};
@@ -133,6 +133,7 @@ fn launch(
     mut commands: Commands,
     map: Res<MapRes>,
     assets: Res<AssetServer>,
+    look: Look,
     mut ferry: ResMut<Ferry>,
     landing: Option<ResMut<Landing>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -149,7 +150,7 @@ fn launch(
         Node { position_type: PositionType::Absolute, width: percent(100.0), height: percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
         BackgroundColor(Color::BLACK.with_alpha(dark)),
         Visibility::Hidden,
-        children![(Text::new(""), TextFont::from_font_size(72.0), TextColor(Color::NONE))],
+        children![(Text::new(""), look.kit().title(110.0))],
     ));
     if ferry.dock.is_none() {
         return;
@@ -168,10 +169,8 @@ fn launch(
         children![(
             FerryText,
             Text::new(""),
-            TextFont::from_font_size(24.0),
-            TextColor(Color::WHITE),
-            Node { padding: UiRect::axes(px(16.0), px(8.0)), ..default() },
-            BackgroundColor(PANEL),
+            look.kit().label(22.0),
+            look.kit().sign(),
             Visibility::Hidden,
         )],
     ));
@@ -327,12 +326,12 @@ fn curtain(
     mut commands: Commands,
     time: Res<Time>,
     assets: Res<AssetServer>,
-    (levels, level): (Res<Levels>, Res<Level>),
+    (levels, level, look): (Res<Levels>, Res<Level>, Look),
     mut ferry: ResMut<Ferry>,
     mut guidance: ResMut<Guidance>,
     player: Single<Entity, With<Player>>,
     curtain: Single<(&mut BackgroundColor, &mut Visibility, &Children), With<Curtain>>,
-    mut texts: Query<(&mut Text, &mut TextColor)>,
+    mut texts: Query<(&mut Text, &mut TextColor, &mut Glow)>,
 ) {
     let (mut back, mut vis, children) = curtain.into_inner();
     let (mut dark, mut to) = (0.0, Some(&*level));
@@ -358,11 +357,12 @@ fn curtain(
     vis.set_if_neq(if dark > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
     if dark > 0.0
         && let Some(to) = to
-        && let Ok((mut text, mut colour)) = texts.get_mut(children[0])
+        && let Ok((mut text, mut colour, mut glow)) = texts.get_mut(children[0])
     {
         back.0.set_alpha(dark);
-        colour.0 = Color::WHITE.with_alpha(dark);
-        text.0 = to.title.to_uppercase();
+        colour.0.set_alpha(dark);
+        glow.colour.set_alpha(dark);
+        text.0 = look.kit().words(&to.title);
     }
 }
 

@@ -17,7 +17,6 @@ use crate::daynight::TimeOfDay;
 use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::ferry::{self, Ferry};
-use crate::hud::PANEL;
 use crate::levels::{CITY, Edited, GoTo, Level, Levels};
 use crate::map::Map;
 use crate::menu::Item;
@@ -320,7 +319,7 @@ fn visit_church(
     left.0 = SHOWN;
 }
 
-fn spawn_text(mut commands: Commands) {
+fn spawn_text(mut commands: Commands, look: crate::style::Look) {
     commands.spawn((
         InPlay,
         DespawnOnExit(AppState::Play),
@@ -329,10 +328,8 @@ fn spawn_text(mut commands: Commands) {
         children![(
             SaveText(0.0),
             Text::new(""),
-            TextFont::from_font_size(30.0),
-            TextColor(Color::WHITE),
-            Node { padding: UiRect::axes(px(16.0), px(8.0)), ..default() },
-            BackgroundColor(PANEL),
+            look.kit().label(28.0),
+            look.kit().sign(),
             Visibility::Hidden,
         )],
     ));

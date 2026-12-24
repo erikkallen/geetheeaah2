@@ -16,11 +16,12 @@ use crate::common::{Car, Driving, Health, InPlay, Money, Wanted};
 use crate::damage::{Burning, VehicleDamage, Wreck};
 use crate::defs::{Damage as DamageDef, Defs, GarageItem, Handling};
 use crate::editor::MapRes;
-use crate::hud::{PANEL, money_text};
+use crate::hud::money_text;
 use crate::map::Surface;
 use crate::missions::Missions;
 use crate::schedule::Stage;
 use bevy::input::InputSystems;
+use crate::style::{Kit, Look};
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
@@ -260,39 +261,40 @@ fn apply_upgrades(
 const MENU_TEXT: f32 = 24.0;
 const SELECTED: Color = Color::srgb(1.0, 0.85, 0.1);
 
-fn label(text: &str, marker: impl Bundle) -> impl Bundle {
-    (marker, Text::new(text), TextFont::from_font_size(MENU_TEXT), TextColor(Color::WHITE))
+fn label(kit: &Kit, marker: impl Bundle) -> impl Bundle {
+    (marker, Text::new(""), kit.body(MENU_TEXT), TextColor(Color::WHITE))
 }
 
-fn spawn_menu(mut commands: Commands, mut menu: ResMut<GarageMenu>) {
+fn spawn_menu(mut commands: Commands, look: Look, mut menu: ResMut<GarageMenu>) {
+    let kit = look.kit();
     *menu = GarageMenu::default();
     let centre = commands
         .spawn((
             InPlay,
             // left of the middle, so the car (in the middle of the screen) stays in sight
-            Node { position_type: PositionType::Absolute, height: percent(100.0), left: px(12.0), align_items: AlignItems::Center, ..default() },
+            Node { position_type: PositionType::Absolute, height: percent(100.0), left: px(12.0), padding: UiRect::top(px(crate::hud::STATUS_BOTTOM)), align_items: AlignItems::Center, ..default() },
         ))
         .id();
     let panel = commands
         .spawn((
             GarageMenuPanel,
-            Node { flex_direction: FlexDirection::Column, row_gap: px(10.0), padding: UiRect::all(px(16.0)), ..default() },
-            BackgroundColor(PANEL),
+            kit.panel(Node { flex_direction: FlexDirection::Column, row_gap: px(10.0), padding: UiRect::all(px(20.0)), ..default() }, crate::style::PINK),
             Visibility::Hidden,
             ChildOf(centre),
         ))
         .id();
-    commands.spawn((label("", GarageMenuText), ChildOf(panel)));
+    commands.spawn((GarageMenuText, Text::new(""), kit.label(MENU_TEXT), ChildOf(panel)));
+    commands.spawn((kit.checkers(false), ChildOf(panel)));
     // a line per item: name, level or state, price; a grid keeps the columns lined up
     let grid = commands
         .spawn((Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::auto(3), column_gap: px(24.0), row_gap: px(2.0), ..default() }, ChildOf(panel)))
         .id();
     for row in 0..Item::ALL.len() {
         for col in 0..3 {
-            commands.spawn((label("", MenuCell(row, col)), ChildOf(grid)));
+            commands.spawn((label(&kit, MenuCell(row, col)), ChildOf(grid)));
         }
     }
-    commands.spawn((label("", MenuFooter), ChildOf(panel)));
+    commands.spawn((label(&kit, MenuFooter), ChildOf(panel)));
 }
 
 /// A cell of the item grid: (row = item, column).
