@@ -4,6 +4,7 @@
       "extends": "car",
       "shape": "van",
       "sprites": ["ambulance"],
+      "service": { "ambulance": "ambulance" },
       "size": [0.28125, 0.5625],
       "hitbox": [0.26, 0.54],
       "parts": {

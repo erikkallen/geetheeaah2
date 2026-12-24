@@ -1,0 +1,19 @@
+{
+  "ny_traffic": {
+    "target": 24,
+    "cells_per_car": 6,
+    "unseen": 12,
+    "mix": {
+      "ny_cab": 9,
+      "ny_sedan_brown": 2,
+      "ny_sedan_green": 2,
+      "ny_sedan_blue": 2,
+      "ny_wagon": 2,
+      "ny_van": 2,
+      "ny_truck": 1,
+      "ny_limo": 1,
+      "ny_muscle": 1,
+      "ny_motorbike": 1
+    }
+  }
+}

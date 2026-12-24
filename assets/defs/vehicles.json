@@ -2,6 +2,7 @@
   "vehicles": {
     "car": {
       "sprites": ["car_red", "car_blue", "car_yellow", "car_white", "car_black", "car_pink", "car_teal", "car_wagon"],
+      "service": { "car_yellow": "taxi" },
       "size": [0.25, 0.5],
       "hitbox": [0.22, 0.47],
       "wreck": "wreck_car",

@@ -81,6 +81,19 @@ pub struct VehicleDef {
     #[serde(default)]
     pub shape: crate::shapes::Shape,
     pub parts: Parts,
+    /// Which of its sprites are service vehicles, and what for.
+    #[serde(default)]
+    pub service: BTreeMap<String, Service>,
+}
+
+/// What you can do on duty in a vehicle.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    /// Wears a roof sign and takes fares (taxis.rs).
+    Taxi,
+    /// Fetches the injured (ambulance.rs).
+    Ambulance,
 }
 
 /// Where a vehicle's lights and wheels are on its sprite, in sprite pixels from the sprite's
@@ -337,6 +350,11 @@ impl Defs {
         self.vehicles.values().find(|v| v.sprites.iter().any(|s| s == sprite)).unwrap_or(&self.vehicles["car"])
     }
 
+    /// The service vehicle a car with this sprite is, if any.
+    pub fn service(&self, sprite: &str) -> Option<Service> {
+        self.vehicle(sprite).service.get(sprite).copied()
+    }
+
     /// The pickup that map objects with this sprite are, if any.
     pub fn pickup(&self, sprite: &str) -> Option<&PickupDef> {
         self.pickups.values().find(|p| p.sprite == sprite)
@@ -401,6 +419,14 @@ mod tests {
         let top = |k: &str| d.vehicles[k].handling.max_speed;
         assert!(top("car") < top("police") && top("police") < top("sports"), "a sports car outruns the police, a car doesn't");
         assert!(top("old") < top("car") && top("truck") < top("car") && top("car") < top("motorbike"));
+        // New York's likewise: its police outrun everything but what is worth stealing
+        assert!(top("ny_cab") < top("ny_police_car") && top("ny_police_car") < top("ny_motorbike") && top("ny_motorbike") < top("ny_muscle"));
+        // and its traffic is all vehicles there are, cabs before anything else
+        let traffic: Value = settings(DEFS_DIR, "ny_traffic.json", "ny_traffic").unwrap();
+        let mix = traffic["mix"].as_object().unwrap();
+        assert!(mix.keys().all(|s| d.vehicles.values().any(|v| v.sprites.contains(s))), "{mix:?}");
+        assert!(mix.values().all(|n| n.as_u64() <= mix["ny_cab"].as_u64()));
+        assert_eq!(["ny_cab", "car_yellow", "ambulance", "ny_ambulance", "car_red", "ny_police_car"].map(|s| d.service(s)), [Some(Service::Taxi), Some(Service::Taxi), Some(Service::Ambulance), Some(Service::Ambulance), None, None]);
         for (k, v) in &d.vehicles {
             assert!(v.handling.accel / v.handling.drag > v.handling.max_speed * 1.1, "{k} never reaches its top speed");
         }

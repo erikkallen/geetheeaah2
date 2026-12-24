@@ -73,7 +73,9 @@ const SCENARIOS: [&str; 18] = [
     // driving camera: at noon (target/scenario-brake-lights-noon.png), then at 22:00 (screenshot)
     "brake-lights",
     // every kind of vehicle and regular car in 3D, one dented, one on fire and three
-    // burnt out, from the height of a car standing still (screenshot)
+    // burnt out, from the height of a car standing still (target/scenario-cars-3d-city.png); then
+    // New York's with its people, a few of the first city's between them: -ny-day.png, -ny-day-8bit.png,
+    // -ny-night-8bit.png and at night in the normal look (screenshot)
     "cars-3d",
     // New York: the ferry at its pier, half way and a street at noon (target/scenario-newyork-pier.png,
     // -crossing.png, -street.png), then a street at 22:00 (screenshot)
@@ -156,6 +158,7 @@ impl Plugin for ScenarioPlugin {
         if name == "character" {
             app.insert_resource(crate::character::CharacterSelect { pending: true });
         }
+        app.init_resource::<NyCast>();
         app.insert_resource(Scenario { name, started: None, result: None })
             .add_systems(OnEnter(AppState::Play), arrows_phones.run_if(is("arrows")).before(crate::missions::spawn_rings))
             .add_systems(Update, start_play.run_if(in_state(AppState::Editor)))
@@ -175,7 +178,7 @@ impl Plugin for ScenarioPlugin {
                     riders.run_if(is("riders")),
                     arrows.run_if(is("arrows")),
                     brake_lights.run_if(is("brake-lights")),
-                    cars_3d.run_if(is("cars-3d")),
+                    (cars_3d, cars_3d_ny).chain().run_if(is("cars-3d")),
                     newyork.run_if(is("newyork")),
                     wrap_up,
                 )
@@ -597,7 +600,7 @@ fn brake_lights(
     mut row: Local<Vec<(Entity, Vec3)>>,
     mut noon: Local<Option<f32>>,
 ) {
-    const SPRITES: [&str; 8] = ["car_red", "car_white", "car_sport", "car_old", "truck_cargo", "ambulance", "police_car", "motorbike"];
+    const SPRITES: [&str; 12] = ["car_red", "car_white", "car_sport", "car_old", "truck_cargo", "ambulance", "police_car", "motorbike", "ny_cab", "ny_police_car", "ny_truck", "ny_van"];
     if row.is_empty() {
         for (i, sprite) in SPRITES.iter().enumerate() {
             for (j, dx) in [0.0, 0.5].into_iter().enumerate() {
@@ -652,6 +655,7 @@ fn cars_3d(
     cam: Single<&Transform, With<Camera3d>>,
     mut cars: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
     mut row: Local<Vec<Entity>>,
+    mut ny: ResMut<NyCast>,
 ) {
     const SPRITES: [&str; 18] = [
         "car_blue", "car_yellow", "police_car", "car_sport", "car_old", "truck_cargo", "ambulance", "motorbike_red", // straight
@@ -668,6 +672,9 @@ fn cars_3d(
         driving.0 = Some(row[10]);
         return;
     }
+    if ny.step > 0 {
+        return;
+    }
     let clock = scenario.clock(&time);
     for (i, hp) in [(13, 50.0), (14, 24.0), (15, 0.0), (16, 0.0), (17, 0.0)] {
         if let Ok((mut h, false)) = cars.get_mut(row[i]) {
@@ -678,8 +685,151 @@ fn cars_3d(
         && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
     let wrecked = row[15..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
     // the camera is down and the explosion over
-    if (loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1) || clock > SETTLE {
-        scenario.finish(&time, loaded && wrecked, format!("textures loaded {loaded}, wreck {wrecked}"));
+    if loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1 {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-cars-3d-city.png"));
+        (ny.step, ny.since) = (1, clock);
+    } else if clock > SETTLE {
+        scenario.finish(&time, false, format!("textures loaded {loaded}, wreck {wrecked}"));
+    }
+}
+
+/// How far `cars_3d_ny` is, and what it placed.
+#[derive(Resource, Default)]
+struct NyCast {
+    step: u32,
+    since: f32,
+    wrecks: Vec<Entity>,
+    cars: Vec<Entity>,
+    people: Vec<(Entity, Vec3, f32)>,
+}
+
+/// The second half of `cars-3d`: New York's vehicles and people, further down the same map.
+#[allow(clippy::too_many_arguments)]
+fn cars_3d_ny(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut scenario: ResMut<Scenario>,
+    mut ny: ResMut<NyCast>,
+    mut driving: ResMut<crate::common::Driving>,
+    (mut graphics, swap, mut tod): (ResMut<crate::graphics::Graphics>, Res<crate::graphics::Swap>, ResMut<crate::daynight::TimeOfDay>),
+    assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    mut health: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
+    mut people: Query<&mut crate::common::Pedestrian>,
+) {
+    // straight, some of the first city's next to them; turned, the last dented; burnt out
+    const STRAIGHT: [&str; 14] =
+        ["car_yellow", "ny_cab", "ny_sedan_brown", "ny_sedan_green", "ny_sedan_blue", "ny_wagon", "police_car", "ny_police_car", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike"];
+    const TURNED: [&str; 10] = ["ny_wagon", "ny_police_car", "ny_van", "ny_cab", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike", "ny_ambulance", "ny_sedan_green"];
+    const WRECKS: [&str; 9] = ["ny_cab", "ny_police_car", "ny_wagon", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike"];
+    const PEOPLE: [&str; 16] = [
+        "person_1", "ny_person_1", "ny_person_2", "ny_person_3", "ny_person_4", "ny_person_5", "ny_person_6", "ny_person_7", "ny_person_8", "ny_person_9", "ny_person_10",
+        "ny_boss", "ny_fixer", "ny_dealer", "ny_detective", "ny_officer",
+    ];
+    let clock = scenario.clock(&time);
+    let shot = |commands: &mut Commands, name: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-cars-3d-{name}.png")));
+    };
+    for &(e, pos, heading) in &ny.people {
+        // they don't wander off
+        if let Ok(mut p) = people.get_mut(e) {
+            (p.pos, p.heading) = (pos, heading);
+        }
+    }
+    let car = |commands: &mut Commands, sprite: &str, x: f32, z: f32, angle: f32, driver: bool| {
+        crate::vehicles::spawn_car(commands, crate::map::CarSpawn { pos: [x, 1.0, z], angle, sprite: sprite.into(), parked: true, driver })
+    };
+    let waited = clock - ny.since;
+    match ny.step {
+        // the wrecks first: they blow up
+        1 if waited > 0.2 => {
+            ny.wrecks = WRECKS.iter().enumerate().map(|(i, s)| car(&mut commands, s, 12.0 + i as f32 * 0.9, 26.6, 0.0, false)).collect();
+            (ny.step, ny.since) = (2, clock);
+        }
+        2 => {
+            for &e in &ny.wrecks {
+                if let Ok((mut h, false)) = health.get_mut(e) {
+                    h.hp = 0.0;
+                }
+            }
+            let gone = ny.wrecks.iter().all(|&e| health.get(e).is_ok_and(|h| h.1));
+            if gone && waited > 1.0 {
+                for (i, s) in STRAIGHT.iter().enumerate() {
+                    let e = car(&mut commands, s, 11.7 + i as f32 * 0.62, 24.3, 0.0, true);
+                    ny.cars.push(e);
+                }
+                for (i, s) in TURNED.iter().enumerate() {
+                    let e = car(&mut commands, s, 12.0 + i as f32 * 0.85, 25.4, 0.5 + i as f32 * 0.7, true);
+                    ny.cars.push(e);
+                }
+                driving.0 = Some(ny.cars[6]);
+                for (i, s) in PEOPLE.iter().enumerate() {
+                    for (row, z) in [22.5, 22.9, 23.4].into_iter().enumerate() {
+                        let (pos, heading) = (Vec3::new(11.6 + i as f32 * 0.54, 1.0, z), [0.0, std::f32::consts::PI, 0.0][row]);
+                        let e = crate::pedestrians::spawn_pedestrian(&mut commands, pos, heading);
+                        if let Some(look) = crate::pedestrians::look(s) {
+                            crate::pedestrians::set_look(&mut commands, e, look);
+                        } else {
+                            let image = assets.load(format!("textures/{s}_{}.png", if row == 2 { "down" } else { "walk" }));
+                            commands.queue(move |world: &mut World| {
+                                let m = world.resource_mut::<Assets<StandardMaterial>>().add(crate::sprite::material(image));
+                                world.entity_mut(e).insert(MeshMaterial3d(m));
+                                if row == 2 {
+                                    let lying = world.resource_mut::<Assets<Mesh>>().add(crate::shapes::lying(crate::shapes::Lying::Down));
+                                    world.entity_mut(e).remove::<crate::common::Walk>().insert(Mesh3d(lying));
+                                }
+                            });
+                        }
+                        if row == 2 && *s != "ny_officer" {
+                            crate::pedestrians::lie_down(&mut commands, e);
+                        } else {
+                            ny.people.push((e, pos, heading));
+                        }
+                    }
+                }
+                (ny.step, ny.since) = (3, clock);
+            }
+        }
+        3 if waited > 0.2 => {
+            if let Ok((mut h, _)) = health.get_mut(ny.cars[STRAIGHT.len() + TURNED.len() - 1]) {
+                h.hp = h.hp.min(50.0);
+            }
+            // all of New York's textures in use are in
+            let loaded = images.ids().filter(|&id| assets.get_path(id).is_some_and(|p| p.to_string().starts_with("textures/ny_"))).count();
+            if waited > 1.5 && loaded >= STRAIGHT.len() {
+                shot(&mut commands, "ny-day");
+                (ny.step, ny.since) = (4, clock);
+            }
+        }
+        4 if waited > 0.2 => {
+            graphics.eight_bit = true;
+            (ny.step, ny.since) = (5, clock);
+        }
+        5 if waited > 0.3 && swap.counts().1 == 0 && swap.counts().0 > 0 => {
+            shot(&mut commands, "ny-day-8bit");
+            (ny.step, ny.since) = (6, clock);
+        }
+        6 if waited > 0.2 => {
+            tod.hours = 22.0;
+            (ny.step, ny.since) = (7, clock);
+        }
+        // the headlights' shader compiles when they first come on
+        7 if waited > 1.5 => {
+            shot(&mut commands, "ny-night-8bit");
+            (ny.step, ny.since) = (8, clock);
+        }
+        8 if waited > 0.2 => {
+            graphics.eight_bit = false;
+            (ny.step, ny.since) = (9, clock);
+        }
+        9 if waited > 0.3 => {
+            ny.step = 10;
+            scenario.finish(&time, true, format!("{} vehicles, {} wrecks and {} looks of New York's shown", STRAIGHT.len() + TURNED.len(), WRECKS.len(), PEOPLE.len()));
+        }
+        1..10 if waited > SETTLE => {
+            scenario.finish(&time, false, format!("stuck at step {}", ny.step));
+        }
+        _ => {}
     }
 }
 

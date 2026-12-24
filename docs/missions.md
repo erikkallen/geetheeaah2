@@ -189,7 +189,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `let_out(towards)` | the passengers get out beside the mission car and go their way. With a place, `towards`: on that side of the car, and they stand there until `walk_to` or `wait_pick_up`. Returns a list of their handles. |
 | `walk_to(person, place or list, run)` | sends someone from `let_out(place)` or `spawn_person` to a place, or past each place of a list in turn (straight, through anything in the way: go through a door by way of the kerb in front of it). They stay there. With `run = true` they hurry. `wait_pick_up` waits until they are there; then they get in. |
 | `position(handle)` | where that car or person is, or nil: gone, dead or a wreck |
-| `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"` |
+| `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"`; in New York `"ny_person_1"` to `"ny_person_10"` (9 and 10 are the gang in violet jackets), `"ny_boss"` (fur coat), `"ny_fixer"` (leather jacket), `"ny_dealer"` and `"ny_detective"` (raincoat and hat) |
 | `carry(person, object)` | puts a map object (a name from the defs, with a square image) on their back, e.g. `"money_bag"`; it goes when they get in |
 | `spawn_object(name, pos, angle)` | puts up a map object (a name from the defs, with a square image) until the mission ends, e.g. `"bank_sign"`. Only to look at: nothing bumps into it. |
 | `crashes()` | the mission car's crashes so far (0 again after a repair): compare with the count at the start of a drive |

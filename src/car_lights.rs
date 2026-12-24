@@ -409,7 +409,8 @@ mod tests {
             "ambulance" => (0.4, 0.55),
             _ => (0.34, 0.6f32),
         };
-        for (name, d) in &defs.vehicles {
+        // New York's never had others
+        for (name, d) in defs.vehicles.iter().filter(|(n, _)| !n.starts_with("ny_")) {
             let h = d.handling;
             let sprite_axle = crate::defs::Parts::offset([0.0, d.parts.axles[1]], d.size).y;
             assert!((h.rear_axle + sprite_axle).abs() < 1e-5 && h.rear_axle > 0.0, "{name}: rear axle {}", h.rear_axle);

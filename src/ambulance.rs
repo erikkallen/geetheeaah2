@@ -100,6 +100,7 @@ pub struct Corpse {
 #[derive(Component)]
 pub struct Fading(f32);
 
+/// On every car whose def says `"service": "ambulance"` (vehicles.rs `spawn_car`).
 #[derive(Component, Default)]
 pub struct Ambulance {
     pub job: Job,
@@ -120,9 +121,7 @@ pub enum Job {
 
 /// Spawns an ambulance with an AI driver, idle (for `dispatch`, and tests that place their own).
 pub fn spawn_ambulance(commands: &mut Commands, sprite: &str, pos: Vec3, heading: f32) -> Entity {
-    let e = crate::vehicles::spawn_car(commands, CarSpawn { pos: pos.into(), angle: heading, sprite: sprite.into(), parked: false, driver: false });
-    commands.entity(e).insert(Ambulance::default());
-    e
+    crate::vehicles::spawn_car(commands, CarSpawn { pos: pos.into(), angle: heading, sprite: sprite.into(), parked: false, driver: false })
 }
 
 fn mark_bodies(mut commands: Commands, dead: Query<Entity, (Added<Dead>, With<Pedestrian>)>) {

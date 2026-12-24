@@ -96,7 +96,12 @@ pub const PEDESTRIAN_SPRITES: [&str; 9] =
     ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
 /// People of the missions, never in the random crowd; their looks come after those.
-const CAST: [&str; 4] = ["candy", "guard", "mobster", "robber"];
+const CAST: [&str; 18] = [
+    "candy", "guard", "mobster", "robber",
+    // New York's street and its missions' people
+    "ny_person_1", "ny_person_2", "ny_person_3", "ny_person_4", "ny_person_5", "ny_person_6", "ny_person_7", "ny_person_8", "ny_person_9", "ny_person_10",
+    "ny_boss", "ny_fixer", "ny_dealer", "ny_detective",
+];
 
 fn look_names() -> impl Iterator<Item = &'static str> {
     PEDESTRIAN_SPRITES.into_iter().chain(CAST)

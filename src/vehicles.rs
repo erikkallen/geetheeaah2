@@ -109,6 +109,9 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if !c.parked || c.driver {
             car.insert(crate::common::Driver);
         }
+        if def.service.get(&c.sprite) == Some(&crate::defs::Service::Ambulance) {
+            car.insert(crate::ambulance::Ambulance::default());
+        }
         crate::car_lights::fit(world, e, &def);
     });
     e
