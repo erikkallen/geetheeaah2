@@ -6,11 +6,26 @@ use crate::common::{PERSON_HEIGHT, PERSON_STEP};
 use crate::map::{Map, Surface};
 use bevy::prelude::*;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+pub(super) static NEW_YORK: LazyLock<Map> = LazyLock::new(|| Map::load("assets/newyork.ron").expect("assets/newyork.ron"));
+
+/// Walks from place to place in small steps, up and down what a person can; how high it ends.
+pub(super) fn walk(map: &Map, way: &[Vec2]) -> f32 {
+    let mut y = 1.0;
+    for w in way.windows(2) {
+        let n = (w[0].distance(w[1]) / 0.1).ceil();
+        for p in (0..=n as i32).map(|i| w[0].lerp(w[1], i as f32 / n)) {
+            y = map.ground_at(p.x, y, p.y, PERSON_HEIGHT, PERSON_STEP).unwrap_or_else(|| panic!("no way on at {p}, y {y}"));
+        }
+    }
+    y
+}
 
 /// One test: each on its own would load the map again (tools/test-times.sh).
 #[test]
 fn new_york_is_all_there() {
-    let map = &Map::load("assets/newyork.ron").expect("assets/newyork.ron");
+    let map = &*NEW_YORK;
     roads_fit_together(map);
     let roads = roads_join_up(map);
     assert!(roads.iter().filter(|c| c.x > 65).count() > 300, "Brooklyn's roads");
@@ -35,6 +50,7 @@ fn new_york_is_all_there() {
     let garages: BTreeSet<(i32, i32)> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| (k[0], k[2] / 4)).collect();
     assert!(garages.len() >= 5, "garages at {garages:?}");
 
+    super::newyork_missions::places_are_there(map, &on_foot);
     super::ferry::clear(map, crate::ferry::dock(map).expect("a pier"));
 
     // up to where the big guns are: the parking deck, the el and the roof beside it, the containers, the freighter
@@ -45,14 +61,7 @@ fn new_york_is_all_there() {
         (&[[-48.5, 36.0], [-51.5, 36.0], [-51.5, 28.5], [-53.2, 28.5]], 2.0),
     ];
     for (way, top) in climbs {
-        let mut y = 1.0;
-        for w in way.windows(2) {
-            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
-            let n = (a.distance(b) / 0.1).ceil();
-            for p in (0..=n as i32).map(|i| a.lerp(b, i as f32 / n)) {
-                y = map.ground_at(p.x, y, p.y, PERSON_HEIGHT, PERSON_STEP).unwrap_or_else(|| panic!("no way on at {p}, y {y}"));
-            }
-        }
+        let y = walk(map, &way.iter().map(|&p| p.into()).collect::<Vec<_>>());
         assert!((y - top).abs() < 0.01, "{way:?} ends at {y}");
     }
 
@@ -68,7 +77,7 @@ fn new_york_is_all_there() {
 #[test]
 #[ignore]
 fn every_decoration_in_new_york_stands_where_it_should() {
-    let map = &Map::load("assets/newyork.ron").expect("assets/newyork.ron");
+    let map = &*NEW_YORK;
     let (_, roof, street, problems) = decoration_problems(map, &sprites_in("decorations.json"));
     assert!(problems.is_empty(), "{} problems: {:?}", problems.len(), &problems[..problems.len().min(10)]);
     assert!(roof >= 50 && street >= 100, "{roof} on roofs, {street} in the streets");

@@ -1,0 +1,26 @@
+{
+  "callers": {
+    "Moe": [255, 206, 64],
+    "Odette": [212, 36, 120],
+    "Quill": [108, 164, 238]
+  },
+  "phones": {
+    "125th Street": [18.5, -22.28],
+    "Brooklyn": [85.5, 27.72],
+    "Brooklyn Heights": [93.5, 57.28],
+    "Brooklyn waterfront": [78.5, 68.72],
+    "East Side": [28.5, 4.72],
+    "Harlem": [-9.3, -34.28],
+    "Wall Street": [20.5, 65.72],
+    "West Side": [-18.5, -7.28],
+    "docks": [-38.5, 37.28],
+    "downtown": [-4.5, 59.72],
+    "ferry": [4.5, 78.72],
+    "midtown": [27.5, 25.72],
+    "neon square": [10.5, 25.72],
+    "park gate": [-6.5, 9.28],
+    "terminal": [18.5, 44.28],
+    "the projects": [-20.5, -30.72],
+    "under the el": [37.5, -9.28]
+  }
+}

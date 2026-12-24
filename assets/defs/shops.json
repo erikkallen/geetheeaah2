@@ -18,7 +18,9 @@
         { "name": "SMG", "kind": "gun", "weapon": "smg", "price": 1200 },
         { "name": "SMG ammo", "kind": "ammo", "weapon": "smg", "amount": 90, "price": 150 },
         { "name": "Shotgun", "kind": "gun", "weapon": "shotgun", "price": 1800, "unlock": "gunshop:shotgun" },
-        { "name": "Shotgun shells", "kind": "ammo", "weapon": "shotgun", "amount": 10, "price": 120, "unlock": "gunshop:shotgun" }
+        { "name": "Shotgun shells", "kind": "ammo", "weapon": "shotgun", "amount": 10, "price": 120, "unlock": "gunshop:shotgun" },
+        { "name": "Grenades", "kind": "gun", "weapon": "grenade", "price": 500, "unlock": "gunshop:grenade" },
+        { "name": "More grenades", "kind": "ammo", "weapon": "grenade", "amount": 4, "price": 200, "unlock": "gunshop:grenade" }
       ]
     },
     "clothes": {

@@ -876,27 +876,32 @@ fn a_decoration_across_a_corridor_cuts_it() {
 /// same phone, so they can ring at once. Run by `road_tiles_fit_together`: a test of its own would
 /// load the map once more (tools/test-times.sh).
 fn missions_ring_at_phones_on_the_map() {
-    use crate::missions::{MISSIONS_DIR, Phones, chains};
-    let spots = Phones::spots(&crate::levels::Level::default());
-    let phones = Phones::find(&MAP, &spots);
+    callers_have_phones(&MAP, &crate::levels::Level::default());
+    ramonas_places_are_on_the_map();
+}
+
+/// Those checks for the story of `level`, on its `map`.
+pub fn callers_have_phones(map: &Map, level: &crate::levels::Level) {
+    use crate::missions::{Phones, chains};
+    let spots = Phones::spots(level);
+    let phones = Phones::find(map, &spots);
     let mut taken: HashMap<usize, &String> = HashMap::new();
     for (name, &spot) in &spots {
         let i = phones.names[name];
         let off = phones.at[i].xz().distance(spot.into());
-        assert!(off < 6.0, "{name:?}: the nearest phone is {off:.1} cells from {spot:?}: move it in assets/defs/missions.json");
+        assert!(off < 6.0, "{name:?}: the nearest phone is {off:.1} cells from {spot:?}: move it in assets/defs/{}", level.phones);
         if let Some(other) = taken.insert(i, name) {
             panic!("{name:?} and {other:?} are the same phone, at {}", phones.at[i]);
         }
     }
-    ramonas_places_are_on_the_map();
-    let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
+    let scripts = crate::script::Scripts::load(&level.missions).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
         for script in &chain.missions {
-            let names = scripts.rings_at(script);
+            let names = scripts.rings(script).0;
             assert!(!names.is_empty(), "{script} names no phone (rings_at)");
             for n in names {
-                assert!(spots.contains_key(&n), "{script}: no phone {n:?} in assets/defs/missions.json");
+                assert!(spots.contains_key(&n), "{script}: no phone {n:?} in assets/defs/{}", level.phones);
                 let owner = whose.entry(n.clone()).or_insert_with(|| chain.name.clone());
                 assert_eq!(*owner, chain.name, "both ring at {n:?}");
             }
@@ -918,7 +923,7 @@ fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
         }
     }
     assert_eq!(places.len(), 8, "{places:?}");
-    people_can_wait_at(&places);
+    people_can_wait_at(&MAP, &places);
     let door = places[0].1.floor().as_ivec3() + IVec3::NEG_X;
     let front = |c: IVec3| map.blocks.get(&c.to_array()).and_then(|b| b.faces[crate::map::Dir::East.face()]).map(|t| t.index);
     assert!(front(door).is_none(), "the club's door is open");
@@ -929,8 +934,7 @@ fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
 }
 
 /// Someone can stand at each of these, beside a road and off the parking bays.
-fn people_can_wait_at(places: &[(&str, Vec3)]) {
-    let map = &*MAP;
+pub fn people_can_wait_at(map: &Map, places: &[(&str, Vec3)]) {
     for &(name, p) in places {
         let stands = crate::common::person_outline().iter().all(|d| {
             let q = p.xz() + d;
@@ -962,8 +966,8 @@ fn vinces_places_are_on_the_map() {
     };
     let (small, big) = (places("vince_1_stickup"), places("vince_2_bank"));
     assert_eq!((small.len(), big.len()), (3, 5));
-    people_can_wait_at(&small);
-    people_can_wait_at(&big);
+    people_can_wait_at(map, &small);
+    people_can_wait_at(map, &big);
     let (store, bank) = (small[1].1, big[0].1);
     for front in [store, bank] {
         for i in 0..=23 {

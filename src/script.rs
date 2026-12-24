@@ -32,6 +32,7 @@ pub const CALLS: &[&str] = &[
     "player_name", "player_pos", "nearest_garage", "nearest_phone", "kerb_near", "road_cells", "spawn_car", "spawn_person", "defs", "hospital", "spawn_patient",
     "mark", "unmark", "rings_at", "wanted", "spawn_guard", "spawn_target", "flee_in", "give_gun",
     "walk_to", "position", "set_look", "crashes", "road_block", "spawn_object", "carry", "alarm",
+    "rings_after", "drive_to", "remove",
 ];
 
 const PRELUDE: &str = r#"
@@ -134,16 +135,25 @@ impl Scripts {
         run().map_err(|e| message(&e))
     }
 
-    /// The phones story mission `name` rings at: its first game call, if that's `rings_at(...)`.
-    /// Runs the script up to that call and drops it; the game functions only yield, so nothing
-    /// happens in the game. None named, or a broken script (its error shows once it's played): empty.
-    pub fn rings_at(&self, name: &str) -> Vec<String> {
+    /// The phones story mission `name` rings at (`rings_at`), and the missions it waits for
+    /// (`rings_after`): its first game calls. Runs the script up to the first other call and drops
+    /// it; the game functions only yield, so nothing happens in the game. None named, or a broken
+    /// script (its error shows once it's played): empty.
+    pub fn rings(&self, name: &str) -> (Vec<String>, Vec<String>) {
         self.new_frame();
-        let Ok(thread) = self.start(name) else { return Vec::new() };
-        match self.resume(&thread, MultiValue::new()) {
-            Resumed::Call(call, args) if call == "rings_at" => args.iter().filter_map(|a| a.as_string().map(|s| s.to_string_lossy())).collect(),
-            _ => Vec::new(),
+        let (mut at, mut after) = (Vec::new(), Vec::new());
+        let Ok(thread) = self.start(name) else { return (at, after) };
+        let mut answer = MultiValue::new();
+        while let Resumed::Call(call, args) = self.resume(&thread, answer) {
+            let to = match call.as_str() {
+                "rings_at" => &mut at,
+                "rings_after" => &mut after,
+                _ => break,
+            };
+            to.extend(args.iter().filter_map(|a| a.as_string().map(|s| s.to_string_lossy())));
+            answer = MultiValue::from_iter([Value::Boolean(true)]);
         }
+        (at, after)
     }
 
     /// A new frame: the hang guard starts counting again.
@@ -254,9 +264,11 @@ mod tests {
     }
 
     fn the_first_call_names_the_phones() {
-        assert_eq!(scripts("-- hi\nrings_at('pond', 'harbour')\nobjective('x')").rings_at("t"), ["pond", "harbour"]);
+        assert_eq!(scripts("-- hi\nrings_at('pond', 'harbour')\nobjective('x')").rings("t").0, ["pond", "harbour"]);
+        let both = scripts("rings_at('pond')\nrings_after('a_1_x', 'b_2_y')\nobjective('x')").rings("t");
+        assert_eq!(both, (vec!["pond".to_string()], vec!["a_1_x".to_string(), "b_2_y".to_string()]));
         for none in ["objective('x')\nrings_at('pond')", "return 'x'", "objective('"] {
-            assert!(scripts(none).rings_at("t").is_empty(), "{none}");
+            assert!(scripts(none).rings("t").0.is_empty(), "{none}");
         }
     }
 

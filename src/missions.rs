@@ -33,6 +33,7 @@ use crate::police::{Officer, Police};
 use crate::schedule::Stage;
 use crate::script::{Resumed, Scripts};
 use crate::sprite::{self, PX};
+use crate::traffic::{CarAi, Destination};
 use crate::weapons::WeaponBar;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
@@ -331,6 +332,8 @@ pub struct Missions {
     answered: Option<Vec3>,
     /// Per story script: the names of the phones it rings at (`rings_at`).
     pub rings_at: BTreeMap<String, Vec<String>>,
+    /// Per story script: the missions that must be passed before it rings (`rings_after`).
+    pub rings_after: BTreeMap<String, Vec<String>>,
 }
 
 /// A phone ringing for a chain's next mission.
@@ -364,7 +367,12 @@ impl Missions {
         if self.run.is_some() {
             return Vec::new();
         }
-        (0..self.chains.len()).map(|c| (c, self.done[c])).filter(|&(c, n)| n < self.chains[c].missions.len()).collect()
+        let ready = |script: &String| self.rings_after.get(script).into_iter().flatten().all(|s| self.is_passed(s));
+        (0..self.chains.len()).map(|c| (c, self.done[c])).filter(|&(c, n)| self.chains[c].missions.get(n).is_some_and(ready)).collect()
+    }
+
+    fn is_passed(&self, script: &str) -> bool {
+        self.chains.iter().zip(&self.done).any(|(c, &done)| c.missions.iter().take(done).any(|m| m == script))
     }
 
     /// Which phones ring now, for a player at `at`: each waiting mission's own. A mission that
@@ -485,6 +493,10 @@ impl Waiting {
 #[derive(Component)]
 pub struct Prop;
 
+/// A car a script sent somewhere (`drive_to`): ordinary traffic once no mission is on.
+#[derive(Component)]
+struct Sent;
+
 /// Where someone at `from` gets into `c`: beside it, on their side.
 fn door(c: &Car, from: Vec3) -> Vec3 {
     let side = right(c.heading);
@@ -550,15 +562,23 @@ pub fn load(level: &Level) -> (Missions, Scripts, Callers) {
     }
     let mut missions = Missions::new(chains(scripts.names()));
     let spots = Phones::spots(level);
+    let mut calls = Vec::new();
     for script in missions.chains.iter().flat_map(|c| &c.missions) {
-        let names = scripts.rings_at(script);
+        let (names, after) = scripts.rings(script);
+        for s in after.iter().filter(|s| !missions.chains.iter().any(|c| c.missions.contains(s))) {
+            error!("{script}.luau: rings_after(\"{s}\"): no such mission, so it never rings");
+        }
         for n in names.iter().filter(|n| !spots.contains_key(*n)) {
             error!("{script}.luau: rings_at(\"{n}\"): no such phone in assets/defs/{}", level.phones);
         }
         if names.is_empty() && scripts.sources.iter().any(|(n, s)| n == script && s.contains("\nrings_at(")) {
             error!("{script}.luau: rings_at must come before every other game function");
         }
+        calls.push((script.clone(), names, after));
+    }
+    for (script, names, after) in calls {
         missions.rings_at.insert(script.clone(), names);
+        missions.rings_after.insert(script, after);
     }
     (missions, scripts, Callers::load(level))
 }
@@ -579,7 +599,7 @@ impl Plugin for MissionsPlugin {
                 (m.run, m.answered) = (None, None);
                 *g = Guidance::default();
             })
-            .add_systems(Update, (hold_waiting, release_patients, clear_props).in_set(Stage::Combat))
+            .add_systems(Update, (hold_waiting, release_patients, clear_props, release_cars).in_set(Stage::Combat))
             .add_systems(Update, (answer_phone, run_missions).chain().in_set(Stage::Effects))
             .add_systems(Update, follow_marks.in_set(Stage::Presentation))
             // after the camera has moved this frame
@@ -738,6 +758,15 @@ fn release_patients(mut commands: Commands, missions: Res<Missions>, mut people:
 fn clear_props(mut commands: Commands, missions: Res<Missions>, props: Query<Entity, With<Prop>>) {
     if missions.run.is_none() {
         props.iter().for_each(|e| commands.entity(e).despawn());
+    }
+}
+
+fn release_cars(mut commands: Commands, missions: Res<Missions>, mut cars: Query<(Entity, &mut CarAi), With<Sent>>) {
+    if missions.run.is_none() {
+        for (e, mut ai) in &mut cars {
+            (ai.dest, ai.leave_area) = (None, false);
+            commands.entity(e).remove::<Sent>();
+        }
     }
 }
 
@@ -1152,8 +1181,8 @@ impl Ctx<'_, '_> {
                 self.commands.spawn((InPlay, Mark(on), Mesh3d(self.mark_look.mesh.clone()), MeshMaterial3d(self.mark_look.material.clone()), flat, NotShadowCaster));
                 none()
             }
-            // read before the mission started (`Scripts::rings_at`)
-            "rings_at" => none(),
+            // read before the mission started (`Scripts::rings`)
+            "rings_at" | "rings_after" => none(),
             "unmark" => {
                 let of: Option<Ent> = lua.unpack_multi(args)?;
                 self.unmark(of.map(|e| e.0));
@@ -1253,6 +1282,16 @@ impl Ctx<'_, '_> {
                 let (name, at, angle): (String, mlua::Vector, Option<f32>) = lua.unpack_multi(args)?;
                 let (e, lift) = self.object(&name)?;
                 self.commands.entity(e).insert((InPlay, Prop, sprite::transform(v3(at), angle.unwrap_or(0.0), lift)));
+                ret(Ent(e).into_lua(lua)?)
+            }
+            "remove" => {
+                let Ent(e) = lua.unpack_multi(args)?;
+                // an object of `spawn_object`, nothing else: cars and people have others counting on them
+                self.commands.entity(e).queue_silenced(|e: EntityWorldMut| {
+                    if e.contains::<Prop>() {
+                        e.despawn();
+                    }
+                });
                 none()
             }
             "carry" => {
@@ -1348,6 +1387,18 @@ impl Ctx<'_, '_> {
                     if let Some(mut g) = who.get_mut::<Guard>() {
                         g.flee_in(car);
                     }
+                });
+                none()
+            }
+            "drive_to" => {
+                let (Ent(car), to): (Ent, mlua::Vector) = lua.unpack_multi(args)?;
+                let to = road_near(&self.map.map, v3(to), 4).ok_or_else(|| mlua::Error::runtime("where to? no road there"))?;
+                let dest = Destination::new(&self.map.map, kerbs::road_cell(to), |_| true);
+                // queued: it may have been spawned just now
+                self.commands.entity(car).queue_silenced(move |mut car: EntityWorldMut| {
+                    let Some(mut ai) = car.get::<Car>().map(|c| CarAi::new(c.pos, c.heading)) else { return };
+                    (ai.dest, ai.leave_area) = (Some(dest), true);
+                    car.insert((ai, crate::common::Driver, Sent));
                 });
                 none()
             }
@@ -1614,6 +1665,15 @@ mod tests {
         assert_eq!(rings(&missions, 0.0), [(0, 1), (0, 3)], "at both phones it names; b's is taken, so b waits");
         missions.done[0] = 2;
         assert_eq!(rings(&missions, 0.0), [(1, 3)], "a is done");
+        // b waits for another chain's mission (`rings_after`); for one nobody knows it waits forever
+        missions.rings_after.insert("b_1_z".into(), vec!["a_2_y".into()]);
+        assert_eq!(rings(&missions, 0.0), [(1, 3)]);
+        missions.done[0] = 1;
+        assert_eq!(rings(&missions, 0.0), [(0, 1), (0, 3)], "a's second isn't passed yet");
+        missions.done[0] = 2;
+        missions.rings_after.insert("b_1_z".into(), vec!["moon".into()]);
+        assert_eq!(rings(&missions, 0.0), []);
+        missions.rings_after.clear();
         // naming none, or none that exists: the free phone nearest the player
         missions.done[0] = 0;
         missions.rings_at.insert("a_1_x".into(), vec!["moon".into()]);
@@ -1642,9 +1702,18 @@ mod tests {
     /// told apart: from each other and from the green arrow of side jobs.
     fn callers_have_colours_of_their_own() {
         let palette = std::fs::read_to_string("tools/textures/_palette.py").unwrap();
+        let new_york = Level { missions: format!("{MISSIONS_DIR}/newyork"), phones: "newyork_missions.json".into(), ..default() };
+        for level in [Level::default(), new_york] {
+            colours_differ(&Callers::load(&level), &level, &palette);
+        }
         let callers = Callers::load(&Level::default());
-        for chain in chains(Scripts::load(MISSIONS_DIR).unwrap().names()) {
-            assert!(callers.0.keys().any(|n| n.eq_ignore_ascii_case(&chain.name)), "no colour for {} in assets/defs/missions.json", chain.name);
+        assert_eq!(callers.get("lola").0, "Lola");
+        assert_eq!(callers.get("Candy").0, "Candy");
+    }
+
+    fn colours_differ(callers: &Callers, level: &Level, palette: &str) {
+        for chain in chains(Scripts::load(&level.missions).unwrap().names()) {
+            assert!(callers.0.keys().any(|n| n.eq_ignore_ascii_case(&chain.name)), "no colour for {} in assets/defs/{}", chain.name, level.phones);
         }
         let mut seen = vec![("side jobs", crate::guidance::TARGET_COLOR.to_srgba().to_u8_array_no_alpha())];
         for (name, c) in &callers.0 {
@@ -1655,8 +1724,6 @@ mod tests {
             }
             seen.push((name, *c));
         }
-        assert_eq!(callers.get("lola").0, "Lola");
-        assert_eq!(callers.get("Candy").0, "Candy");
     }
 
     /// The rules above, in one test: each test costs start-up instructions (tools/test-times.sh).

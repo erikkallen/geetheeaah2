@@ -25,6 +25,7 @@ mod lola;
 mod map_data;
 mod menu;
 mod newyork_map;
+mod newyork_missions;
 mod on_foot;
 mod pickups;
 mod sound;
