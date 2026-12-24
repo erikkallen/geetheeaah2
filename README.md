@@ -37,8 +37,10 @@ part of it; F5 switches between the map you're editing and playing it.
   circles you there and eats you if you don't turn back.
 - **Cars, trucks and motorbikes,** always faster than a runner, each with its own handling:
   rear-axle steering, handbrake skids that leave tyre marks, brake lights and indicators,
-  collisions, damage, fire and explosions that leave burnt-out wrecks. In the water a car
+  a horn (Q), collisions, damage, fire and explosions that leave burnt-out wrecks. In the water a car
   sinks in 3 seconds: get out in time, or drown.
+- **Cars against people:** a slow car nudges you or anyone else aside, a harder knock floors them
+  for a moment (you too), and only a fast one kills.
 - **An island group:** a city island in the middle (with a bank and a
   nightclub by the marina), with farms, suburbs and an industrial port on
   four islands around it, joined by bridges, an isthmus and a causeway.
@@ -54,12 +56,12 @@ part of it; F5 switches between the map you're editing and playing it.
   roads. Both cost grip, and people hurry.
 - **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
   the road and whatever passes under them, and headlights light up the road ahead.
-- **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
+- **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions, honking when someone's in the way,
   pedestrians who wander, cross at zebra crossings and flee from danger, and ambulances that
   come for the dead. New York has working traffic lights: traffic stops for red, an ambulance on a
   call doesn't. Only the area around you is simulated, so a bigger map costs no more.
 - **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
-  patrol to look around). They only find you by sight, so get out of view (or outrun them in a
+  patrol to look around). Driving into a police car is one. They only find you by sight, so get out of view (or outrun them in a
   fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm,
   a crime if a cop comes across it.
   Patrols set out from the police station and return there when it's over; BUSTED, you're let go outside it, and its desk takes

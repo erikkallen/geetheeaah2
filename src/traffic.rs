@@ -276,6 +276,19 @@ pub struct CarAi {
     pub signal: Indicate,
 }
 
+impl CarAi {
+    /// Whether this driver (of car `e`) sounds the horn now: held up by someone or something in the
+    /// road, not by a traffic light or a road block. Some have less patience than others.
+    pub fn honks(&self, e: Entity) -> bool {
+        honk(self.blocked - 1.0 - (e.index_u32() % 8) as f32 * 0.15)
+    }
+}
+
+/// A short beep and a longer one, every 4 seconds, `t` seconds after losing patience.
+fn honk(t: f32) -> bool {
+    t >= 0.0 && matches!(t % 4.0, 0.0..0.12 | 0.24..0.8)
+}
+
 /// Where a driver is heading: a road cell, and how many cells from it every road cell that leads
 /// there is, the way traffic may drive (`Map::exits`).
 #[derive(Clone)]
@@ -1161,7 +1174,7 @@ mod tests {
             .insert_resource(Rng(42))
             .init_resource::<Driving>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_message::<crate::events::Knocked>();
+            .add_message::<crate::events::Knocked>().add_message::<crate::events::Crime>();
         app.world_mut().spawn(Player { pos: Vec3::new(0.5, 1.0, 0.5), heading: 0.0, vy: 0.0 });
         app
     }
@@ -1174,6 +1187,11 @@ mod tests {
     /// The way a car faces, to the nearest of the four.
     fn facing(heading: f32) -> Dir {
         Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize]
+    }
+
+    #[test]
+    fn a_beep_and_a_longer_one() {
+        assert_eq!([-0.1, 0.1, 0.2, 0.5, 1.0, 4.1].map(honk), [false, true, false, true, false, true]);
     }
 
     #[test]

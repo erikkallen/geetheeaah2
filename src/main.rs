@@ -7,6 +7,7 @@
 mod alarms;
 mod ambulance;
 mod audio;
+mod bumps;
 mod camera;
 mod car_lights;
 mod character;
@@ -154,7 +155,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, scenario::ScenarioPlugin));
+        .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

@@ -6,7 +6,7 @@ use crate::AppState;
 use crate::common::{Car, Driving, Health, InPlay, Pedals, Player, Sinking, SpawnSettings, forward, right, settle};
 use crate::defs::{Defs, Handling};
 use crate::editor::MapRes;
-use crate::events::Knocked;
+use crate::events::{Crime, CrimeKind, Knocked};
 use crate::map::{CarSpawn, Map, Object};
 use crate::police::Police;
 use crate::schedule::Stage;
@@ -24,6 +24,8 @@ const ALIGN_SLIDE: f32 = 0.1;
 const BOUNCE: f32 = 0.3;
 /// Knocking over a trash can or hydrant keeps this share of the car's speed.
 const KNOCK_SLOW: f32 = 0.85;
+/// The player driving into a police car faster than this is a crime; slower, it's parking.
+const RAMMED: f32 = 0.4;
 /// Looking for things to knock over this far around a car's footprint (cells).
 const KNOCK_MARGIN: f32 = 0.3;
 
@@ -222,7 +224,7 @@ fn drive(
         Without<Sinking>,
     >,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
-    mut knocked: MessageWriter<Knocked>,
+    (mut knocked, mut crimes): (MessageWriter<Knocked>, MessageWriter<Crime>),
     player: Query<Entity, With<Player>>,
     weather: Option<Res<crate::weather::Effects>>,
 ) {
@@ -350,6 +352,9 @@ fn drive(
                     let n = (o.1 - here.0).normalize_or_zero();
                     let closing = (vel - o.4).dot(n);
                     c.vel = vel;
+                    if driven && o.5 && vel.dot(n) > RAMMED && closing > RAMMED && let Ok(by) = player.single() {
+                        crimes.write(Crime { by, kind: CrimeKind::Ramming, at: c.pos });
+                    }
                     if closing > 0.0 {
                         let j = closing * (1.0 + BOUNCE) / 2.0;
                         c.vel -= n * j;
@@ -461,7 +466,7 @@ mod app_tests {
             .insert_resource(defs)
             .insert_resource(MapRes { map, generation: 0 })
             .init_resource::<Driving>()
-            .add_message::<Knocked>()
+            .add_message::<Knocked>().add_message::<crate::events::Crime>()
             .add_systems(Update, drive);
         let mut car = car_at(1.5, 15.0, heading);
         car.vel = forward(heading) * 3.0;
@@ -507,7 +512,7 @@ mod app_tests {
             .insert_resource(defs)
             .insert_resource(MapRes { map, generation: 0 })
             .init_resource::<Driving>()
-            .add_message::<Knocked>()
+            .add_message::<Knocked>().add_message::<crate::events::Crime>()
             .add_systems(Update, drive);
         let mut car = car_at(10.5, 10.5, heading);
         car.vel = vel;

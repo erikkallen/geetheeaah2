@@ -61,6 +61,8 @@ pub enum CrimeKind {
     Murder,
     /// Punched someone.
     Assault,
+    /// Drove into a police car: a star, but never more than you had.
+    Ramming,
     /// Set off the alarm of a parked car by breaking into it (alarms.rs).
     CarAlarm,
 }

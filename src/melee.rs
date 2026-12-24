@@ -45,7 +45,7 @@ fn punch(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     driving: Res<Driving>,
-    player: Single<(Entity, &Player, Option<&Weapon>), Without<Sinking>>,
+    player: Single<(Entity, &Player, Option<&Weapon>), (Without<Sinking>, Without<crate::common::Fallen>)>,
     pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
     mut damage: MessageWriter<Damage>,
     mut punched: MessageWriter<Punched>,

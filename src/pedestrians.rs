@@ -1,4 +1,4 @@
-//! Pedestrians: people wandering the sidewalks, parks and crossings; run over or blown up, they
+//! Pedestrians: people wandering the sidewalks, parks and crossings; run over (bumps.rs) or blown up, they
 //! die and lie still on their `<look>_dead.png`. Shots, explosions and deaths nearby make them
 //! panic and run away for a few seconds, across roads if need be. Punched (melee.rs), they fall
 //! down for a few seconds (`<look>_down.png`), then get up and run; a few punches kill them and
@@ -12,11 +12,11 @@
 
 use crate::AppState;
 use crate::common::{
-    Car, Dead, Driving, Health, InPlay, SpawnSettings, PERSON_HEIGHT, PERSON_RADIUS, PERSON_STEP, Pedestrian, Rng, Sinking, WALK_SPEED,
+    Car, Dead, Driving, Health, InPlay, SpawnSettings, PERSON_HEIGHT, PERSON_STEP, Pedestrian, Rng, WALK_SPEED,
     Walk, blocking_cars, forward, person_outline, settle, slide, walk_frames,
 };
 use crate::editor::{Editor, MapRes};
-use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
+use crate::events::{Died, Exploded, Punched, ShotFired};
 use crate::levels::Level;
 use crate::map::{FULL, Map, Surface, chunk_of};
 use crate::schedule::Stage;
@@ -37,7 +37,6 @@ impl Plugin for PedestriansPlugin {
             .add_systems(OnEnter(AppState::Play), spawn_pedestrians)
             .add_systems(Update, (keep_crowd, notice_danger, get_up).in_set(Stage::Ai))
             .add_systems(Update, (wander, tumble).in_set(Stage::Movement))
-            .add_systems(Update, run_over.in_set(Stage::Combat))
             .add_systems(Update, (die, knock_down).in_set(Stage::Deaths));
     }
 }
@@ -73,8 +72,6 @@ struct Sidewalks {
 const PUNCHES_TO_KILL: (usize, usize) = (3, 5);
 /// Seconds lying down after a punch (random in between).
 const DOWN_TIME: (f32, f32) = (3.0, 5.0);
-/// A car going faster than this kills whoever it hits.
-const RUN_OVER_SPEED: f32 = 0.5;
 pub(crate) const PEDESTRIAN_SPEED: f32 = WALK_SPEED * 0.45;
 /// Running away: a bit slower than the player runs, so you can catch them (the walk cycle
 /// speeds up with it).
@@ -407,12 +404,19 @@ const TUMBLE_TIME: f32 = 0.35;
 /// How high they fly on the way out (cells).
 const TUMBLE_HOP: f32 = 0.25;
 
-/// On the way out of a car: from `from` (the seat) to `to` (the ground), `t` seconds so far.
+/// On the way out of a car, or knocked over by one (bumps.rs): from `from` (the seat) to `to` (the
+/// ground), `t` seconds so far.
 #[derive(Component)]
-struct Tumble {
+pub struct Tumble {
     from: Vec3,
     to: Vec3,
     t: f32,
+}
+
+impl Tumble {
+    pub fn new(from: Vec3, to: Vec3) -> Tumble {
+        Tumble { from, to, t: 0.0 }
+    }
 }
 
 /// A car's driver pulled out by `by` (carjacking): a pedestrian with a random look tumbles from
@@ -426,7 +430,7 @@ pub fn throw_out(commands: &mut Commands, from: Vec3, to: Vec3, by: Entity) -> E
         let look = world.get::<Pedestrian>(e).map_or(0, |p| p.look);
         let looks = world.resource::<Looks>();
         let (lying, down) = (looks.lying.clone(), looks.down[look].clone());
-        world.entity_mut(e).remove::<Walk>().insert((Down { left, by }, Tumble { from, to, t: 0.0 }, Mesh3d(lying), MeshMaterial3d(down)));
+        world.entity_mut(e).remove::<Walk>().insert((Down { left, by }, Tumble::new(from, to), Mesh3d(lying), MeshMaterial3d(down)));
     });
     e
 }
@@ -446,27 +450,6 @@ fn tumble(mut commands: Commands, time: Res<Time>, mut people: Query<(Entity, &m
         *t = sprite::transform(at, spin, PERSON_LIFT);
         if k >= 1.0 {
             commands.entity(e).remove::<Tumble>();
-        }
-    }
-}
-
-/// A car going faster than walking pace that hits a pedestrian kills them; when the player
-/// drives it, that's a crime.
-fn run_over(
-    driving: Res<Driving>,
-    player: Single<Entity, With<crate::common::Player>>,
-    cars: Query<(Entity, &Car), (Without<Sinking>, Without<Frozen>)>,
-    pedestrians: Query<(Entity, &Pedestrian, &Health), (Without<Dead>, Without<Frozen>)>,
-    mut damage: MessageWriter<Damage>,
-    mut crimes: MessageWriter<Crime>,
-) {
-    for (e, p, h) in &pedestrians {
-        let hit = cars.iter().find(|(_, c)| c.speed().abs() > RUN_OVER_SPEED && c.covers(p.pos.xz(), PERSON_RADIUS));
-        if let Some((car, _)) = hit {
-            damage.write(Damage { target: e, amount: h.max, source: Some(car) });
-            if driving.0 == Some(car) {
-                crimes.write(Crime { by: *player, kind: CrimeKind::RunOver, at: p.pos });
-            }
         }
     }
 }
@@ -493,7 +476,7 @@ fn die(
     }
 }
 
-/// Punched and still alive: falls down (again: the time starts over).
+/// Punched, or knocked over by a car, and still alive: falls down (again: the time starts over).
 fn knock_down(
     mut commands: Commands,
     looks: Res<Looks>,

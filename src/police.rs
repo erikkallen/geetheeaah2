@@ -327,7 +327,7 @@ fn load_looks(mut commands: Commands, level: Res<Level>, assets: Res<AssetServer
 fn after_crime(level: u32, kind: CrimeKind) -> u32 {
     match kind {
         // a punch alone is one star, like stealing a car
-        CrimeKind::CarTheft | CrimeKind::CarAlarm | CrimeKind::Assault => level.max(1),
+        CrimeKind::CarTheft | CrimeKind::CarAlarm | CrimeKind::Assault | CrimeKind::Ramming => level.max(1),
         CrimeKind::RunOver | CrimeKind::Shooting => (level + 1).min(MAX_WANTED),
         CrimeKind::Murder => (level + 2).min(MAX_WANTED),
     }
@@ -1092,6 +1092,7 @@ mod tests {
         assert_eq!(after_crime(0, CrimeKind::CarTheft), 1);
         assert_eq!(after_crime(1, CrimeKind::CarTheft), 1, "stealing alone stays at one star");
         assert_eq!(after_crime(3, CrimeKind::CarTheft), 3, "but doesn't lower it");
+        assert_eq!((after_crime(0, CrimeKind::Ramming), after_crime(3, CrimeKind::Ramming)), (1, 3), "into a police car: wanted, not more so");
         assert_eq!(after_crime(1, CrimeKind::RunOver), 2);
         assert_eq!(after_crime(0, CrimeKind::Shooting), 1);
         assert_eq!(after_crime(1, CrimeKind::Murder), 3);
@@ -1259,7 +1260,7 @@ mod tests {
             .insert_resource(Heat { seen: true, known: Some((Vec3::new(95.5, 1.0, 2.5), Vec2::ZERO)), ..default() })
             .init_resource::<Driving>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_message::<crate::events::Knocked>();
+            .add_message::<crate::events::Knocked>().add_message::<crate::events::Crime>();
         app.world_mut().spawn(Player { pos: Vec3::new(95.5, 1.0, 1.5), heading: 0.0, vy: 0.0 });
         let east = std::f32::consts::FRAC_PI_2;
         let police = app.world_mut().spawn((car_at(4.5, 2.5, east), Police::default(), Transform::default())).id();

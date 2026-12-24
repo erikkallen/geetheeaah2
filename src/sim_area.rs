@@ -166,7 +166,7 @@ mod tests {
             .init_resource::<Driving>()
             .init_resource::<Wanted>()
             .init_resource::<ButtonInput<KeyCode>>()
-            .add_message::<crate::events::Knocked>();
+            .add_message::<crate::events::Knocked>().add_message::<crate::events::Crime>();
         app
     }
 

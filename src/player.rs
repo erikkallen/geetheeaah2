@@ -11,7 +11,7 @@
 
 use crate::AppState;
 use crate::common::{
-    Car, Driver, Driving, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, RUN_SPEED, WALK_SPEED, Walk,
+    Car, Driver, Driving, Fallen, Health, InPlay, Pedals, PERSON_HEIGHT, PERSON_STEP, Player, RespawnPoint, Sinking, RUN_SPEED, WALK_SPEED, Walk,
     blocking_cars, forward, movement, person_outline, right, slide, walk_frames, walker_floor,
 };
 use crate::editor::{Editor, MapRes};
@@ -239,12 +239,12 @@ fn walk(
     driving: Res<Driving>,
     defs: Res<StaminaDefs>,
     cars: Query<&Car>,
-    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, &mut Stamina, Has<Sinking>, Has<Jacking>, Has<crate::common::Ferried>)>,
+    mut player: Single<(Entity, &mut Player, &mut Walk, &mut Transform, &mut Stamina, Has<Sinking>, Has<Jacking>, Has<crate::common::Ferried>, Has<Fallen>)>,
 ) {
-    let (e, p, w, t, stamina, sinking, jacking, ferried) = &mut *player;
+    let (e, p, w, t, stamina, sinking, jacking, ferried, fallen) = &mut *player;
     w.moving = false;
     let dt = time.delta_secs();
-    if driving.0.is_some() || *sinking || *jacking || *ferried {
+    if driving.0.is_some() || *sinking || *jacking || *ferried || *fallen {
         stamina.step(&defs.player, false, dt);
         return;
     }
@@ -325,7 +325,7 @@ fn enter_exit(
     mut driving: ResMut<Driving>,
     mut crimes: MessageWriter<Crime>,
     mut broke_in: MessageWriter<BrokeIn>,
-    player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>, Without<crate::common::Ferried>)>,
+    player: Single<(Entity, &mut Player, &mut Visibility), (Without<Sinking>, Without<Jacking>, Without<crate::common::Ferried>, Without<Fallen>)>,
     cars: Query<(Entity, &Car, Has<Driver>, Has<crate::police::Police>, Has<Sinking>), Without<crate::damage::Wreck>>,
 ) {
     if !keys.just_pressed(ENTER_KEY) {

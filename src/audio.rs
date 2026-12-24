@@ -528,7 +528,7 @@ fn loops(
     guidance: Option<Res<crate::missions::Guidance>>,
     marks: Res<crate::tracks::Marks>,
     cars: Query<&Car>,
-    traffic: Query<(Entity, &Car), (With<crate::traffic::CarAi>, Without<Frozen>)>,
+    traffic: Query<(Entity, &Car, &crate::traffic::CarAi), Without<Frozen>>,
     alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>)>,
     police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
     ambulances: Query<(Entity, &Car, &Ambulance), Without<Frozen>>,
@@ -545,9 +545,12 @@ fn loops(
             add(e, Sfx::Horn, c.pos, 1.0, car_kind(c));
         }
     }
-    for (e, c) in &traffic {
+    for (e, c, ai) in &traffic {
         if driving.0 != Some(e) && c.vel.length() > TRAFFIC_SPEED {
             add(e, Sfx::Traffic, c.pos, pitch(c), car_kind(c));
+        }
+        if ai.honks(e) {
+            add(e, Sfx::Horn, c.pos, 1.0, car_kind(c));
         }
     }
     for (e, c) in &alarms {

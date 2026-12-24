@@ -101,6 +101,14 @@ fn game_events_ask_for_their_sounds() {
     assert!(loops(&game).contains(&(ai, Sfx::Traffic)) && !loops(&game).contains(&(car, Sfx::Traffic)), "{:?}", loops(&game));
     game.world().entity_mut(ai).despawn();
 
+    // someone in the road: the driver who has to stop honks
+    game.drive(None);
+    game.place(Vec3::new(36.5, 1.0, 3.7));
+    let ai = game.car("car_blue", Vec3::new(35.3, 1.0, 3.7), EAST, false);
+    assert!(game.until(5.0, |g| loops(g).contains(&(ai, Sfx::Horn))), "no horn: {}", game.get::<Car>(ai).pos);
+    game.world().entity_mut(ai).despawn();
+    game.drive(Some(car));
+
     // the gun in hand has its own shot
     game.world().entity_mut(player).insert(crate::common::Weapon { kind: "shotgun".into(), ammo: 0 });
     game.world().write_message(ShotFired { shooter: player, from: at, heading: 0.0 });

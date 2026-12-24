@@ -248,7 +248,7 @@ fn fire(
     driving: Res<Driving>,
     fx: Res<ShotFx>,
     mut rng: ResMut<Rng>,
-    player: Single<(Entity, &Player, &mut Weapon), Without<Sinking>>,
+    player: Single<(Entity, &Player, &mut Weapon), (Without<Sinking>, Without<crate::common::Fallen>)>,
     pedestrians: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
     cars: Query<(Entity, &Car), Without<Sinking>>,
     mut damage: MessageWriter<Damage>,

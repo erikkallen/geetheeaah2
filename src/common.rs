@@ -157,6 +157,14 @@ pub struct RespawnPoint(pub Vec3);
 #[derive(Component)]
 pub struct Sinking(pub f32);
 
+/// The player, knocked over by a car (bumps.rs): `left` more seconds on the ground, sliding on at
+/// `vel`; they can't do anything until they are up again.
+#[derive(Component)]
+pub struct Fallen {
+    pub left: f32,
+    pub vel: Vec2,
+}
+
 /// The player, on the ferry (ferry.rs): it carries them, they don't move by themselves.
 #[derive(Component)]
 pub struct Ferried;
