@@ -2,6 +2,7 @@
 //! (map_data.rs) where they ask the same.
 
 use super::map_data::*;
+use crate::common::{PERSON_HEIGHT, PERSON_STEP};
 use crate::map::{Map, Surface};
 use bevy::prelude::*;
 use std::collections::BTreeSet;
@@ -33,6 +34,25 @@ fn new_york_is_all_there() {
     assert!(reached(&["phone_booth", "phone_pole"]) >= 10, "phones");
     let garages: BTreeSet<(i32, i32)> = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Garage).map(|(k, _)| (k[0], k[2] / 4)).collect();
     assert!(garages.len() >= 5, "garages at {garages:?}");
+
+    // up to where the big guns are: the parking deck, the el and the roof beside it, the containers, the freighter
+    let climbs: [(&[[f32; 2]], f32); 4] = [
+        (&[[-20.9, 34.5], [-14.5, 34.5]], 3.0),
+        (&[[36.5, 9.5], [36.5, 5.5], [35.5, 5.5], [38.4, 5.8]], 3.0),
+        (&[[-43.9, 41.5], [-35.8, 41.5]], 4.0),
+        (&[[-48.5, 36.0], [-51.5, 36.0], [-51.5, 28.5], [-53.2, 28.5]], 2.0),
+    ];
+    for (way, top) in climbs {
+        let mut y = 1.0;
+        for w in way.windows(2) {
+            let (a, b) = (Vec2::from(w[0]), Vec2::from(w[1]));
+            let n = (a.distance(b) / 0.1).ceil();
+            for p in (0..=n as i32).map(|i| a.lerp(b, i as f32 / n)) {
+                y = map.ground_at(p.x, y, p.y, PERSON_HEIGHT, PERSON_STEP).unwrap_or_else(|| panic!("no way on at {p}, y {y}"));
+            }
+        }
+        assert!((y - top).abs() < 0.01, "{way:?} ends at {y}");
+    }
 
     // pickups of every kind, nothing in their way
     let sprites: BTreeSet<String> = DEFS.pickups.values().map(|p| p.sprite.clone()).collect();

@@ -48,7 +48,7 @@ ATLAS = ["grass_dead", "sidewalk_worn", "ny_road", "water_harbour", "roof_ny",  
          "ny_plaza", "ny_plaza_wet", "ny_track_ns", "ny_platform",  # 100
          "ny_bridge_ns", "ny_road_ns_patched", "ny_road_ns_potholes",  # 104
          "ny_cobble_ns", "ny_cobble_ne", "ny_cobble_nes", "ny_cobble_nesw", "ny_cobble_n", "ny_cobble_cross",  # 107
-         "wall_brownstone"]  # 113
+         "wall_brownstone", "ny_sidewalk"]  # 113
 ROLES = {"grass": 0, "sidewalk": 1, "road": 2, "water": 3, "roof": 4, "road_ns": 5, "road_ne": 6, "road_nes": 7, "road_nesw": 8, "road_n": 9,
          "crosswalk_ns": 10, "planks": 20, "garage_floor": 21, "wall_garage_door": 22, "concrete": 26, "metal_plate": 27,
          "wall_church": 80, "wall_church_tower": 81, "roof_church_cross": 82, "wall_church_plain": 83, "roof_church": 84, "roof_church_ridge": 85}
@@ -166,6 +166,7 @@ for x, z in LAND | piers:
     else:
         ground(x, z, IDX["sidewalk_worn"])
 wet = {(x + a, z + b) for x, z in LAND | piers | on_bridge | set(span(SHIP)) for a, b in disc(2)} | set(span((49, 14, 68, 20))) | set(span((49, 54, 68, 62)))
+wet |= {c for c in sea if c not in wet and sum(n in wet for n in nb4(c)) >= 3}  # no holes
 for c in wet - LAND - piers - on_bridge:
     ground(*c, IDX["water"])
 
@@ -195,7 +196,7 @@ UPPER = {  # walls by district, ground floors, roofs, heights
                   ("wall_deli", "ny_front_laundry", "ny_front_pizza", "wall_shutters", "ny_front_bar", "ny_front_loans", "wall_graffiti"),
                   ("roof_ny", "ny_roof_silver", "roof_ny_grey"), (3, 5)),
     "midtown": (("ny_wall_deco", "ny_wall_office", "ny_wall_buff", "wall_soot", "ny_wall_glass", "ny_wall_deco"),
-                ("ny_front_lobby", "ny_front_coffee", "ny_front_hotel", "ny_front_records", "wall_deli", "ny_front_pizza", "ny_front_lobby", "wall_shutters"),
+                ("ny_front_lobby", "ny_front_coffee", "ny_front_hotel", "ny_front_records", "wall_deli", "wall_peep", "ny_front_pizza", "ny_front_lobby", "wall_shutters"),
                 ("roof_ny_grey", "ny_roof_silver", "roof_ny"), (4, 6)),
     "downtown": (("ny_wall_office", "wall_soot", "ny_wall_glass", "ny_wall_deco", "ny_wall_office", "wall_soot"),
                  ("ny_front_lobby", "ny_front_lobby", "ny_front_coffee", "wall_shutters", "ny_front_loans"),
@@ -264,8 +265,8 @@ def special(x0, z0, w, d, side, kind, where, h=None, wall=None):
     look = {"garage": ("ny_garage_door", None), "hospital": ("ny_hospital", "shop_hospital"), "gun shop": ("wall_pawn", "shop_guns"), "clothes shop": ("ny_clothes", "shop_clothes"),
             "police station": ("ny_police", "shop_police"), "bank": ("ny_bank", None), "club": ("ny_club", None)}
     front, sign = look[kind]
-    walls, _, tops, (lo, hi) = UPPER[where]
-    wall, h, roof = wall or rng.choice(walls), h or rng.randint(max(2, lo), hi), rng.choice(tops)
+    walls, _, tops, _ = UPPER[where]
+    wall, h, roof = wall or rng.choice(walls), h or 2, rng.choice(tops)  # low: from above you see little of a tall one's front
     tower(x0, z0, w, d, h, wall, front if kind != "garage" else wall, roof, solid=(1,))
     dz = FRONT[side][1]
     door = (x0 + (w - 1) // 2, z0 if side == "n" else z0 + d - 1)
@@ -295,7 +296,12 @@ def special(x0, z0, w, d, side, kind, where, h=None, wall=None):
             ground(*c, IDX["ny_plaza_wet"])
     if sign:
         obj(room[0] + 0.5, room[1] + 0.5, sign, 0.4, angle=0.0, lift=0.02)
-    roofs.append((x0, z0, w, d, h))
+    if kind != "garage":  # its front once more on the roof, leaning back: that you can read from above
+        board(door[0], h + 1, door[1], "n", front)
+    if kind == "hospital":
+        blocks[(door[0], h, door[1] - 2 * dz)][0][0] = T("ny_helipad")
+    else:
+        roofs.append((x0, z0, w, d, h))
     return door
 
 
@@ -312,7 +318,7 @@ SPECIAL = [
     ((22, 20), "e", 3, "s", "clothes shop", "midtown clothes shop"),  # near the middle: you start at this door
     ((-1, 33), "e", 4, "n", "club", "the club"),
     ((-30, 12), "w", 3, "s", "garage", "midtown garage"),
-    ((12, 65), "w", 5, "n", "bank", "the bank"),
+    ((12, 66), "w", 5, "n", "bank", "the bank"),
     ((26, 60), "w", 4, "s", "garage", "downtown garage"),
     ((-15, 60), "w", 4, "n", "gun shop", "downtown gun shop"),
     ((3, -40), "w", 3, "s", "gun shop", "Harlem gun shop"),
@@ -340,17 +346,22 @@ def slope(x, z, lvl, rising, top_="ny_steel", wall="ny_concrete"):
     blocks[(x, lvl, z)] = ([T(top_)] + [T(wall)] * 4, "true")
 
 
+def car_slope(x, z, lvl):
+    """One level up over two cells, eastwards: a car is too long for a steeper one."""
+    for i in range(2):
+        slope(x + i, z, lvl, "e", "ny_deck")
+        corners[(x + i, lvl, z)] = (4 * i, 4 * i + 4, 4 * i + 4, 4 * i)
+
+
 def parking_deck(x0, z0, w, d):
-    """Two decks for cars, up a ramp each from the west side."""
-    raised([(x, z) for x in range(x0 + 1, x0 + w) for z in range(z0, z0 + d)], 1, "ny_deck", "ny_concrete")
+    """Two decks for cars, up a ramp each from the west side, straight on along the row z0 + 1."""
+    raised([(x, z) for x in range(x0, x0 + w) for z in range(z0, z0 + d)], 1, "ny_deck", "ny_concrete")
+    raised([(x, z) for x in range(x0 + 3, x0 + w) for z in range(z0, z0 + d) if z > z0 + 1 or x > x0 + 4], 2, "ny_deck", "ny_concrete")
     for z in (z0 + 1, z0 + 2):
-        slope(x0, z, 1, "e")
+        car_slope(x0, z, 1)
         keep_clear.add((x0 - 1, z))
-    for z in (z0, z0 + d - 1):
-        box(x0, z, 1, "ny_deck", "ny_concrete")
-    for z in range(z0, z0 + 2):
-        slope(x0 + 3, z, 2, "e")
-    raised([(x, z) for x in range(x0 + 4, x0 + w) for z in range(z0, z0 + d)], 2, "ny_deck", "ny_concrete")
+    for z in (z0, z0 + 1):
+        car_slope(x0 + 3, z, 2)
     named("parking deck, top", x0 + w - 1.5, z0 + d / 2)
 
 
@@ -471,6 +482,7 @@ def containers(x0, z0, x1, z1):
     yards.append((x0, z0, x1 - x0 + 1, z1 - z0 + 1))
     # up a loading ramp onto the first, over steel plates onto the next
     slope(x0, z0 + 1, 1, "e")
+    keep_clear.add((x0 - 1, z0 + 1))
     slope(x0 + 3, z0 + 1, 2, "e")
     box(x0 + 3, z0 + 1, 1, "ny_steel", "ny_steel")
     slope(x0 + 6, z0 + 1, 3, "e")
@@ -566,10 +578,12 @@ for lot in sorted(lots, key=min):
     else:
         row(x0, z0, w, d, where)
 
+assert not [n for *_, n in SPECIAL if n and n not in places] and set(CHURCHES) <= set(places), "a shop or church without its block"
+
 # adverts leaning on the roofs round the neon square
-for (x, z, rising, ad) in ((3, 29, "n", "ny_ad_tv"), (4, 29, "n", "ny_ad_cola"), (3, 33, "n", "ny_ad_smoke"), (16, 28, "n", "ny_ad_show"), (17, 28, "n", "ny_ad_tv"), (17, 33, "n", "ny_ad_cola"), (18, 33, "n", "ny_ad_smoke")):
+for (x, z, rising, ad) in ((3, 29, "n", "ny_ad_tv"), (4, 29, "n", "ny_ad_cola"), (3, 33, "n", "ny_ad_smoke"), (16, 28, "n", "ny_ad_show"), (17, 28, "n", "ny_ad_tv"), (20, 33, "n", "ny_ad_cola"), (21, 33, "n", "ny_ad_smoke")):
     levels = [k[1] for k in blocks if k[0] == x and k[2] == z]
-    if max(levels) >= 2:
+    if max(levels) >= 2 and (x, max(levels), z) not in corners:
         board(x, max(levels) + 1, z, rising, ad)
 
 # ---------------------------------------------------------------- the park
@@ -922,8 +936,9 @@ def hollow():
 hollow()
 turnable = {T(n): IDX[n] for n in ("sidewalk_worn", "ny_concrete", "ny_plaza_wet", "lot_rubble", "ny_lawn", "grass_dead", "ny_mud", "ny_path")}
 for k, (faces, _) in blocks.items():  # the same cracks and puddles all over, but not all the same way round
-    if k[1] == 0 and faces[0] in turnable and rng.random() < 0.5:
-        faces[0] = tile(turnable[faces[0]], rng.randint(1, 3))
+    if k[1] == 0 and faces[0] in turnable and rng.random() < 0.65:
+        cracked = turnable[faces[0]] == IDX["sidewalk_worn"]
+        faces[0] = tile(IDX["ny_sidewalk"] if cracked and rng.random() < 0.8 else turnable[faces[0]], rng.randint(1, 3) if not cracked or rng.random() < 0.4 else 0)
 
 # ---------------------------------------------------------------- checks, and out with it
 seen = flood((24, 24), lambda c: c in rd)

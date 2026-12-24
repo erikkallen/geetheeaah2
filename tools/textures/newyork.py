@@ -549,9 +549,8 @@ img, d = speckle(SLATE, 7, 3500)  # the yards: stained concrete
 for v in (0, 64):
     rect(d, v, 0, 4, T, ASPHALT)
     rect(d, 0, v, T, 4, ASPHALT)
-for x, y, w, h in ((12, 20, 28, 20), (80, 76, 36, 28)):
-    d.ellipse([x, y, x + w, y + h], fill=ASPHALT)
-    d.ellipse([x + 8, y + 4, x + w - 8, y + h - 8], fill=NIGHT)
+d.ellipse([76, 80, 107, 99], fill=(88, 84, 106))  # an old oil stain
+d.line([(8, 40), (24, 48), (36, 36), (56, 44)], fill=ASPHALT, width=4)
 save_tile(img, "ny_concrete")
 
 img, d = speckle(ASPHALT, 6, 2500)  # steel deck plates with rivets, rust at the seams
@@ -1223,3 +1222,10 @@ d.ellipse([4, 4, 59, 59], fill=MAROON)
 d.ellipse([16, 16, 47, 47], fill=RED)
 rect(d, 28, 28, 8, 8, LEMON)
 done()
+
+# last, so the images above keep their random numbers: the sidewalk where it isn't cracked
+img, d = slabs(STEEL, SLATE)
+for _ in range(9):
+    rect(d, rng.randrange(4, 120, 4), rng.randrange(4, 120, 4), 4, 4, SLATE)
+rect(d, 98, 66, 30, 30, (128, 126, 144, 255))
+save_tile(img, "ny_sidewalk")
