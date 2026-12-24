@@ -42,6 +42,7 @@ fn rain_makes_roads_slippery_and_the_first_city_has_none() {
     game.frames(2);
     let defs = game.res::<WeatherDefs>().clone();
     assert_eq!(game.res::<Effects>().grip, defs.rain.grip);
+    assert_eq!(game.res::<Effects>().sight, defs.rain.sight);
     assert!(hears(&game, Sfx::Rain));
     let wet = slip(&mut game);
     assert!(wet.0 > dry.0 * 1.05 && wet.1 > dry.1 * 1.1, "dry {dry:?}, wet {wet:?}");

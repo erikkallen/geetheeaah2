@@ -114,6 +114,26 @@ fn only_crimes_the_police_see_count() {
     assert!(game.has::<CarAi>(car), "not wanted any more: not patrolling");
 }
 
+/// Behind a patrol car's back a punch goes unseen and a shot doesn't; in snow the car doesn't see
+/// as far ahead as in dry weather.
+#[test]
+fn behind_their_backs_and_through_the_snow() {
+    let crime = |kind, dx: f32, sight: f32| {
+        let mut game = Game::new(maps::strip(40));
+        game.place(Vec3::new(38.5, 1.0, 1.5));
+        // facing east; parked (no traffic AI), it stays there
+        police_car(&mut game, Vec3::new(15.5, 1.0, 2.5), std::f32::consts::FRAC_PI_2);
+        game.world().insert_resource(crate::weather::Effects { sight, ..default() });
+        let by = game.player;
+        game.world().write_message(Crime { by, kind, at: Vec3::new(15.5 + dx, 1.0, 2.5) });
+        game.frames(2);
+        game.wanted()
+    };
+    assert_eq!(crime(CrimeKind::Assault, -3.0, 1.0), 0, "seen behind their back");
+    assert_eq!(crime(CrimeKind::Shooting, -3.0, 1.0), 1, "a shot not heard");
+    assert_eq!((crime(CrimeKind::Assault, 8.0, 1.0), crime(CrimeKind::Assault, 8.0, 0.65)), (1, 0), "in dry weather, in snow");
+}
+
 /// An unseen crime doesn't make you wanted, but the nearest patrol drives to the scene and sees
 /// you standing there (round the corner of a wall on the sidewalk).
 #[test]

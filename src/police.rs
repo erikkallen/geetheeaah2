@@ -1,5 +1,6 @@
 //! The police: crimes (`Crime` events) raise the wanted level (`Wanted`, 0..=5). A crime only
-//! counts when a cop sees it (`witnessed`: close, nothing in between), also while you're wanted;
+//! counts when a cop sees it (`witnessed`: close, less so in rain and snow, nothing in between and
+//! not behind their back, unless they hear it), also while you're wanted;
 //! a seen crime is reported where it happened. An unseen one while you're not wanted draws the
 //! nearest patrol car: it drives to the scene and searches around it for a while
 //! (`Investigate`, assets/defs/police.json), then patrols again. The police only know where you are
@@ -89,6 +90,10 @@ const PATROL_CARS: usize = 3;
 pub(crate) const SIGHT: f32 = 8.0;
 /// ...looking from this high above their feet (or the car's wheels) to as high above the crime.
 const EYE: f32 = 0.3;
+/// Behind a cop's back is this far (radians) to either side of straight behind...
+const BLIND: f32 = PI / 4.0;
+/// ...but this close (cells) they notice anything.
+const NOTICES: f32 = 0.7;
 /// Below this speed (cells per second) a car counts as stopped.
 const STOPPED: f32 = 0.3;
 /// Throttle on but not moving this long (s): wedged, back up...
@@ -255,8 +260,9 @@ pub fn set_unseen(world: &mut World, secs: f32) {
 #[cfg(test)]
 pub fn sees_player(world: &mut World) -> bool {
     let at = world.query::<&Player>().single(world).expect("a player").pos;
-    let cops: Vec<(Vec3, f32)> = world.query::<(&Car, &Police)>().iter(world).filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).collect();
-    witnessed(&world.resource::<MapRes>().map, &cops, at)
+    let cops: Vec<Eyes> =
+        world.query::<(&Car, &Police)>().iter(world).filter(|(_, p)| !p.out).map(|(c, _)| Eyes { at: c.pos, sight: CAR_SIGHT, facing: Some(c.heading) }).collect();
+    witnessed(&world.resource::<MapRes>().map, &cops, at, false)
 }
 
 /// The police station on `map`: its desk sign and the way out of its door (a unit step on the
@@ -339,14 +345,32 @@ fn after_seen_crime(level: u32, kind: CrimeKind, witnessed: bool) -> u32 {
     if witnessed { after_crime(level, kind) } else { level }
 }
 
-/// Whether one of `cops` (feet or wheels, and how far they see) sees something at `at`: within
-/// sight, and no block in between. Indoors, behind buildings or round a corner goes unseen.
-fn witnessed(map: &Map, cops: &[(Vec3, f32)], at: Vec3) -> bool {
+/// A cop looking around: from where (feet or wheels), how far, and which way they face (`None`:
+/// every way).
+#[derive(Clone, Copy)]
+struct Eyes {
+    at: Vec3,
+    sight: f32,
+    facing: Option<f32>,
+}
+
+/// Crimes a cop also notices behind their back: they hear or feel them, and look.
+fn heard(kind: CrimeKind) -> bool {
+    matches!(kind, CrimeKind::Shooting | CrimeKind::CarAlarm | CrimeKind::Ramming)
+}
+
+/// Whether one of `cops` sees something at `at`: within sight, not behind their back (unless
+/// `heard`), and no block in between. Indoors, behind buildings or round a corner goes unseen.
+fn witnessed(map: &Map, cops: &[Eyes], at: Vec3, heard: bool) -> bool {
     let to = at + Vec3::Y * EYE;
-    cops.iter().any(|&(cop, sight)| {
-        let from = cop + Vec3::Y * EYE;
+    cops.iter().any(|cop| {
+        let from = cop.at + Vec3::Y * EYE;
         let dist = from.distance(to);
-        dist < 0.01 || (dist < sight && raycast(map, from, (to - from) / dist, None).is_none_or(|h| h.point.distance(from) >= dist))
+        let behind = || cop.facing.is_some_and(|h| forward(h).dot((at - cop.at).xz().normalize_or_zero()) < -BLIND.cos());
+        dist < 0.01
+            || (dist < cop.sight
+                && (heard || dist < NOTICES || !behind())
+                && raycast(map, from, (to - from) / dist, None).is_none_or(|h| h.point.distance(from) >= dist))
     })
 }
 
@@ -535,6 +559,7 @@ fn wanted_level(
     police: Query<(&Car, &Police), (Without<Wreck>, Without<Sinking>)>,
     officers: Query<&Pedestrian, (With<Officer>, Without<Dead>, Without<Down>)>,
     alarms: Query<(Entity, &Car, &Unseen)>,
+    weather: Option<Res<crate::weather::Effects>>,
 ) {
     let (pe, p) = *player;
     let (at, vel) = driving.0.and_then(|e| cars.get(e).ok()).map_or((p.pos, Vec2::ZERO), |c| (c.pos, c.vel));
@@ -544,12 +569,14 @@ fn wanted_level(
     if desks.as_ref().is_none_or(|(generation, _)| *generation != map.generation) {
         *desks = Some((map.generation, stations(&map.map).map(|s| s.0).collect()));
     }
-    let desks = desks.iter().flat_map(|d| &d.1).map(|&at| (at, DESK_SIGHT));
-    let cops: Vec<(Vec3, f32)> =
-        police.iter().filter(|(_, p)| !p.out).map(|(c, _)| (c.pos, CAR_SIGHT)).chain(officers.iter().map(|o| (o.pos, SIGHT))).chain(desks).collect();
+    let desks = desks.iter().flat_map(|d| &d.1).map(|&at| Eyes { at, sight: DESK_SIGHT, facing: None });
+    let clear = weather.map_or(1.0, |w| w.sight);
+    let crews = police.iter().filter(|(_, p)| !p.out).map(|(c, _)| Eyes { at: c.pos, sight: CAR_SIGHT * clear, facing: Some(c.heading) });
+    let on_foot = officers.iter().map(|o| Eyes { at: o.pos, sight: SIGHT * clear, facing: Some(o.heading) });
+    let cops: Vec<Eyes> = crews.chain(on_foot).chain(desks).collect();
     heat.scene = heat.scene.map(|(at, left)| (at, left - time.delta_secs())).filter(|s| s.1 > 0.0 && wanted.level == 0);
     for c in crimes.read().filter(|c| c.by == pe) {
-        let counts = witnessed(&map.map, &cops, c.at);
+        let counts = witnessed(&map.map, &cops, c.at, heard(c.kind));
         wanted.level = after_seen_crime(wanted.level, c.kind, counts);
         if counts {
             reported = Some(c.at);
@@ -558,12 +585,12 @@ fn wanted_level(
         }
     }
     // a cop comes across a car whose alarm still goes on
-    for (e, c, _) in alarms.iter().filter(|(_, c, by)| by.0 == pe && witnessed(&map.map, &cops, c.pos)) {
+    for (e, c, _) in alarms.iter().filter(|(_, c, by)| by.0 == pe && witnessed(&map.map, &cops, c.pos, true)) {
         wanted.level = after_crime(wanted.level, CrimeKind::CarAlarm);
         reported = Some(c.pos);
         commands.entity(e).remove::<Unseen>();
     }
-    let seen = witnessed(&map.map, &cops, at).then_some((at, vel));
+    let seen = witnessed(&map.map, &cops, at, false).then_some((at, vel));
     wanted.level = heat.track(wanted.level, seen, reported, time.delta_secs());
     // WASTED: a fresh start, like BUSTED
     if deaths.read().any(|d| d.entity == pe) {
@@ -1212,15 +1239,27 @@ mod tests {
         for x in 0..20 {
             map.blocks.insert([x, 0, 0], ground.clone());
         }
-        let cop = [(Vec3::new(1.5, 1.0, 0.5), SIGHT)];
-        assert!(witnessed(&map, &cop, Vec3::new(4.5, 1.0, 0.5)), "close, nothing in between");
-        assert!(witnessed(&map, &cop, cop[0].0), "right on top of them");
-        assert!(!witnessed(&map, &cop, Vec3::new(1.5, 1.0, 0.5 + SIGHT + 0.5)), "too far");
-        assert!(witnessed(&map, &[(cop[0].0, CAR_SIGHT)], Vec3::new(1.5, 1.0, 0.5 + SIGHT + 0.5)), "a car sees further");
+        let at = |x: f32, z: f32| Vec3::new(x, 1.0, z);
+        let cop = [Eyes { at: at(1.5, 0.5), sight: SIGHT, facing: None }];
+        let sees = |cops: &[Eyes], map: &Map, p| witnessed(map, cops, p, false);
+        assert!(sees(&cop, &map, at(4.5, 0.5)), "close, nothing in between");
+        assert!(sees(&cop, &map, cop[0].at), "right on top of them");
+        assert!(!sees(&cop, &map, at(1.5, 0.5 + SIGHT + 0.5)), "too far");
+        assert!(sees(&[Eyes { sight: CAR_SIGHT, ..cop[0] }], &map, at(1.5, 0.5 + SIGHT + 0.5)), "a car sees further");
+
+        // facing north (-z): blind to the south, not to the sides
+        let north = [Eyes { at: at(10.5, 0.5), sight: SIGHT, facing: Some(0.0) }];
+        assert!(!sees(&north, &map, at(10.5, 3.5)) && !sees(&north, &map, at(12.0, 3.5)), "sees behind their back");
+        assert!(sees(&north, &map, at(10.5, -2.5)) && sees(&north, &map, at(13.5, 0.5)) && sees(&north, &map, at(13.5, 2.5)));
+        assert!(sees(&north, &map, at(10.5, 1.0)), "right behind them");
+        assert!(witnessed(&map, &north, at(10.5, 3.5), true), "didn't hear it");
+        assert!(!witnessed(&map, &north, at(10.5, 0.5 + SIGHT + 0.5), true), "heard too far away");
+
         map.blocks.insert([3, 1, 0], ground.clone());
-        assert!(!witnessed(&map, &cop, Vec3::new(4.5, 1.0, 0.5)), "behind a wall");
-        assert!(witnessed(&map, &cop, Vec3::new(2.5, 1.0, 0.5)), "this side of it");
-        assert!(!witnessed(&map, &[], cop[0].0), "no cops at all");
+        assert!(!sees(&cop, &map, at(4.5, 0.5)), "behind a wall");
+        assert!(!witnessed(&map, &cop, at(4.5, 0.5), true), "heard behind a wall");
+        assert!(sees(&cop, &map, at(2.5, 0.5)), "this side of it");
+        assert!(!sees(&[], &map, cop[0].at), "no cops at all");
     }
 
     #[test]

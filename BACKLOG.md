@@ -21,6 +21,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/police-blind-spot`: cops and patrol cars don't see the quarter behind them (`witnessed` in `src/police.rs`), except right up close, shots, alarms and being rammed; rain and snow shorten how far they see (`sight` in `assets/defs/weather.json`).
 - `feat/throw-further`: F shoots and punches (Left Ctrl still does too); grenades and petrol bombs go when you let go, 1.2 to 4 cells far by how long you held (`throw_range` in `src/weapons.rs`), a ring on the ground shows where (`aim` in `src/explosives.rs`).
 - The 8-bit look (F8) is removed: the switch, `tools/pixelate.py`, `assets/textures_8bit/` and the `8bit` scenario. Older entries below still mention it.
 - `feat/level-hud`: a HUD style per level (`src/style.rs`): neon in the city, a taxi meter in New York, also for dialogs, hints, shops, garages and menus; a speedometer.

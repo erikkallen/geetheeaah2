@@ -64,8 +64,9 @@ part of it; F5 switches between the map you're editing and playing it.
   come for the dead. New York has working traffic lights: traffic stops for red, an ambulance on a
   call doesn't. Only the area around you is simulated, so a bigger map costs no more.
 - **Police who need to see you:** a crime only counts when a cop sees it (an unseen one sends a
-  patrol to look around). Driving into a police car is one. They only find you by sight, so get out of view (or outrun them in a
-  fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm,
+  patrol to look around). They don't see behind their backs, but do hear shots and alarms there, and
+  they see less far in rain and snow. Driving into a police car is a crime too. They only find you by
+  sight, so get out of view (or outrun them in a fast car) and the stars blink and drop. Breaking into a parked car sometimes sets off its alarm,
   a crime if a cop comes across it.
   Patrols set out from the police station and return there when it's over; BUSTED, you're let go outside it, and its desk takes
   $500 to drop a star (but the officer there sees you walk in).

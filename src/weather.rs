@@ -5,7 +5,7 @@
 //!
 //! - `Weather` is what falls and what lies on the ground: roads get wet and dry up, snow builds
 //!   up and melts, on roads the traffic wears it off. Pure numbers, moved on by `Weather::step`.
-//! - `Effects` is what the rest of the game reads: grip (vehicles.rs), hurry (pedestrians.rs),
+//! - `Effects` is what the rest of the game reads: grip (vehicles.rs), hurry (pedestrians.rs), sight (police.rs),
 //!   grey and lightning (daynight.rs), thunder (audio.rs).
 //! - Drawn: drops and flakes as one mesh around the camera, made each frame; a sheet of snow per
 //!   map chunk near the player on whatever lies open to the sky; and the map's own material darker
@@ -95,6 +95,8 @@ pub struct KindDefs {
     pub grip: f32,
     /// People walk this many times as fast.
     pub hurry: f32,
+    /// The police see this much of their usual distance.
+    pub sight: f32,
     /// How grey and dark the light gets, 0..1.
     grey: f32,
     /// Cells per second.
@@ -143,6 +145,8 @@ pub struct Effects {
     pub grip: f32,
     /// Walkers: speed times this.
     pub hurry: f32,
+    /// The police: how far they see, times this.
+    pub sight: f32,
     /// The light: 0 as ever, 1 as dark and grey as clouds make it; and lightning, 0..1.
     pub grey: f32,
     pub flash: f32,
@@ -154,7 +158,7 @@ pub struct Effects {
 
 impl Default for Effects {
     fn default() -> Self {
-        Effects { grip: 1.0, hurry: 1.0, grey: 0.0, flash: 0.0, wet: 0.0, thunder: false }
+        Effects { grip: 1.0, hurry: 1.0, sight: 1.0, grey: 0.0, flash: 0.0, wet: 0.0, thunder: false }
     }
 }
 
@@ -200,7 +204,7 @@ impl Weather {
 
     fn effects(&self, d: &WeatherDefs) -> Effects {
         let most = |rain: f32, snow: f32| (rain * self.rain).max(snow * self.snow);
-        Effects { grip: self.grip(d), hurry: 1.0 + most(d.rain.hurry - 1.0, d.snow.hurry - 1.0), grey: most(d.rain.grey, d.snow.grey), wet: step16(self.wet), ..default() }
+        Effects { grip: self.grip(d), hurry: 1.0 + most(d.rain.hurry - 1.0, d.snow.hurry - 1.0), sight: 1.0 - most(1.0 - d.rain.sight, 1.0 - d.snow.sight), grey: most(d.rain.grey, d.snow.grey), wet: step16(self.wet), ..default() }
     }
 
     /// Lightning now and then while it pours, its thunder a moment later: (a flash starts, thunder).
