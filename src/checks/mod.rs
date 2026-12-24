@@ -15,6 +15,7 @@ mod ambulance_job;
 mod character;
 mod crowds;
 mod daynight;
+mod doyle;
 mod explosives;
 mod garage;
 mod hints;

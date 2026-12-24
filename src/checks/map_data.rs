@@ -439,6 +439,7 @@ mod tiles {
     pub const CONTAINERS: [u16; 3] = [31, 32, 33];
     /// The Pink Flamingo's ground floor.
     pub const MURAL: u16 = 79;
+    pub const STONE: u16 = 44;
     pub const HOUSES: [u16; 6] = [36, 37, 38, 39, 48, 49];
 }
 
@@ -871,6 +872,7 @@ fn missions_ring_at_phones_on_the_map() {
     let places = lolas_places_are_on_the_map();
     missions_take_a_drive(&phones, &places);
     ramonas_places_are_on_the_map();
+    doyles_places_are_on_the_map();
     let scripts = crate::script::Scripts::load(MISSIONS_DIR).unwrap();
     let mut whose: HashMap<String, String> = HashMap::new();
     for chain in chains(scripts.names()) {
@@ -900,7 +902,20 @@ fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
         }
     }
     assert_eq!(places.len(), 8, "{places:?}");
-    for &(name, p) in &places {
+    people_can_wait_at(&places);
+    let door = places[0].1.floor().as_ivec3() + IVec3::NEG_X;
+    let front = |c: IVec3| map.blocks.get(&c.to_array()).and_then(|b| b.faces[crate::map::Dir::East.face()]).map(|t| t.index);
+    assert!(front(door).is_none(), "the club's door is open");
+    for side in [IVec3::Z, IVec3::NEG_Z] {
+        assert_eq!(front(door + side), Some(tiles::MURAL), "the club's front");
+    }
+    places
+}
+
+/// Someone can stand at each of these, beside a road and off the parking bays.
+fn people_can_wait_at(places: &[(&str, Vec3)]) {
+    let map = &*MAP;
+    for &(name, p) in places {
         let stands = crate::common::person_outline().iter().all(|d| {
             let q = p.xz() + d;
             map.ground_at(q.x, p.y, q.y, PERSON_HEIGHT, PERSON_STEP) == Some(1.0) && crate::parking::bay_at(map, q).is_none()
@@ -909,13 +924,57 @@ fn lolas_places_are_on_the_map() -> Vec<(&'static str, Vec3)> {
         let by_road = !map.is_road(c) && crate::map::Dir::ALL.iter().any(|d| map.is_road(c + d.step()));
         assert!(stands && by_road, "{name}: nobody can wait at {p}");
     }
-    let door = places[0].1.floor().as_ivec3() + IVec3::NEG_X;
-    let front = |c: IVec3| map.blocks.get(&c.to_array()).and_then(|b| b.faces[crate::map::Dir::East.face()]).map(|t| t.index);
-    assert!(front(door).is_none(), "the club's door is open");
-    for side in [IVec3::Z, IVec3::NEG_Z] {
-        assert_eq!(front(door + side), Some(tiles::MURAL), "the club's front");
+}
+
+/// The fixed places in Doyle's missions: where people wait and cars stop; the way in at the bank and
+/// the video store (2.3 cells east of the kerb, as the scripts walk it) is open, with room for a
+/// guard; the timers suit the drive there; and the hideout is a long way from the bank.
+fn doyles_places_are_on_the_map() {
+    use crate::kerbs::route_cells;
+    let map = &*MAP;
+    let places = |script: &'static str| -> Vec<(&'static str, Vec3)> {
+        let text = std::fs::read_to_string(format!("{}/{script}.luau", crate::missions::MISSIONS_DIR)).unwrap();
+        // up to the first function: offsets come later
+        let (top, _) = text.split_once("local function").unwrap();
+        top.split("vec(")
+            .skip(1)
+            .map(|at| {
+                let n: Vec<f32> = at.split(')').next().unwrap().split(',').map(|v| v.trim().parse().unwrap()).collect();
+                (script, Vec3::new(n[0], n[1], n[2]))
+            })
+            .collect()
+    };
+    let (small, big) = (places("doyle_1_stickup"), places("doyle_2_bank"));
+    assert_eq!((small.len(), big.len()), (3, 5));
+    people_can_wait_at(&small);
+    people_can_wait_at(&big);
+    let (store, bank) = (small[1].1, big[0].1);
+    for front in [store, bank] {
+        for i in 0..=23 {
+            for side in [-0.1, 0.1] {
+                let p = front + Vec3::new(i as f32 * 0.1, 0.0, side);
+                assert_eq!(map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP), Some(1.0), "no way in at {p}");
+            }
+        }
+        let inside = front + Vec3::X * 2.3;
+        assert_eq!(crate::guards::free_spot(map, inside), inside);
     }
-    places
+    let front = |z: i32| map.blocks[&[26, 1, z]].faces[crate::map::Dir::West.face()].map(|t| t.index);
+    assert_eq!((front(32), front(34)), (Some(tiles::STONE), Some(tiles::STONE)), "the bank's front");
+
+    let timers: BTreeMap<String, BTreeMap<String, f32>> = crate::defs::settings(crate::defs::DEFS_DIR, "mission_timers.json", "mission_timers").unwrap();
+    // from whoever got in last; the slowest car that will do
+    let legs = big[2..].iter().map(|p| ("doyle_2_bank", p.1, bank, "old")).chain([("doyle_1_stickup", small[0].1, store, "car")]);
+    for (script, from, to, kind) in legs {
+        let cells = route_cells(map, from, &[to]) as f32;
+        let need = cells / (0.7 * DEFS.vehicles[kind].handling.max_speed) + 3.0;
+        let given = timers[script]["base"] + timers[script]["per_cell"] * cells;
+        println!("{script}: {cells} cells from {from}: {need:.0} s in a {kind}, given {given:.0} s");
+        assert!((1.15..1.6).contains(&(given / need)), "{script}: {given:.0} s for a drive of {need:.0} s");
+    }
+    let away = (route_cells(map, bank, &[big[1].1]), route_cells(map, store, &[small[2].1]));
+    println!("from the bank to the hideout: {} cells, from the store to Eddie's home: {}", away.0, away.1);
+    assert!(away.0 >= 45 && away.1 >= 15, "too near: {away:?}");
 }
 
 /// From phones all over the city the garage for a stolen car is a drive

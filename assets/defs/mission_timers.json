@@ -2,6 +2,8 @@
   "mission_timers": {
     "lola_2_singer": { "base": 10, "per_cell": 1.0 },
     "lola_3_packages": { "base": 35, "per_cell": 1.0 },
-    "lola_4_icecream": { "base": 15, "per_cell": 1.5 }
+    "lola_4_icecream": { "base": 15, "per_cell": 1.5 },
+    "doyle_1_stickup": { "base": 8, "per_cell": 1.0 },
+    "doyle_2_bank": { "base": 6, "per_cell": 1.3 }
   }
 }
