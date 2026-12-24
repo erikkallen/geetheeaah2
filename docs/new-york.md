@@ -14,6 +14,8 @@ New York is a second level: its own full map, art, people and story, not a corne
 - Its own ground, walls, roofs and street objects; its own cars (checker cabs, big 70s sedans, delivery vans),
   blue-and-white police cars and uniforms; its own people (winter coats, punks, businesspeople, gangs).
 - Its own callers and story on the phones. Jake, Lola, Ramona and Vince stay in the first city.
+  Moe rings by the ferry first; after his first job Odette and Quill ring too, and his last one brings the three together
+  (`docs/missions.md` lists them all).
 - Rain and snow, colder light, its own city sounds.
 
 ## How it fits together

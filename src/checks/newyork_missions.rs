@@ -725,6 +725,8 @@ fn distances_and_timers(map: &Map) {
     }
 
     let timers: BTreeMap<String, BTreeMap<String, f32>> = crate::defs::settings(crate::defs::DEFS_DIR, "mission_timers.json", "mission_timers").unwrap();
+    let weather: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("assets/defs/weather.json").unwrap()).unwrap();
+    let snow_grip = weather["weather"]["snow"]["grip"].as_f64().unwrap() as f32;
     // seconds out of the car: up to each part of the ledger and back (18 cells, 18 and 16; running, out of
     // breath now and then), and to find a car first
     let climbs = (18.0 + 18.0 + 16.0) / 0.75 + 12.0;
@@ -736,10 +738,13 @@ fn distances_and_timers(map: &Map) {
     ] {
         let from = std::iter::once(from).chain(stops.iter().copied());
         let cells = from.zip(&stops).map(|(a, &b)| roads.cells(a, &[b])[0]).sum::<u32>() as f32;
-        let need = cells / (0.7 * DEFS.vehicles[kind].handling.max_speed) + 3.0 * stops.len() as f32 + extra;
+        let stand = 3.0 * stops.len() as f32 + extra;
+        let drive = cells / (0.7 * DEFS.vehicles[kind].handling.max_speed);
+        // in snow corners and braking go with the root of the grip; the whole drive that much slower is the most it can cost
+        let (need, snow) = (drive + stand, drive / snow_grip.sqrt() + stand);
         let given = timers[script]["base"] + timers[script]["per_cell"] * cells;
-        println!("{script}: {cells} cells, {} stops: {need:.0} s in a {kind}, given {given:.0} s", stops.len());
-        assert!((1.15..1.6).contains(&(given / need)), "{script}: {given:.0} s for {need:.0} s");
+        println!("{script}: {cells} cells, {} stops: {need:.0} s in a {kind}, {snow:.0} s in snow, given {given:.0} s", stops.len());
+        assert!(given / snow > 1.15 && given / need < 1.6, "{script}: {given:.0} s for {need:.0} s, {snow:.0} s in snow");
     }
 }
 

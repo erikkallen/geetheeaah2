@@ -44,6 +44,9 @@ chains use the same one.
 
 - **No `rings_at`** (or only unknown names, which also log an error): the mission rings at the free
   phone nearest the player, wherever they go.
+- **Not before other missions:** `rings_after("odette_3_freighter", "quill_3_ledger")`, right after
+  `rings_at`, keeps the phone quiet until all of those are passed. For another chain's missions: within a
+  chain each one waits for the one before it anyway. An unknown name logs an error and is left out.
 - **Two missions want the same phone:** it rings for one at a time, by chain name; the other rings
   once that one is out of the way. Missions with a `rings_at` go before those without.
 
@@ -71,6 +74,14 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
 | Vince, who plans robberies | `vince_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `vince_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
+
+New York's, in `assets/missions/newyork/`:
+
+| Chain | Missions |
+|---|---|
+| Moe, who runs a cab company and is losing it | `moe_1_fare` (a doctor to the hospital in time, who gets seen there: a star; the West Side; $1,000 and a pistol), `moe_2_number_one` (his first cab back from a gang in the projects; $2,200, $100 off per dent), `moe_3_heat` (heating oil to Brooklyn in time, a bump costs 3 s; three men at the door; $2,800), `moe_4_last_stop` (after Odette's and Quill's last: with both of them to the neon square, Krantz and Captain Brandt, four stars, the ferry; $12,000) |
+| Odette, who wants her club back (after `moe_1_fare`) | `odette_1_limo` (steal a limousine, with somebody in the back; $2,400, $150 off per dent), `odette_2_bank` (14 s at the vault, three stars and a road block; $5,500), `odette_3_freighter` (Captain Voss and five guards on the freighter; $5,000, unlocks `"gunshop:grenade"`) |
+| Quill, a detective nobody at the precinct talks to (after `moe_1_fare`) | `quill_1_tail` (follow a sedan to the docks, not too close and not too far; $1,600), `quill_2_witness` (guard the doctor on the station of the el against three waves, then drive him to Brooklyn; $3,200), `quill_3_ledger` (three parts of a ledger up on roofs and containers, in time; $4,000) |
 
 ## An example
 
@@ -185,6 +196,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | Function | Does |
 |---|---|
 | `rings_at(name, ...)` | names the phone(s) a story mission rings at, see [Which phone rings](#which-phone-rings). Must be the script's first game function: it is read before the mission starts. |
+| `rings_after(mission, ...)` | the phone stays quiet until these missions are passed, see [Which phone rings](#which-phone-rings). Right after `rings_at`; it is read before the mission starts too. |
 | `objective(text)` | the objective line at the bottom of the screen (`""` clears it). For a counter, format it in: `objective(string.format("Deliver the packages: %d of %d", done, total))`; with a `timer` the time left follows it. |
 | `target(pos or handle or nil)` | where the [arrow](#the-arrows) points: a place, a car or person it follows, or nothing |
 | `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
@@ -203,7 +215,8 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `position(handle)` | where that car or person is, or nil: gone, dead or a wreck |
 | `set_look(person, look)` | another look for someone on the street: `"candy"`, `"guard"`, `"mobster"`, `"robber"` (a ski mask) or `"person_1"` to `"person_9"`; in New York `"ny_person_1"` to `"ny_person_10"` (9 and 10 are the gang in violet jackets), `"ny_boss"` (fur coat), `"ny_fixer"` (leather jacket), `"ny_dealer"` and `"ny_detective"` (raincoat and hat) |
 | `carry(person, object)` | puts a map object (a name from the defs, with a square image) on their back, e.g. `"money_bag"`; it goes when they get in |
-| `spawn_object(name, pos, angle)` | puts up a map object (a name from the defs, with a square image) until the mission ends, e.g. `"bank_sign"`. Only to look at: nothing bumps into it. |
+| `spawn_object(name, pos, angle)` | puts up a map object (a name from the defs, with a square image) until the mission ends, e.g. `"bank_sign"`. Only to look at: nothing bumps into it. Returns its handle, for `mark`, `target` and `remove`. |
+| `remove(object)` | takes away what `spawn_object` put up: it's picked up |
 | `crashes()` | the mission car's crashes so far (0 again after a repair): compare with the count at the start of a drive |
 | `drop_off()` | the passengers leave the car without being spawned (into the hospital); returns how many |
 | `crash_costs(seconds)` | from now on each crash of the mission car (damage.rs counts them) takes `seconds` off the timer; `0` or nil: off |
@@ -214,6 +227,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `kerb_near(from, min, max)` | a kerb (sidewalk next to a road) between `min` and `max` road cells from the road nearest `from` (within 4 cells): `{ at, road, heading, cells }`, or nil. `at` is where a person stands, `road` the road cell's centre, `heading` faces the road. A car parked at the side of that road: `spawn_car(sprite, k.road + vector.normalize(k.at - k.road) * 0.25, k.heading + math.pi / 2)`. |
 | `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil. `to` can be a list of places: the length of a route past all of them, each time to the nearest one left. For timers, see [Timers](#timers). |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`); returns its handle |
+| `drive_to(car, pos)` | someone drives that car (from `spawn_car`) over the roads to the road nearest `pos`, by the rules of the traffic, and waits there. Follow it with `position(car)`. When the mission ends it becomes ordinary traffic. |
 | `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: as `set_look`, or nil for a random one. Returns its handle. |
 | `spawn_guard(pos, heading, boss)` | an armed guard (dark suit) at the free spot nearest `pos`. With a `boss` (a person's handle) they stay with them, else at that spot. The alarm goes when they see the player with a gun in hand, or very close, hear the player shoot or an explosion, or when one of them or the boss is hurt; it reaches everyone with the same boss and guards nearby. Then they shoot, and come after the player a little. Dead, they drop their gun. Returns their handle. They stop, and go once out of view, when the mission ends. See `src/guards.rs`. |
 | `alarm(guard)` | the alarm goes for that guard (and who is with them) now, wherever the player is |

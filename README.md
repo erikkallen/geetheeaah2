@@ -33,6 +33,9 @@ F5 switches between the map you're editing and playing it.
   hospital, gun shop, police station and church. Jake's fourth mission takes you there by ferry;
   from then on it goes back and forth ($50 out, free back). Your money and your look come along;
   cars stay behind, and each city keeps the guns and armour you had there.
+  Ten missions of its own from three callers: Moe, who runs a cab company, Odette, who wants
+  her club back, and Quill, a detective nobody at the precinct talks to. Moe's phone rings
+  by the pier.
 - **Day and night:** a 12-minute day; at night windows and neon glow, street lights shine on
   the road and whatever passes under them, and headlights light up the road ahead.
 - **A living city:** AI traffic around you everywhere, in two lanes per road, picking a random way at junctions,
