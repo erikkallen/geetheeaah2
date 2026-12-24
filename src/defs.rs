@@ -302,6 +302,10 @@ impl Defs {
             let doc: Value = serde_json::from_str(text).map_err(|e| format!("{name}: {e}"))?;
             let Value::Object(sections) = doc else { return Err(format!("{name}: expected an object")) };
             for (section, entries) in sections {
+                // each level has its own (levels.rs), with the same names
+                if ["phones", "callers"].contains(&section.as_str()) {
+                    continue;
+                }
                 let Value::Object(entries) = entries else { return Err(format!("{name}: {section} must be an object")) };
                 let merged = root.entry(section.clone()).or_insert_with(|| Value::Object(Map::new()));
                 let merged = merged.as_object_mut().unwrap();

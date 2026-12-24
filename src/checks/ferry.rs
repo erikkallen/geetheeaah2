@@ -1,112 +1,182 @@
-//! The ferry (ferry.rs) and New York's own map (assets/newyork.ron, tools/newyork.py).
+//! The ferry (ferry.rs) between two levels (levels.rs), a game saved in the other one (save.rs), and
+//! New York's own map (assets/newyork.ron, tools/newyork.py).
 
-use super::lola::{ended, objective, read, start};
+use super::lola::start;
 use super::*;
-use crate::common::{Car, Ferried, Money};
-use crate::ferry::{Dock, FARE, FERRY, Ferry, FerryPlugin, SIZE, course, docks};
+use crate::common::{Armor, Car, Ferried, Health, Money};
+use crate::ferry::{Curtain, Dock, FARE, FERRY, FerryPlugin, SAIL, SIZE, dock};
+use crate::levels::{Edited, Level, Levels, LevelsPlugin};
 use crate::map::Object;
-use crate::missions::Missions;
-use crate::newyork;
+use crate::menu::Item;
+use crate::missions::{Guidance, Missions};
+use crate::save::{Save, SaveFile, SavePlugin};
+use crate::weapons::WeaponBar;
+use bevy::ecs::system::RunSystemOnce;
 use std::f32::consts::FRAC_PI_2;
 
-/// Where jake_4_ferry's men wait (cells).
-const MEN: [[i32; 2]; 3] = [[98, -57], [116, -69], [125, -39]];
-
-fn sign(x: f32, z: f32, angle: f32) -> Object {
-    Object { pos: [x, 1.0, z], angle, sprite: "ferry_dock".into(), size: [0.6, 0.6], lift: 0.02, radius: 0.0, trunk: 0.0 }
-}
-
-/// Two piers in the sea, where the real ones are.
-fn piers() -> Map {
-    let mut map = Map::default();
-    for (x, z) in (36..46).flat_map(|x| [(x, 14), (x, 15)]).chain((85..95).flat_map(|x| [(x, -46), (x, -45)])) {
-        map.blocks.insert([x, 0, z], maps::block(Surface::Ground));
-    }
-    map.objects = vec![sign(45.3, 15.0, FRAC_PI_2), sign(85.7, -45.0, -FRAC_PI_2)];
+/// A pier in the sea, `out` to the east or the west, with a church's mat on it.
+fn pier(angle: f32) -> Map {
+    let mut map = maps::ground(9, 2);
+    let object = |x: f32, sprite: &str| Object { pos: [x, 1.0, 1.0], angle, sprite: sprite.into(), size: [0.6, 0.6], lift: 0.02, radius: 0.0, trunk: 0.0 };
+    let sign = if angle > 0.0 { 8.3 } else { 0.7 };
+    map.objects = vec![object(sign, "ferry_dock"), object(4.5, "church")];
     map
 }
 
-/// Jake's fourth mission, all of it: the ferry runs, across with a car, the three men; then the way
-/// back on foot.
-#[test]
-fn across_for_jake_and_back() {
-    let mut map = piers();
-    for [x, z] in MEN {
-        maps::paint(&mut map, x - 1..x + 2, z - 1..z + 2, Surface::Ground);
+fn guns(game: &Game) -> Vec<(String, u32)> {
+    let me = game.player;
+    if !game.has::<WeaponBar>(me) {
+        return Vec::new();
     }
-    let mut game = Game::build(map, SpawnSettings::none(), |app| {
-        app.init_resource::<crate::character::PlayerLook>().add_plugins((crate::missions::MissionsPlugin, crate::dialog::DialogPlugin, FerryPlugin));
+    game.get::<WeaponBar>(me).guns.iter().map(|g| (g.kind.clone(), g.ammo)).collect()
+}
+
+/// Until play has started again in the level called `name`; its player.
+fn land(game: &mut Game, name: &str) {
+    assert!(game.until(8.0, |g| g.res::<Level>().name == name), "never gets to {name}");
+    game.frame();
+    game.player = game.all::<Player>()[0];
+}
+
+/// One game for all of it (each costs its start-up): Jake's fourth mission takes you across, you
+/// come back and go again, save in New York, start over, and load.
+#[test]
+fn across_and_back_and_loading_there() {
+    let dir = std::env::temp_dir().join(format!("geetheeaah2-ferry-test-{}", std::process::id()));
+    let (ny_map, file) = (dir.join("ny.ron"), dir.join("save.json"));
+    std::fs::create_dir_all(&dir).unwrap();
+    pier(-FRAC_PI_2).save(ny_map.to_str().unwrap()).unwrap();
+    let city_map = dir.join("city.ron");
+    pier(FRAC_PI_2).save(city_map.to_str().unwrap()).unwrap();
+    let mut game = Game::build(pier(FRAC_PI_2), SpawnSettings::none(), |app| {
+        app.add_plugins((
+            LevelsPlugin("city".into()),
+            crate::character::CharacterPlugin,
+            crate::missions::MissionsPlugin,
+            crate::dialog::DialogPlugin,
+            crate::taxis::TaxisPlugin,
+            crate::daynight::DayNightPlugin,
+            crate::menu::MenuPlugin,
+            FerryPlugin,
+            SavePlugin,
+        ))
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        .insert_resource(SaveFile(Some(file.clone())));
+        let mut levels = app.world_mut().resource_mut::<Levels>();
+        levels.0[0].map = city_map.to_str().unwrap().into();
+        levels.0[1].map = ny_map.to_str().unwrap().into();
     });
-    let car = game.car("car_red", Vec3::new(44.9, 1.0, 15.0), FRAC_PI_2, true);
+    let at_sign = Vec3::new(7.9, 1.0, 1.0);
+    let car = game.car("car_red", at_sign, FRAC_PI_2, true);
     game.drive(Some(car));
     game.res_mut::<Money>().0 = FARE + 5;
-    game.frames(2);
-    game.tap(KeyCode::Enter);
-    assert!(!game.has::<Ferried>(car), "not running before Jake's mission");
-
-    start(&mut game, "jake_4_ferry");
-    assert!(game.res::<Missions>().unlocked.contains(FERRY));
-    game.tap(KeyCode::Enter);
-    assert!(game.has::<Ferried>(car) && game.has::<Ferried>(game.player));
-    assert_eq!(game.res::<Money>().0, 5);
-    // at sea: over water, not sinking, and no getting out
-    game.seconds(8.0);
-    let at = game.get::<Car>(car).pos;
-    assert!((50.0..84.0).contains(&at.x), "half way: {at}");
-    game.tap(KeyCode::KeyE);
-    assert!(game.res::<crate::common::Driving>().0 == Some(car));
-    assert!(game.until(12.0, |g| !g.has::<Ferried>(car)), "never lands");
-    let at = game.get::<Car>(car).pos;
-    assert!(newyork::there(at.x, at.z) && at.distance(Vec3::new(87.1, 1.0, -45.0)) < 0.1, "put down at {at}");
-    assert!(!game.has::<crate::common::Sinking>(car));
-    assert_eq!(game.res::<Ferry>().at, 1);
-
-    game.drive(None);
-    for (i, [x, z]) in MEN.into_iter().enumerate() {
-        game.place(Vec3::new(x as f32 + 0.5, 1.0, z as f32 + 0.8));
-        if i == 0 {
-            read(&mut game); // Jake, once you're in New York
-        }
-        let next = format!("{} of 3", i + 1);
-        assert!(game.until(3.0, |g| i == 2 || objective(g).contains(&next)), "{}", objective(&game));
-    }
-    read(&mut game);
-    assert_eq!(ended(&mut game, 1.0).map(|b| b.0), Some(true));
-
-    // back, with an empty wallet
-    game.res_mut::<Money>().0 = 0;
-    game.place(Vec3::new(86.0, 1.0, -45.2));
     let me = game.player;
-    game.world().entity_mut(me).insert(crate::common::Sinking(0.0));
+    let mut bar = WeaponBar::default();
+    bar.add("pistol", 33);
+    game.world().entity_mut(me).insert((bar, Armor { points: 40.0, max: 100.0 }));
     game.frames(2);
+    game.tap(KeyCode::Enter);
+    assert!(!game.has::<Ferried>(me), "not running before Jake's mission");
+
+    // no way out in the middle of another mission; Jake's own is one that waits for the other side
+    let jake = game.res::<Missions>().chains.iter().position(|c| c.name == "jake").unwrap();
+    game.res_mut::<Missions>().unlocked.insert(FERRY.into());
+    game.res_mut::<Missions>().run = Some(crate::missions::Run::new("jake_2_cars", Some(jake)));
+    game.press(KeyCode::Enter);
+    game.frame();
+    assert!(!game.has::<Ferried>(me), "leaving would lose the mission");
+    game.release(KeyCode::Enter);
+    game.res_mut::<Missions>().run = None;
+    game.res_mut::<Missions>().unlocked.clear();
+    game.res_mut::<Missions>().done[jake] = 3;
+    start(&mut game, "jake_4_ferry");
+    game.res_mut::<Missions>().run.as_mut().unwrap().chain = Some(jake); // a story mission, not a side job
+
+    game.tap(KeyCode::Enter);
+    assert!(game.has::<Ferried>(me) && game.res::<crate::common::Driving>().0.is_none(), "aboard, out of the car");
+    assert_eq!(game.res::<Money>().0, 5);
+    game.seconds(3.0);
+    assert!(game.player_pos().x > 10.0 && game.get::<Car>(car).pos.distance(at_sign) < 0.1, "at sea, the car on the pier");
+    assert!(!game.has::<crate::common::Sinking>(me));
+    let dark = |game: &mut Game| {
+        let e = game.all::<Curtain>()[0];
+        *game.get::<Visibility>(e) != Visibility::Hidden
+    };
+
+    land(&mut game, "newyork");
+    assert!(dark(&mut game) && game.has::<Ferried>(game.player));
+    let ashore = dock(&game.res::<crate::editor::MapRes>().map).unwrap().ashore().0;
+    assert!(game.player_pos().distance(ashore) < 0.1 && ashore.x > 2.0, "put down at {}", game.player_pos());
+    assert!(game.all::<Car>().is_empty(), "the car stayed behind");
+    assert_eq!((game.res::<Money>().0, guns(&game)), (1005, vec![]));
+    assert!(!game.has::<Armor>(game.player));
+    let m = game.res::<Missions>();
+    assert!(m.unlocked.contains(FERRY) && m.run.is_none() && !m.chains.iter().any(|c| c.name == "jake"), "Jake stays at home");
+    // its tiles never load here: light after the longest wait, and then MISSION PASSED
+    assert!(game.until(8.0, |g| !g.has::<Ferried>(g.player)));
+    assert_eq!(game.res::<Guidance>().banner, Some((true, "$ 1,000".into())));
+    assert!(game.until(1.0, |g| !dark(g)));
+
+    // back, for nothing; what was in the city is there again, what's in New York stays there
+    let me = game.player;
+    let mut bar = WeaponBar::default();
+    bar.add("shotgun", 7);
+    game.world().entity_mut(me).insert(bar);
+    game.res_mut::<Money>().0 = 0;
+    game.res_mut::<crate::editor::MapRes>().generation += 1; // an unsaved edit
+    let sign = Vec3::new(1.0, 1.0, 1.0);
+    game.place(sign);
+    game.world().entity_mut(me).insert(crate::common::Sinking(0.0));
     game.tap(KeyCode::Enter);
     assert!(!game.has::<Ferried>(me), "a swimmer beside the pier can't board");
     game.world().entity_mut(me).remove::<crate::common::Sinking>();
-    game.frames(2);
     game.tap(KeyCode::Enter);
-    assert!(game.has::<Ferried>(me) && !game.has::<Ferried>(car), "the way back is free");
+    land(&mut game, "city");
+    assert_eq!(guns(&game), [("pistol".to_string(), 33)]);
+    assert_eq!(game.get::<Armor>(game.player).points, 40.0);
+    assert_eq!(game.res::<Missions>().done[jake], 4);
+    assert!(game.res::<Edited>().0.contains_key("newyork"), "unsaved edits aren't lost on the way");
+
+    // and there again
+    game.until(8.0, |g| !g.has::<Ferried>(g.player));
+    game.res_mut::<Money>().0 = 200;
+    game.place(at_sign);
+    game.tap(KeyCode::Enter);
+    land(&mut game, "newyork");
+    assert_eq!((guns(&game), game.res::<Money>().0), (vec![("shotgun".to_string(), 7)], 150));
+    let (map, ed) = (game.res::<crate::editor::MapRes>(), game.res::<crate::editor::Editor>());
+    assert!(ed.saved != map.generation && game.res::<Edited>().0.is_empty(), "the edits are back, still unsaved");
+
+    // saved there: starting over is in the city, loading in New York
+    let player = game.player;
+    game.get_mut::<Health>(player).hp = 40.0;
+    game.place(Vec3::new(4.5, 1.0, 1.0));
+    game.frames(2);
+    let save = Save::read(&file).unwrap();
+    assert_eq!((save.level.as_str(), save.summary().as_str()), ("newyork", "Sam, $150, 4 missions"));
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::Play);
+    land(&mut game, "city");
+    assert_eq!((game.res::<Missions>().done[jake], game.res::<Money>().0, guns(&game)), (0, 0, vec![]));
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::Load);
+    land(&mut game, "newyork");
+    assert_eq!((guns(&game), game.res::<Money>().0), (vec![("shotgun".to_string(), 7)], 150));
+    assert_eq!(game.get::<Health>(game.player).hp, 40.0);
+    assert!(!game.has::<Ferried>(game.player) && !dark(&mut game));
+    let back = game.world().run_system_once(|now: crate::save::Now| now.save(Vec3::ZERO)).unwrap().cross("city");
+    assert_eq!(back.here.missions["jake"], 4, "the city's missions are kept");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn jobs_stay_on_your_side_of_the_water() {
-    let mut map = Map::default();
-    for at in [[20, 0, 20], [100, 0, -50]] {
-        map.blocks.insert(at, maps::block(Surface::Garage));
-    }
-    let from = |x: f32, z: f32| crate::missions::garages_on_this_side(&map, Vec3::new(x, 1.0, z));
-    assert_eq!(from(30.0, 30.0), [Vec3::new(20.5, 1.0, 20.5)]);
-    assert_eq!(from(110.0, -60.0), [Vec3::new(100.5, 1.0, -49.5)]);
-}
-
-/// The hull at every point of the way, only over water; the shops, the station and the church all reached
+/// The ferry's way in and out only over water; the shops, the station and the church all reached
 /// on foot from the pier, and every road joined.
 #[test]
-fn new_york_and_the_way_there() {
-    let ny = Map::load(newyork::FILE).expect("assets/newyork.ron");
-    assert!(ny.blocks.keys().all(|k| newyork::there(k[0] as f32, k[2] as f32)), "blocks outside New York's corner end up in the city's file");
-    let [pier] = docks(&ny)[..] else { panic!("one pier") };
-
-    let water = |m: &Map, p: Vec2| m.blocks.get(&[p.x.floor() as i32, 0, p.y.floor() as i32]).is_none_or(|b| b.surface == Surface::Water);
+fn new_york_is_a_whole_city() {
+    let ny = Map::load("assets/newyork.ron").expect("assets/newyork.ron");
+    let pier = dock(&ny).expect("a pier");
     let open: std::collections::HashSet<_> = super::map_data::on_foot_from(&ny, pier.sign - Vec3::new(pier.out.x, 0.0, pier.out.y));
     for s in ["shop_hospital", "shop_guns", "shop_police", "church"] {
         let o = ny.objects.iter().find(|o| o.sprite == s).unwrap_or_else(|| panic!("no {s}"));
@@ -118,9 +188,6 @@ fn new_york_and_the_way_there() {
     assert!(open.contains(&door.xz().floor().as_ivec2()), "loading puts you at {door}, off the streets");
     assert!(ny.blocks.values().any(|b| b.surface == Surface::Garage), "no garage");
     assert!(crate::police::station(&ny, pier.sign).is_some());
-    for at in MEN {
-        assert!(open.contains(&IVec2::from(at)), "jake_4_ferry's man at {at:?}");
-    }
 
     let roads: Vec<IVec3> = ny.blocks.keys().map(|&k| IVec3::from(k)).filter(|&k| ny.is_road(k)).collect();
     let (mut seen, mut todo) = (std::collections::HashSet::from([roads[0]]), vec![roads[0]]);
@@ -129,18 +196,17 @@ fn new_york_and_the_way_there() {
     }
     assert_eq!(seen.len(), roads.len(), "roads that aren't joined");
 
-    // the way there: the New York end; the city's is checked with its map (map_data.rs)
-    let city = Dock { sign: Vec3::new(45.3, 1.0, 15.0), out: Vec2::X };
-    clear(&course(city, pier), |p| !newyork::there(p.x, p.y) || water(&ny, p));
+    clear(&ny, pier);
 }
 
-/// The ferry's hull along `course` (its corners and sides) only where `wet`.
-pub fn clear(course: &[Vec2], wet: impl Fn(Vec2) -> bool) {
-    for w in course.windows(2) {
-        let way = (w[1] - w[0]).normalize();
+/// The ferry's hull (its corners and sides) on the way straight out of its berth, only over water.
+pub fn clear(map: &Map, pier: Dock) {
+    for i in 0..=14 {
+        let at = pier.berth() + pier.out * SAIL * i as f32 / 14.0;
         for (u, v) in [(-0.5, 0.3), (-0.5, -0.3), (-0.3, 0.5), (-0.3, -0.5), (0.3, 0.5), (0.3, -0.5), (0.5, 0.3), (0.5, -0.3)] {
-            let p = w[0] + way * u * SIZE[1] + way.perp() * v * SIZE[0];
-            assert!(wet(p), "the ferry runs aground at {p}");
+            let p = at + pier.out * u * SIZE[1] + pier.out.perp() * v * SIZE[0];
+            let wet = map.blocks.get(&[p.x.floor() as i32, 0, p.y.floor() as i32]).is_none_or(|b| b.surface == Surface::Water);
+            assert!(wet, "the ferry runs aground at {p}");
         }
     }
 }

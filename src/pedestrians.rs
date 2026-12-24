@@ -17,6 +17,7 @@ use crate::common::{
 };
 use crate::editor::{Editor, MapRes};
 use crate::events::{Crime, CrimeKind, Damage, Died, Exploded, Punched, ShotFired};
+use crate::levels::Level;
 use crate::map::{FULL, Map, Surface, chunk_of};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
@@ -92,14 +93,12 @@ const DEATH_SEEN: f32 = 4.0;
 /// Turns tried, in order, when running away is blocked: straight away first, then wider and
 /// wider to either side, so runners slide along walls and around cars instead of freezing.
 const FLEE_TURNS: [f32; 9] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3];
-pub const PEDESTRIAN_SPRITES: [&str; 9] =
-    ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
-/// People of the missions, never in the random crowd; their looks come after those.
+/// People of the missions, never in the random crowd; the level's people (`Level::people`) come after them.
 const CAST: [&str; 4] = ["candy", "guard", "mobster", "robber"];
 
-fn look_names() -> impl Iterator<Item = &'static str> {
-    PEDESTRIAN_SPRITES.into_iter().chain(CAST)
+fn look_names(level: &Level) -> impl Iterator<Item = &str> {
+    CAST.into_iter().chain(level.people.iter().map(String::as_str))
 }
 
 /// Gives a person just spawned another look (`look`, `Pedestrian::look`).
@@ -112,16 +111,21 @@ pub fn set_look(commands: &mut Commands, e: Entity, look: usize) {
     });
 }
 
-/// The look called `name` ("candy").
-pub fn look(name: &str) -> Option<usize> {
-    look_names().position(|n| n == name)
+/// The look called `name` ("candy") in this level.
+pub fn look(level: &Level, name: &str) -> Option<usize> {
+    look_names(level).position(|n| n == name)
+}
+
+/// The look of one of the `CAST`, the same in every level.
+pub fn cast_look(name: &str) -> usize {
+    CAST.iter().position(|n| *n == name).expect("in CAST")
 }
 
 /// The sprites, and where on the start level people may walk; `keep_crowd` puts them there.
 fn spawn_pedestrians(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    map: Res<MapRes>,
+    (map, level): (Res<MapRes>, Res<Level>),
     ed: Res<Editor>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -129,8 +133,8 @@ fn spawn_pedestrians(
     // the sprites first: scenarios spawn their own people with them too
     let frames = walk_frames(&mut meshes, shapes::BODY_HALF);
     let material = |materials: &mut Assets<StandardMaterial>, n: &str, kind: &str| materials.add(sprite::material(assets.load(format!("textures/{n}_{kind}.png"))));
-    let walk = look_names().map(|n| material(&mut materials, n, "walk")).collect();
-    let down = look_names().map(|n| material(&mut materials, n, "down")).collect();
+    let walk = look_names(&level).map(|n| material(&mut materials, n, "walk")).collect();
+    let down = look_names(&level).map(|n| material(&mut materials, n, "down")).collect();
     commands.insert_resource(Looks { walk, down, frames, lying: meshes.add(shapes::lying(Lying::Down)) });
     let map = &map.map;
     let mut cells: HashMap<(i32, i32), Vec<[i32; 3]>> = HashMap::new();
@@ -212,8 +216,9 @@ fn keep_crowd(
 pub fn spawn_pedestrian(commands: &mut Commands, pos: Vec3, heading: f32) -> Entity {
     let e = commands.spawn(InPlay).id();
     commands.queue(move |world: &mut World| {
+        let people = world.resource::<Level>().people.len();
         let mut rng = world.resource_mut::<Rng>();
-        let (turn_in, look) = (rng.range(1.0, 4.0), rng.pick(PEDESTRIAN_SPRITES.len()));
+        let (turn_in, look) = (rng.range(1.0, 4.0), CAST.len() + rng.pick(people));
         let punches = PUNCHES_TO_KILL.0 + rng.pick(PUNCHES_TO_KILL.1 - PUNCHES_TO_KILL.0 + 1);
         let looks = world.resource::<Looks>();
         let (frames, material) = (looks.frames.clone(), looks.walk[look].clone());
@@ -467,6 +472,7 @@ fn run_over(
 #[allow(clippy::too_many_arguments)]
 fn die(
     mut commands: Commands,
+    level: Res<Level>,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -478,7 +484,7 @@ fn die(
     for (e, p, h, by) in &pedestrians {
         if h.hp <= 0.0 {
             let sprite = if punched.contains(&e) { "beaten" } else { "dead" };
-            kill(&mut commands, &assets, &mut meshes, &mut materials, e, p, sprite);
+            kill(&mut commands, &level, &assets, &mut meshes, &mut materials, e, p, sprite);
             died.write(Died { entity: e, source: by.map(|b| b.0), at: p.pos });
         }
     }
@@ -545,6 +551,7 @@ fn get_up(
 /// `beaten`.
 fn kill(
     commands: &mut Commands,
+    level: &Level,
     assets: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
@@ -552,7 +559,7 @@ fn kill(
     p: &Pedestrian,
     sprite: &str,
 ) {
-    let name = look_names().nth(p.look).unwrap();
+    let name = look_names(level).nth(p.look).unwrap();
     let mut body = commands.entity(e);
     body.insert(Dead).remove::<(Walk, Down, Panic, Tumble)>();
     if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {

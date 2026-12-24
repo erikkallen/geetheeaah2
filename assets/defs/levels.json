@@ -1,0 +1,36 @@
+{
+  "levels": {
+    "city": {
+      "title": "the city",
+      "map": "assets/map.ron",
+      "atlas": "tiles.png",
+      "missions": "assets/missions",
+      "phones": "missions.json"
+    },
+    "newyork": {
+      "title": "New York",
+      "map": "assets/newyork.ron",
+      "atlas": "tiles_newyork.png",
+      "missions": "assets/missions/newyork",
+      "phones": "newyork_missions.json",
+      "traffic": {
+        "ny_cab": 6,
+        "ny_sedan_brown": 3,
+        "ny_sedan_green": 3,
+        "ny_sedan_blue": 3,
+        "ny_wagon": 2,
+        "ny_van": 3,
+        "ny_truck": 1,
+        "ny_limo": 1,
+        "ny_muscle": 1,
+        "ny_motorbike": 1
+      },
+      "police_car": "ny_police_car",
+      "officer": "ny_officer",
+      "ambulance": "ny_ambulance",
+      "people": ["ny_person_1", "ny_person_2", "ny_person_3", "ny_person_4", "ny_person_5", "ny_person_6", "ny_person_7", "ny_person_8", "ny_person_9", "ny_person_10"],
+      "weather": ["rain", "snow"],
+      "grey": 1.0
+    }
+  }
+}

@@ -75,8 +75,8 @@ const SCENARIOS: [&str; 18] = [
     // every kind of vehicle and regular car in 3D, one dented, one on fire and three
     // burnt out, from the height of a car standing still (screenshot)
     "cars-3d",
-    // New York: the ferry at its pier, half way and a street at noon (target/scenario-newyork-pier.png,
-    // -crossing.png, -street.png), then a street at 22:00 (screenshot)
+    // the ferry to New York: at the city's pier (target/scenario-newyork-pier.png), the dark between
+    // the levels (-crossing.png), and ashore there (screenshot)
     "newyork",
 ];
 
@@ -200,61 +200,60 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
 /// or one colour (nothing drawn yet: shaders still compiling), take another.
 static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Where `newyork` looks: the hour, the spot, and the screenshot's name.
-const NEWYORK: [(&str, f32, Vec3); 4] = [
-    ("pier", 12.0, Vec3::new(44.6, 1.0, 14.9)),
-    ("crossing", 12.0, Vec3::new(44.6, 1.0, 14.9)),
-    ("street", 12.0, Vec3::new(104.5, 1.0, -45.4)),
-    ("night", 22.0, Vec3::new(114.5, 1.0, -46.3)),
-];
-
+/// The ferry, from Enter on the city's pier to the other one.
 #[allow(clippy::too_many_arguments)]
 fn newyork(
     mut commands: Commands,
-    time: Res<Time>,
     real: Res<Time<Real>>,
-    assets: Res<AssetServer>,
+    time: Res<Time>,
+    (map, level, ferry): (Res<MapRes>, Res<crate::levels::Level>, Res<crate::ferry::Ferry>),
     mut scenario: ResMut<Scenario>,
     mut tod: ResMut<crate::daynight::TimeOfDay>,
     window: Single<Entity, With<bevy::window::PrimaryWindow>>,
     mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
     mut missions: ResMut<crate::missions::Missions>,
     mut money: ResMut<crate::common::Money>,
-    mut player: Single<(&mut Player, Has<crate::common::Ferried>)>,
-    mut step: Local<(usize, bool, f32, f32)>,
+    mut player: Single<&mut Player>,
+    mut step: Local<(usize, f32)>,
 ) {
-    let (i, placed, since, sailed) = &mut *step;
-    let (name, hour, at) = NEWYORK[*i];
-    let clock = real.elapsed_secs();
-    if !*placed {
-        if name == "street" && player.1 {
-            return; // still at sea
+    let (step, since) = &mut *step;
+    let clock = time.elapsed_secs();
+    let now = *step;
+    let started = *since;
+    let mut next = || (*step, *since) = (now + 1, clock);
+    let dock = crate::ferry::dock(&map.map).expect("a pier");
+    let shot = |name: &str| (Screenshot::primary_window(), save_to_disk(format!("target/scenario-newyork-{name}.png")));
+    match now {
+        0 => {
+            tod.hours = 12.0;
+            missions.unlocked.insert(crate::ferry::FERRY.into());
+            money.0 = 1000;
+            player.pos = dock.sign - Vec3::new(dock.out.x, 0.0, dock.out.y) * 0.2;
+            next();
         }
-        (*placed, *since, *sailed) = (true, clock, time.elapsed_secs());
-        tod.hours = hour;
-        missions.unlocked.insert(crate::ferry::FERRY.into());
-        money.0 = 1000;
-        if name == "crossing" {
+        1 if clock > started + 3.0 && real.elapsed_secs() > 3.0 => {
+            let (at, save) = shot("pier");
+            commands.spawn(at).observe(save);
             type_key(&mut keys, *window, KeyCode::Enter, bevy::input::keyboard::Key::Enter);
-        } else {
-            player.0.pos = at;
+            next();
         }
-        return;
+        // dark, with where you're going
+        2 if clock > started + 5.2 => {
+            let (at, save) = shot("crossing");
+            commands.spawn(at).observe(save);
+            next();
+        }
+        3 if level.name == "newyork" && ferry.landing.is_none() => next(),
+        4 if clock > started + 2.0 => {
+            let off = player.pos.distance(dock.ashore().0);
+            let ok = off < 0.5 && money.0 == 1000 - crate::ferry::FARE;
+            scenario.finish(&time, ok, format!("in {}, {off:.1} cells from where the ferry puts you down, ${}", level.title, money.0));
+        }
+        _ => {}
     }
-    // the camera settles, the steam rises
-    let ready = clock > *since + 1.5 && time.elapsed_secs() > *sailed + if name == "crossing" { 9.0 } else { 3.0 };
-    if ready && ["textures/ferry.png", "textures/tree_bare.png", "tiles.png"].iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(*p))) {
-        if name == "crossing" && !player.1 {
-            return scenario.finish(&time, false, "not on the ferry after Enter at the pier".into());
-        }
-        if *i + 1 == NEWYORK.len() {
-            return scenario.finish(&time, true, "across on the ferry; streets by day and night".into());
-        }
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-newyork-{name}.png")));
-        (*i, *placed) = (*i + 1, false);
-    }
-    if clock > 90.0 {
-        scenario.finish(&time, false, format!("stuck at {name}"));
+    if real.elapsed_secs() > 90.0 {
+        let message = format!("stuck at step {now} in {}", level.title);
+        scenario.finish(&time, false, message);
     }
 }
 
@@ -878,7 +877,7 @@ const PERF_EDITOR_END: f32 = 6.0;
 
 /// The island tiled 2x2: four times the area, blocks, objects, cars and bays.
 fn big_map() -> crate::map::Map {
-    crate::map::Map::load(crate::editor::MAP_FILE).expect("assets/map.ron").tiled(2)
+    crate::map::Map::load(&crate::levels::Level::default().map).expect("assets/map.ron").tiled(2)
 }
 
 /// Wall-clock frame times per phase (fast mode runs uncapped, so these are real costs).
