@@ -13,6 +13,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/sim_area.rs`: which cars and people are simulated (`Frozen` for those far from the player); systems that move things skip `Frozen`.
 - `src/weather.rs`: rain and snow where the level has `weather` in levels.json (numbers: `assets/defs/weather.json`); other features only read `weather::Effects` (grip, hurry, grey). `WEATHER=rain` or `snow` tries it out anywhere.
 - Sounds: `tools/gen_sounds.py` (needs numpy and ffmpeg) and the radio's songs in `tools/radio.py`; `--only name,name` makes just those. How loud each is: the `SOUNDS` table there; how many takes: also in `Sfx::file` (`src/audio.rs`), a test compares the two.
+- README pictures: `tools/cover.py` (the cover), `tools/overview.py` (both maps from above; run it after a map changed); the screenshots are taken by hand.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - `src/shapes.rs`: 3D shapes for vehicles (`"shape"` in the vehicle def, `extends` inherits it), people (`walker`, `lying`) and map objects (`object`, by sprite name; one not listed there is a flat sprite). The sprite is laid over the shape from above, so a new texture must keep its parts where the shape expects them.
