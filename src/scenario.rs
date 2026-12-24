@@ -1,5 +1,5 @@
-//! Scripted runs of the real game, for what needs the screen (textures, the 8-bit look, the HUD
-//! and other UI in a screenshot); everything else is a test in `cargo test` (src/checks):
+//! Scripted runs of the real game, for what needs the screen (textures, the HUD and
+//! other UI in a screenshot); everything else is a test in `cargo test` (src/checks):
 //!
 //!     SCENARIO=smoke cargo run
 //!
@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 20] = [
+const SCENARIOS: [&str; 19] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -37,10 +37,6 @@ const SCENARIOS: [&str; 20] = [
     // the generated map's busiest roof, its decorations drawn (screenshot; where they stand is
     // checked in checks::map_data)
     "decorations-map",
-    // the island in the normal look (screenshot target/scenario-8bit-normal.png), then 8-bit:
-    // nearly every texture shows other pixels; back to normal: all exactly as before; then
-    // 8-bit again for the screenshot
-    "8bit",
     // frame times on the island: 2 s idle in the editor, 2 s of editor edits (a block added and
     // removed every 10 frames), then 10 s of play. Prints mean and worst; fails only on a gross
     // regression. PERF_AI=0: nothing random spawned, to see what the AI costs
@@ -76,14 +72,14 @@ const SCENARIOS: [&str; 20] = [
     "brake-lights",
     // every kind of vehicle and regular car in 3D, one dented, one on fire and three
     // burnt out, from the height of a car standing still (target/scenario-cars-3d-city.png); then
-    // New York's with its people, a few of the first city's between them: -ny-day.png, -ny-day-8bit.png,
-    // -ny-night-8bit.png and at night in the normal look (screenshot)
+    // New York's with its people, a few of the first city's between them: -ny-day.png, and at night
+    // (screenshot)
     "cars-3d",
     // the ferry to New York: at the city's pier (target/scenario-newyork-pier.png), the dark between
     // the levels (-crossing.png), and ashore there (screenshot)
     "newyork",
-    // rain and snow where the player starts (`--level newyork --play` for there), by day and by night, in both looks
-    // (target/scenario-weather-<rain|snow>-<day|night>[-8bit].png)
+    // rain and snow where the player starts (`--level newyork --play` for there), by day and by night
+    // (target/scenario-weather-<rain|snow>-<day|night>.png)
     "weather",
 ];
 
@@ -180,7 +176,6 @@ impl Plugin for ScenarioPlugin {
                     hud.run_if(|s: Res<Scenario>| s.name.starts_with("hud")),
                     decorations.run_if(is("decorations")),
                     decorations_map.run_if(is("decorations-map")),
-                    eight_bit.run_if(is("8bit")),
                     alarm.run_if(is("alarm")),
                     skid.run_if(is("skid")),
                     daynight.run_if(is("daynight")),
@@ -213,7 +208,7 @@ fn start_play(time: Res<Time>, mut scenario: ResMut<Scenario>, mut next: ResMut<
 /// or one colour (nothing drawn yet: shaders still compiling), take another.
 static SHOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Each weather by day and by night, first all in the normal look, then in 8-bit.
+/// Each weather by day and by night.
 fn weather(
     mut commands: Commands,
     time: Res<Time>,
@@ -221,36 +216,33 @@ fn weather(
     mut scenario: ResMut<Scenario>,
     mut tod: ResMut<crate::daynight::TimeOfDay>,
     mut forced: ResMut<crate::weather::Forced>,
-    mut graphics: ResMut<crate::graphics::Graphics>,
-    swap: Res<crate::graphics::Swap>,
     w: Res<crate::weather::Weather>,
     mut step: Local<(usize, f32)>,
 ) {
     use crate::weather::Kind;
     let clock = scenario.clock(&time);
     let (i, since) = &mut *step;
-    if *i == 8 {
+    if *i == 4 {
         return;
     }
     if clock > 60.0 {
         return scenario.finish(&time, false, format!("stuck at step {i}"));
     }
-    let (kind, name) = [(Kind::Rain, "rain"), (Kind::Snow, "snow")][*i / 2 % 2];
+    let (kind, name) = [(Kind::Rain, "rain"), (Kind::Snow, "snow")][*i / 2];
     let night = *i % 2 == 1;
-    graphics.eight_bit = *i >= 4;
     forced.0 = Some(kind);
     tod.hours = if night { 22.0 } else { 12.0 };
     let loaded = ["textures/snow.png".to_string(), level.atlas.clone()].into_iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(p)));
-    // the camera down from the editor's height, the sheets made, the 8-bit pixels in
+    // the camera down from the editor's height, the sheets made
     let falls = if kind == Kind::Rain { w.rain } else { w.snow } == 1.0;
-    if !loaded || !falls || clock < *since + if *i == 0 { 3.0 } else { 0.7 } || swap.counts().1 > 0 {
+    if !loaded || !falls || clock < *since + if *i == 0 { 3.0 } else { 0.7 } {
         return;
     }
-    let file = format!("target/scenario-weather-{name}-{}{}.png", if night { "night" } else { "day" }, if *i >= 4 { "-8bit" } else { "" });
+    let file = format!("target/scenario-weather-{name}-{}.png", if night { "night" } else { "day" });
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
     (*i, *since) = (*i + 1, clock);
-    if *i == 8 {
-        scenario.finish(&time, true, "rain and snow by day and night in both looks".into());
+    if *i == 4 {
+        scenario.finish(&time, true, "rain and snow by day and night".into());
     }
 }
 
@@ -802,7 +794,7 @@ fn cars_3d_ny(
     mut scenario: ResMut<Scenario>,
     mut ny: ResMut<NyCast>,
     mut driving: ResMut<crate::common::Driving>,
-    (mut graphics, swap, mut tod): (ResMut<crate::graphics::Graphics>, Res<crate::graphics::Swap>, ResMut<crate::daynight::TimeOfDay>),
+    mut tod: ResMut<crate::daynight::TimeOfDay>,
     (assets, level): (Res<AssetServer>, Res<crate::levels::Level>),
     images: Res<Assets<Image>>,
     mut health: Query<(&mut Health, Has<crate::damage::Wreck>), With<Car>>,
@@ -894,31 +886,15 @@ fn cars_3d_ny(
             }
         }
         4 if waited > 0.2 => {
-            graphics.eight_bit = true;
+            tod.hours = 22.0;
             (ny.step, ny.since) = (5, clock);
         }
-        5 if waited > 0.3 && swap.counts().1 == 0 && swap.counts().0 > 0 => {
-            shot(&mut commands, "ny-day-8bit");
-            (ny.step, ny.since) = (6, clock);
-        }
-        6 if waited > 0.2 => {
-            tod.hours = 22.0;
-            (ny.step, ny.since) = (7, clock);
-        }
         // the headlights' shader compiles when they first come on
-        7 if waited > 1.5 => {
-            shot(&mut commands, "ny-night-8bit");
-            (ny.step, ny.since) = (8, clock);
-        }
-        8 if waited > 0.2 => {
-            graphics.eight_bit = false;
-            (ny.step, ny.since) = (9, clock);
-        }
-        9 if waited > 0.3 => {
-            ny.step = 10;
+        5 if waited > 1.5 => {
+            ny.step = 6;
             scenario.finish(&time, true, format!("{} vehicles, {} wrecks and {} looks of New York's shown", STRAIGHT.len() + TURNED.len(), WRECKS.len(), PEOPLE.len()));
         }
-        1..10 if waited > SETTLE => {
+        1..6 if waited > SETTLE => {
             scenario.finish(&time, false, format!("stuck at step {}", ny.step));
         }
         _ => {}
@@ -1040,77 +1016,6 @@ fn decorations_map(
     let t = scenario.clock(&time);
     if loaded && t > 0.5 || t > 10.0 {
         scenario.finish(&time, loaded, format!("on the busiest roof; textures loaded {loaded} after {t:.1} s"));
-    }
-}
-
-/// Hash of the pixels of each image with an 8-bit counterpart.
-fn texture_hashes(assets: &AssetServer, images: &Assets<Image>) -> std::collections::HashMap<AssetId<Image>, u64> {
-    use std::hash::{Hash, Hasher};
-    images
-        .iter()
-        .filter(|(id, _)| assets.get_path(*id).is_some_and(|p| crate::graphics::eight_bit_path(&p.path().to_string_lossy()).is_some()))
-        .map(|(id, image)| {
-            let mut h = std::hash::DefaultHasher::new();
-            image.data.hash(&mut h);
-            (id, h.finish())
-        })
-        .collect()
-}
-
-fn eight_bit(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut scenario: ResMut<Scenario>,
-    assets: Res<AssetServer>,
-    images: Res<Assets<Image>>,
-    mut graphics: ResMut<crate::graphics::Graphics>,
-    swap: Res<crate::graphics::Swap>,
-    mut step: Local<(u32, f32, std::collections::HashMap<AssetId<Image>, u64>)>,
-) {
-    let (step, since, before) = &mut *step;
-    let clock = scenario.clock(&time);
-    if clock > 60.0 {
-        return scenario.finish(&time, false, format!("stuck at step {step}, swapped/pending {:?}", swap.counts()));
-    }
-    let changed = |before: &std::collections::HashMap<AssetId<Image>, u64>| {
-        let now = texture_hashes(&assets, &images);
-        before.iter().filter(|(id, h)| now.get(*id).is_some_and(|n| n != *h)).count()
-    };
-    match *step {
-        // the textures around the player loaded: hash them, normal screenshot
-        0 if clock > 3.0 && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png")) => {
-            *before = texture_hashes(&assets, &images);
-            scenario.log(&format!("{} textures loaded", before.len()));
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-8bit-normal.png"));
-            (*step, *since) = (1, clock);
-        }
-        1 if clock > *since + 0.5 => {
-            graphics.eight_bit = true;
-            *step = 2;
-        }
-        2 | 4 if swap.counts().1 == 0 && swap.counts().0 > 0 => {
-            let (n, total) = (changed(before), before.len());
-            scenario.log(&format!("8-bit: {n}/{total} textures changed, {} swapped", swap.counts().0));
-            if total < 20 || n * 100 < total * 95 {
-                return scenario.finish(&time, false, format!("8-bit: only {n}/{total} textures changed"));
-            }
-            if *step == 4 {
-                *step = 5;
-                return scenario.finish(&time, true, format!("8-bit: {n}/{total} textures changed; back to normal restored them all"));
-            }
-            graphics.eight_bit = false;
-            *step = 3;
-        }
-        3 if swap.counts() == (0, 0) => {
-            let n = changed(before);
-            scenario.log(&format!("normal again: {n} textures differ from before"));
-            if n > 0 {
-                return scenario.finish(&time, false, format!("back to normal: {n} textures not restored"));
-            }
-            graphics.eight_bit = true;
-            *step = 4;
-        }
-        _ => {}
     }
 }
 

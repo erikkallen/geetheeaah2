@@ -5,7 +5,7 @@
 //!
 //! - Windows: an emissive mask over the tile atlas, made from the level's atlas when it loads (the
 //!   pixels in the window-glass and neon colours), so the map's material and the see-through
-//!   building's light them without a second set of tiles. The 8-bit look keeps the same window places, so the mask fits it too.
+//!   building's light them without a second set of tiles.
 //! - Street lights: a real light under each lamp head, shining down on the road and whatever
 //!   passes under it (no shadows, short range: cheap), and a soft glow on the head itself.
 //!
@@ -344,7 +344,7 @@ fn mask_pixels(rgba: &[u8], width: usize) -> Vec<u8> {
     out
 }
 
-/// Makes the mask once the level's atlas has loaded (its original pixels: the 8-bit swap comes later).
+/// Makes the mask once the level's atlas has loaded.
 fn window_mask(
     assets: Res<AssetServer>,
     level: Res<Level>,

@@ -1,6 +1,6 @@
 """New York in the 80s, level 2 of the game: its atlas (assets/tiles_newyork.png) and map (assets/newyork.ron).
 
-    python3 tools/newyork.py [preview.png]      (after tools/gen_textures.py; then tools/pixelate.py for the 8-bit atlas)
+    python3 tools/newyork.py [preview.png]      (after tools/gen_textures.py)
 
 Coordinates of its own, the middle near (24, 24). Manhattan is a grid of avenues (x) and streets (z), from
 north to south: Harlem, then brownstones, the park and the tenements under the elevated railway side by side,

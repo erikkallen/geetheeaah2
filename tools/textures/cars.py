@@ -3,7 +3,7 @@ from _base import *  # noqa: F401,F403
 
 
 # --- cars (32x64, facing up): boxy 80s saloons. The body is 24 px wide on x 4..27, so its edges,
-# windows and stripes fall on the 4 px grid of the 8-bit look ---
+# windows and stripes fall on the 4 px grid ---
 def car(name, body, roof, stripe):
     img, d = canvas(32, 64)
     dark, light = (tuple(min(255, int(c * f)) for c in body) for f in (0.62, 1.18))

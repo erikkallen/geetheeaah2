@@ -13,7 +13,7 @@ def pane(d, x, y, w, h, frame=WHITE, bars=True):
 
 
 def bricks(d, mortar):
-    """Bricks of 32x16 with 4 px joints, which the 8-bit look keeps as one pixel."""
+    """Bricks of 32x16 with 4 px joints."""
     for row, y in enumerate(range(0, T, 16)):
         d.rectangle([0, y, T - 1, y + 3], fill=mortar)
         for x in range((row % 2) * 16, T, 32):

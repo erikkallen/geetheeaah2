@@ -26,7 +26,7 @@ New York is a second level: its own full map, art, people and story, not a corne
 |---|---|---|
 | name | `city` | `newyork` |
 | `map` | `assets/map.ron` | `assets/newyork.ron` |
-| `atlas` | `tiles.png` | `tiles_newyork.png` (and `tiles_newyork_8bit.png`), 16 x 16 tiles like the city's |
+| `atlas` | `tiles.png` | `tiles_newyork.png`, 16 x 16 tiles like the city's |
 | `missions` | `assets/missions` | `assets/missions/newyork` |
 | `phones`, `callers` | in `missions.json` | the same sections in `assets/defs/newyork_missions.json` |
 | `traffic` | the mix in `traffic.json` | a mix of `ny_*` cars |

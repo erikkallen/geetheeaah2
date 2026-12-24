@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(play(&give, &mut run, &Seen { person_lost: true, ..default() }, 1), Progress::Done(Reply::Aboard(None)));
     }
 
-    /// The callers' colours come from the game's palette, so the 8-bit look keeps them, and can be
+    /// The callers' colours come from the game's palette, and can be
     /// told apart: from each other and from the green arrow of side jobs.
     fn callers_have_colours_of_their_own() {
         let palette = std::fs::read_to_string("tools/textures/_palette.py").unwrap();

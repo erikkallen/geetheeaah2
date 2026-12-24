@@ -1,5 +1,5 @@
 //! 3D shapes for vehicles, people and map objects: a low-poly body with its own sprite laid over it from
-//! above, so every colour, wreck and the 8-bit look fit without textures of their own. A
+//! above, so every colour, and wreck fits without textures of their own. A
 //! vehicle def names its shape (`"shape": "saloon"`); without one it is a flat sprite. The
 //! numbers follow where tools/textures/*.py draws the parts.
 //!
@@ -311,7 +311,6 @@ pub fn swimmer(i: usize, half: f32) -> Mesh {
     let v = Vec2::new;
     let mut f = Faces::new([32.0 * PX; 2], PERSON_LIFT);
     f.sheet = v(128.0, 32.0);
-    // places that are solid in the 8-bit sheet too
     let (shoe, sleeve, skin) = (Some(v(32.0 + 19.0, 23.0)), Some(v(10.0, 17.0)), Some(v(16.0 - half, 11.0)));
     f.block([17.0 - half, 15.0 + half], [13.0, 26.0], [-3.0, 3.0], sleeve);
     for (k, sgn) in [(i, -1.0), (i + 2, 1.0)] {
@@ -321,7 +320,7 @@ pub fn swimmer(i: usize, half: f32) -> Mesh {
         let (shoulder, hand) = (at(half - 1.0, 2.5, 14.5), at(half - 1.0 + out, h, y));
         let wrist = shoulder.lerp(hand, 0.65);
         f.limb(shoulder, wrist, 1.8, sleeve);
-        // the 8-bit sheet has no hands for every body: a sleeve all the way inside the skin
+        // not every body has hands in the sheet: a sleeve all the way inside the skin
         f.limb(wrist, hand, 1.4, sleeve);
         f.limb(wrist, hand, 1.7, skin);
         // legs kicking, the foot up breaks the surface

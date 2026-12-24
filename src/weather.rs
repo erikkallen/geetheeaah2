@@ -16,7 +16,6 @@ use crate::AppState;
 use crate::common::{Car, Driving, InPlay, Player, Rng, focus};
 use crate::daynight::{TimeOfDay, light_at};
 use crate::editor::{MapMaterial, MapRes, MeshView};
-use crate::graphics::Graphics;
 use crate::levels::Level;
 use crate::map::{Block, CORNER_POS, Dir, FULL, Map, NE, NW, SE, SW, Surface, TOP, chunk_cells, chunk_of, chunks_touched};
 use crate::schedule::Stage;
@@ -293,8 +292,6 @@ struct Drawn {
 /// far under the player's feet it starts.
 const BOX: Vec3 = Vec3::new(26.0, 6.5, 16.0);
 const UNDER: f32 = 0.5;
-/// One pixel of the 8-bit look (cells).
-const PIXEL: f32 = 1.0 / 32.0;
 /// A streak: how long it shows (seconds of falling), its width as if down on the ground.
 const STREAK: f32 = 0.035;
 const STREAK_WIDTH: f32 = 0.014;
@@ -317,15 +314,11 @@ impl Quads {
         self.colour.extend([colour; 4]);
     }
 
-    /// A square or, `round`, a hexagon lying flat.
-    fn dot(&mut self, at: Vec3, r: f32, round: bool, colour: [f32; 4]) {
+    /// A hexagon lying flat.
+    fn dot(&mut self, at: Vec3, r: f32, colour: [f32; 4]) {
         let p = |x: f32, z: f32| at + Vec3::new(x * r, 0.0, z * r);
-        if round {
-            self.add([p(-1.0, 0.0), p(1.0, 0.0), p(0.5, -0.87), p(-0.5, -0.87)], colour);
-            self.add([p(-0.5, 0.87), p(0.5, 0.87), p(1.0, 0.0), p(-1.0, 0.0)], colour);
-        } else {
-            self.add([p(-1.0, 1.0), p(1.0, 1.0), p(1.0, -1.0), p(-1.0, -1.0)], colour);
-        }
+        self.add([p(-1.0, 0.0), p(1.0, 0.0), p(0.5, -0.87), p(-0.5, -0.87)], colour);
+        self.add([p(-0.5, 0.87), p(0.5, 0.87), p(1.0, 0.0), p(-1.0, 0.0)], colour);
     }
 
     fn mesh(self) -> Mesh {
@@ -372,7 +365,6 @@ fn fall(
     map: Res<MapRes>,
     view: Res<MeshView>,
     tod: Option<Res<TimeOfDay>>,
-    graphics: Option<Res<Graphics>>,
     cam: Option<Single<(&Transform, &Projection), With<Camera3d>>>,
     who: (Single<&Player>, Res<Driving>, Query<&Car>),
     mut drawn: ResMut<Drawn>,
@@ -427,7 +419,6 @@ fn fall(
     let corner = Vec3::new(eye.x, feet + BOX.y / 2.0, eye.z) - BOX / 2.0;
     let night = tod.map_or(0.0, |t| light_at(t.hours).night);
     let light = (1.0 - 0.6 * night + effects.flash).min(1.2);
-    let square = graphics.is_some_and(|g| g.eight_bit);
     let lit = |c: [f32; 3], a: f32| [c[0] * light, c[1] * light, c[2] * light, a];
 
     let mut q = Quads::default();
@@ -453,7 +444,7 @@ fn fall(
             // across the way it falls on the screen, as thin near the camera as down there
             let seen = |p: Vec3| (p - eye).xz() / (eye.y - p.y).max(0.1);
             let along = (seen(p) - seen(tail)).normalize_or(Vec2::X);
-            let across = Vec3::new(-along.y, 0.0, along.x) * if square { PIXEL * 0.75 } else { STREAK_WIDTH } / 2.0 * (eye.y - p.y) / (eye.y - feet);
+            let across = Vec3::new(-along.y, 0.0, along.x) * STREAK_WIDTH / 2.0 * (eye.y - p.y) / (eye.y - feet);
             q.add([p - across, p + across, tail + across, tail - across], lit([0.62, 0.72, 0.82], 0.38));
         } else {
             let sway = now * (0.8 + own) + own * 40.0;
@@ -461,8 +452,7 @@ fn fall(
             if under(p) {
                 continue;
             }
-            let r = if square { PIXEL / 2.0 * if own > 0.7 { 2.0 } else { 1.0 } } else { 0.011 + 0.014 * own };
-            q.dot(p, r, !square, lit([0.95, 0.96, 1.0], 0.9));
+            q.dot(p, 0.011 + 0.014 * own, lit([0.95, 0.96, 1.0], 0.9));
         }
     }
 
@@ -485,18 +475,12 @@ fn fall(
     for &(at, age) in &air.splashes {
         let k = age / SPLASH_TIME;
         let (r, colour) = (SPLASH_SIZE * (0.25 + 0.75 * k), lit([0.75, 0.84, 0.92], 0.6 * (1.0 - k)));
-        if square {
-            for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                q.dot(at + Vec3::new(x, 0.0, z) * r, PIXEL / 2.0, false, colour);
-            }
-        } else {
-            let rim = |i: usize, r: f32| {
-                let (s, c) = (i as f32 / 8.0 * std::f32::consts::TAU).sin_cos();
-                at + Vec3::new(c, 0.0, s) * r
-            };
-            for i in 0..8 {
-                q.add([rim(i, r), rim(i + 1, r), rim(i + 1, r - 0.012), rim(i, r - 0.012)], colour);
-            }
+        let rim = |i: usize, r: f32| {
+            let (s, c) = (i as f32 / 8.0 * std::f32::consts::TAU).sin_cos();
+            at + Vec3::new(c, 0.0, s) * r
+        };
+        for i in 0..8 {
+            q.add([rim(i, r), rim(i + 1, r), rim(i + 1, r - 0.012), rim(i, r - 0.012)], colour);
         }
     }
     let _ = meshes.insert(&*mesh, q.mesh());

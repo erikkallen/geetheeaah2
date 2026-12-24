@@ -28,16 +28,14 @@ fn health_stars_ammo_and_wasted() {
     let held = game.all::<HudSlot>().into_iter().find(|&s| game.get::<HudInHand>(s).0).expect("a slot in hand");
     let ammo = game.get::<Children>(held).iter().find(|&c| game.has::<HudSlotAmmo>(c)).expect("an ammo count");
     assert_eq!(game.get::<Text>(ammo).0, "12");
-    // the weapon bar shows the pistol's icon, and every weapon's exists in both looks
+    // the weapon bar shows the pistol's icon, and every weapon's exists
     let icon = game.get::<Children>(held).iter().find(|&c| game.has::<HudSlotIcon>(c)).expect("an icon");
     let shown = game.res::<AssetServer>().get_path(&game.get::<ImageNode>(icon).image).map(|p| p.to_string());
     assert_eq!(shown, Some(icon_path("icon_pistol")));
     let weapons = &game.res::<crate::defs::Defs>().weapons;
     for icon in weapons.values().filter_map(|w| w.icon.as_deref()).chain(["icon_fist", "icon_ammo"]) {
         let path = icon_path(icon);
-        for file in [crate::graphics::eight_bit_path(&path).unwrap(), path] {
-            assert!(std::path::Path::new("assets").join(&file).exists(), "no {file}");
-        }
+        assert!(std::path::Path::new("assets").join(&path).exists(), "no {path}");
     }
 
     game.world().write_message(Damage { target: p, amount: 10_000.0, source: None });

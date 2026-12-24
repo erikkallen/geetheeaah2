@@ -22,7 +22,6 @@ mod explosives;
 mod ferry;
 mod garage;
 mod grid;
-mod graphics;
 mod guards;
 mod guidance;
 mod hints;
@@ -119,7 +118,6 @@ fn main() -> AppExit {
         // set in Startup, so it's entered right after: play needs the map that Startup loads
         .add_systems(Startup, move |mut next: ResMut<NextState<AppState>>| next.set(start))
         .add_plugins((levels::LevelsPlugin(level), schedule::CorePlugin, editor::EditorPlugin))
-        .add_plugins(graphics::GraphicsPlugin)
         // gameplay features, one plugin each
         .add_plugins((
             player::PlayerPlugin,

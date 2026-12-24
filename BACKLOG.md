@@ -22,6 +22,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## Done
 
 - `feat/throw-further`: F shoots and punches (Left Ctrl still does too); grenades and petrol bombs go when you let go, 1.2 to 4 cells far by how long you held (`throw_range` in `src/weapons.rs`), a ring on the ground shows where (`aim` in `src/explosives.rs`).
+- The 8-bit look (F8) is removed: the switch, `tools/pixelate.py`, `assets/textures_8bit/` and the `8bit` scenario. Older entries below still mention it.
 - `feat/level-hud`: a HUD style per level (`src/style.rs`): neon in the city, a taxi meter in New York, also for dialogs, hints, shops, garages and menus; a speedometer.
 - `feat/car-knocks`: cars nudge people aside, knock them over or kill them by how fast they come (`src/bumps.rs`, the speeds at its top), the player too (`Fallen`; no damage); driving into a police car is a crime of at most one star; traffic honks when held up (`CarAi::honks`).
 - `feat/red-lights-and-sounds`: traffic stops for red lights (`Signals` in `src/newyork.rs`, `next_light` in `traffic.rs`; `CarAi::rush` drives on; `cargo test lights_dont_jam -- --ignored --nocapture` measures the jams), and all sounds made anew with several takes each (`tools/gen_sounds.py`, songs in `tools/radio.py`; loudness per sound in one table, `SOUNDS`). Not listened to by the agent.

@@ -918,7 +918,6 @@ fn ui(
     mut map: ResMut<MapRes>,
     mut next: ResMut<NextState<AppState>>,
     defs: Res<crate::defs::Defs>,
-    mut graphics: ResMut<crate::graphics::Graphics>,
     (mut tod, mut clock): (ResMut<TimeOfDay>, ResMut<EditorClock>),
     images: Res<Assets<Image>>,
     (mut commands, levels, level, mut edited): (Commands, Res<Levels>, Res<Level>, ResMut<Edited>),
@@ -971,7 +970,6 @@ fn ui(
             ui.add(egui::DragValue::new(&mut ed.level));
             ui.checkbox(&mut ed.hide_above, "hide above");
             ui.checkbox(&mut ed.textures, "textures (X)");
-            ui.checkbox(&mut graphics.eight_bit, "8-bit (F8)");
         });
         ui.horizontal(|ui| {
             ui.label("Time:");

@@ -1,7 +1,7 @@
 """The game's colours: 80s Miami. One palette for both looks.
 
 Draw new textures with these names. grade() (run over every texture by ../gen_textures.py) pulls
-whatever else a group draws towards them, and the 8-bit set (../pixelate.py) uses exactly these.
+whatever else a group draws towards them.
 """
 import numpy as np
 

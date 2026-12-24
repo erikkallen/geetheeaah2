@@ -6,8 +6,7 @@
 //! The look (`PlayerLook`) is applied by tinting: textures/player_parts_<body>.png
 //! (tools/textures/character.py) holds the walk cycle once per part, in grey; `compose`
 //! multiplies each part by its colour and lays them over each other into `PlayerSprite::sheet`,
-//! the texture of the player's material. The 8-bit look (graphics.rs) swaps the parts' pixels,
-//! which composes the sheet again.
+//! the texture of the player's material.
 //!
 //! The look is kept between runs in `$XDG_DATA_HOME/geetheeaah2/player.json` (next to the seen
 //! hints; not in scenarios and tests).
@@ -159,8 +158,7 @@ impl PlayerLook {
 }
 
 /// RGBA8 pixels of a sheet: the rows of `parts` (RGBA8, one equal-height row per tint) each
-/// multiplied by its tint (by brightness, so a grey that the 8-bit palette turned a little blue
-/// still gives the tint) and laid over each other in order.
+/// multiplied by its tint (by brightness) and laid over each other in order.
 pub fn compose(parts: &[u8], tints: &[Option<Rgb>]) -> Vec<u8> {
     let row = parts.len() / tints.len();
     let mut out = vec![0u8; row];

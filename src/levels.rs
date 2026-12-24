@@ -31,7 +31,7 @@ pub struct Level {
     /// As the ferry calls it.
     pub title: String,
     pub map: String,
-    /// The tiles, in assets/; the 8-bit ones are in `<name>_8bit.png`.
+    /// The tiles, in assets/.
     pub atlas: String,
     /// The directory of its story; empty: none. The side jobs (taxi, ambulance) are everywhere the city's.
     pub missions: String,

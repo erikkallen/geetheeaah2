@@ -9,7 +9,7 @@ for _ in range(400):  # blades
     x, y = random.randrange(T), random.randrange(T)
     px[x, y] = px[x, (y + 1) % T] = (40, 136, 90, 255)
 tuft = random.Random(80)
-for _ in range(26):  # tufts of 4 px, for the 8-bit look
+for _ in range(26):  # tufts of 4 px
     x, y = tuft.randrange(1, 31) * 4, tuft.randrange(1, 31) * 4
     for dx, dy in ((0, 0), (4, -4), (-4, -4))[: tuft.randint(1, 3)]:
         ImageDraw.Draw(grass).rectangle([x + dx, y + dy, x + dx + 3, y + dy + 3], fill=GRASS if dx else LEAF)
