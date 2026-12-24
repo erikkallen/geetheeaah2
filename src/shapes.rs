@@ -366,6 +366,15 @@ pub fn object(sprite: &str, size: [f32; 2], lift: f32) -> Mesh {
             f.block([0.0, 64.0], [6.0, 26.0], [3.0, 20.0], None);
             f.block([28.0, 36.0], [12.0, 20.0], [20.0, 24.0], None); // the lamp
         }
+        "money_bag" => {
+            image(64.0, 64.0);
+            f.disc(v(32.0, 32.0), v(27.0, 27.0), [0.0, 13.0], 0.6, 10);
+        }
+        "bank_sign" => {
+            image(128.0, 128.0);
+            f.block([60.0, 68.0], [60.0, 68.0], [0.0, top - 2.0], None); // the post
+            f.layers(top - 2.0, top + 2.0, 4);
+        }
         "fence" => {
             image(128.0, 16.0);
             f.layers(0.5, 14.0, 8);

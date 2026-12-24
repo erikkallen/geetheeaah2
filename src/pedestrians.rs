@@ -96,7 +96,7 @@ pub const PEDESTRIAN_SPRITES: [&str; 9] =
     ["person_1", "person_2", "person_3", "person_4", "person_5", "person_6", "person_7", "person_8", "person_9"];
 
 /// People of the missions, never in the random crowd; their looks come after those.
-const CAST: [&str; 3] = ["candy", "guard", "mobster"];
+const CAST: [&str; 4] = ["candy", "guard", "mobster", "robber"];
 
 fn look_names() -> impl Iterator<Item = &'static str> {
     PEDESTRIAN_SPRITES.into_iter().chain(CAST)
@@ -106,7 +106,8 @@ fn look_names() -> impl Iterator<Item = &'static str> {
 pub fn set_look(commands: &mut Commands, e: Entity, look: usize) {
     commands.queue(move |world: &mut World| {
         let material = world.resource::<Looks>().walk[look].clone();
-        world.get_mut::<Pedestrian>(e).unwrap().look = look;
+        let Some(mut p) = world.get_mut::<Pedestrian>(e) else { return }; // gone meanwhile
+        p.look = look;
         world.entity_mut(e).insert(MeshMaterial3d(material));
     });
 }

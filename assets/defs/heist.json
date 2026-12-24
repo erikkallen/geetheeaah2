@@ -1,0 +1,6 @@
+{
+  "objects": {
+    "money_bag": { "sprite": "money_bag", "size": 0.17, "radius": 0.05 },
+    "bank_sign": { "sprite": "bank_sign", "size": 0.8, "lift": 0.32, "radius": 0.03, "trunk": 0.02 }
+  }
+}
