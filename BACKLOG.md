@@ -24,13 +24,13 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/map-screen`: the map screen (an agent).
 - `feat/gangster-cars`: a gangster car per city, and loud radios heard from outside some cars (an agent).
 
 ## Done
 
 - `feat/moving-water`: waves roll over all water and the open sea, foam laps at the shore, a look per city (`water` in levels.json, `tools/textures/waves.py`, `waves` in `src/water.rs`).
 - `feat/shader-flames`: fire is a shader (`assets/shaders/flames.wesl`, `src/flames.rs`): flames that lick, break off and cool, along a whole burning car or over petrol, lighting up what is around them.
+- `feat/map-screen`: Tab opens a full-screen map of the level you're in and pauses play: streets, shops, garages, churches, hospital, police station, ringing phones, the mission target and you. A minimap in the corner can follow later.
 - `feat/police-blind-spot`: cops and patrol cars don't see the quarter behind them (`witnessed` in `src/police.rs`), except right up close, shots, alarms and being rammed; rain and snow shorten how far they see (`sight` in `assets/defs/weather.json`).
 - `feat/throw-further`: F shoots and punches (Left Ctrl still does too); grenades and petrol bombs go when you let go, 1.2 to 4 cells far by how long you held (`throw_range` in `src/weapons.rs`), a ring on the ground shows where (`aim` in `src/explosives.rs`).
 - The 8-bit look (F8) is removed: the switch, `tools/pixelate.py`, `assets/textures_8bit/` and the `8bit` scenario. Older entries below still mention it.

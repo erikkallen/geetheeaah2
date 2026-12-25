@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The mat's sprite.
-const MAT: &str = "church";
+pub const MAT: &str = "church";
 /// Stand this close to its middle, on its level.
 const REACH: f32 = 0.35;
 const LEVEL_REACH: f32 = 0.6;

@@ -145,6 +145,7 @@ pub fn placeholders(fee: Option<u32>) -> Vec<(&'static str, String)> {
         ("menu_ok", key_name(ok)),
         ("menu_back", key_name(back)),
         ("close", key_name(CLOSE_KEY)),
+        ("map", key_name(crate::map_screen::MAP_KEY)),
         ("time", key_name(crate::daynight::TIME_KEY)),
         ("horn", key_name(crate::audio::HORN_KEY)),
         ("mute", key_name(crate::audio::MUTE_KEY)),
@@ -178,6 +179,7 @@ fn start(settings: Res<HintSettings>, mut hints: ResMut<Hints>) {
     hints.showing = None;
     if settings.enabled {
         hints.first("start");
+        hints.first("map");
     }
 }
 

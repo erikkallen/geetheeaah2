@@ -129,12 +129,18 @@ fn menu_keys(
             picked.write(Item::Continue);
         }
         // Escape stays held: forgotten, its key repeat would count as pressing it again
-        keys.clear_just_pressed(KeyCode::Escape);
-        let rest: Vec<KeyCode> = keys.get_pressed().copied().filter(|k| !matches!(k, KeyCode::Escape | KeyCode::F5)).collect();
-        rest.into_iter().for_each(|k| keys.reset(k));
-        mouse.reset_all();
-        *scroll = default();
+        swallow(&mut keys, &mut mouse, &mut scroll, &[KeyCode::Escape]);
     }
+}
+
+/// Hides the keys and the mouse from the game this frame, but for F5. The `own` keys are only no
+/// longer just pressed: they stay held.
+pub fn swallow(keys: &mut ButtonInput<KeyCode>, mouse: &mut ButtonInput<MouseButton>, scroll: &mut AccumulatedMouseScroll, own: &[KeyCode]) {
+    own.iter().for_each(|&k| _ = keys.clear_just_pressed(k));
+    let rest: Vec<KeyCode> = keys.get_pressed().copied().filter(|k| *k != KeyCode::F5 && !own.contains(k)).collect();
+    rest.into_iter().for_each(|k| keys.reset(k));
+    mouse.reset_all();
+    *scroll = default();
 }
 
 fn act(

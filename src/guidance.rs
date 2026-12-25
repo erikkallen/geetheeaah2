@@ -85,7 +85,7 @@ impl Plugin for GuidancePlugin {
 
 /// A white arrow pointing up, tinted by the node's colour, with a dark edge that shows it on any
 /// ground.
-fn arrow_image() -> Image {
+pub fn arrow_image() -> Image {
     let n = 32u32;
     let mut px = vec![0u8; (n * n * 4) as usize];
     for y in 0..n {

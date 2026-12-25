@@ -24,6 +24,7 @@ mod hits;
 mod hud;
 mod lola;
 mod map_data;
+mod map_screen;
 mod menu;
 mod newyork_map;
 mod newyork_missions;

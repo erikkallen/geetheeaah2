@@ -5,6 +5,11 @@
       "text": "Walk with {walk} or the arrows, hold {run} to run, {jump} jumps. Walk up to a car and press {enter} to get in. {mute} turns the sound off and on, {volume} sets its volume.",
       "keys": "{walk} walk   {run} run   {jump} jump   {enter} get in   {mute} sound"
     },
+    "map": {
+      "title": "The map",
+      "text": "{map} opens a map of the whole city: shops, garages, churches where you can save, ringing phones and where your mission takes you. The game waits meanwhile.",
+      "keys": "{map} map"
+    },
     "car": {
       "title": "Driving",
       "text": "{forward} drives, {back} brakes and reverses, hold {handbrake} for the handbrake. Let go of the steering and the car eases back to the road's direction. {horn} sounds the horn, {enter} gets out.",

@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 19] = [
+const SCENARIOS: [&str; 20] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -78,6 +78,10 @@ const SCENARIOS: [&str; 19] = [
     // the ferry to New York: at the city's pier (target/scenario-newyork-pier.png), the dark between
     // the levels (-crossing.png), and ashore there (screenshot)
     "newyork",
+    // the map screen: the city's with its phones ringing and with a mission on
+    // (target/scenario-map-city-phones.png, -mission.png), New York's the same (-newyork-phones.png
+    // and the screenshot)
+    "map",
     // rain and snow where the player starts (`--level newyork --play` for there), by day and by night
     // (target/scenario-weather-<rain|snow>-<day|night>.png)
     "weather",
@@ -185,6 +189,7 @@ impl Plugin for ScenarioPlugin {
                     (cars_3d, cars_3d_ny).chain().run_if(is("cars-3d")),
                     newyork.run_if(is("newyork")),
                     weather.run_if(is("weather")),
+                    map_screen.run_if(is("map")),
                     wrap_up,
                 )
                     .chain()
@@ -300,6 +305,85 @@ fn newyork(
     if real.elapsed_secs() > 90.0 {
         let message = format!("stuck at step {now} in {}", level.title);
         scenario.finish(&time, false, message);
+    }
+}
+
+/// The map in the city and then in New York, each with its phones ringing and with a mission on.
+#[allow(clippy::too_many_arguments)]
+fn map_screen(
+    mut commands: Commands,
+    (real, time): (Res<Time<Real>>, Res<Time>),
+    (assets, level, levels): (Res<AssetServer>, Res<crate::levels::Level>, Res<crate::levels::Levels>),
+    mut edited: ResMut<crate::levels::Edited>,
+    mut scenario: ResMut<Scenario>,
+    (mut missions, guidance): (ResMut<crate::missions::Missions>, Res<crate::missions::Guidance>),
+    mut dialog: ResMut<crate::dialog::Dialog>,
+    screen: Query<(), With<crate::map_screen::MapScreen>>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+    mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    mut next: ResMut<NextState<AppState>>,
+    mut test: Local<(u32, u32)>,
+) {
+    use crate::levels::GoTo;
+    use bevy::input::keyboard::Key;
+    if scenario.result.is_some() {
+        return;
+    }
+    let (step, frames) = &mut *test;
+    *frames += 1;
+    if real.elapsed_secs() > 60.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step} in {}", level.title));
+    }
+    let new_york = level.name != crate::levels::CITY;
+    let loaded = ["textures/church.png", "textures/shop_guns.png", "textures/phone_booth.png", &level.atlas].into_iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(p.to_string())));
+    let open = !screen.is_empty();
+    let mut tab = || type_key(&mut keys, *window, crate::map_screen::MAP_KEY, Key::Tab);
+    let mut shot = |name: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-map-{}-{name}.png", level.name)));
+    };
+    // the first call's chain, and in New York the others call after that one
+    let chain = missions.chains.iter().position(|c| c.name == if new_york { "moe" } else { "jake" }).unwrap();
+    let done = match *step {
+        0 | 5 if loaded && *frames > 30 => {
+            missions.done[chain] = 1;
+            true
+        }
+        1 | 6 if *frames > 3 => {
+            tab();
+            true
+        }
+        2 | 7 if open && guidance.calls.len() > 2 && *frames > 10 => {
+            shot("phones");
+            tab();
+            let script = missions.chains[chain].missions[1].clone();
+            missions.run = Some(crate::missions::Run::new(&script, Some(chain)));
+            true
+        }
+        3 | 8 if !open && dialog.is_open() => {
+            dialog.close();
+            false
+        }
+        3 | 8 if !open && guidance.target.is_some() => {
+            tab();
+            true
+        }
+        4 if open && *frames > 10 => {
+            shot("mission");
+            match GoTo::new(levels.get("newyork"), &mut edited) {
+                Ok(go) => commands.insert_resource(go),
+                Err(e) => return scenario.finish(&time, false, e),
+            }
+            next.set(AppState::Play);
+            true
+        }
+        9 if open && *frames > 10 => {
+            scenario.finish(&time, new_york, "both maps, with phones ringing and with a mission on".into());
+            true
+        }
+        _ => false,
+    };
+    if done {
+        (*step, *frames) = (*step + 1, 0);
     }
 }
 

@@ -51,6 +51,8 @@ fn a_first_time_shows_its_hint_once() {
     game.frame();
     assert_eq!(showing(&game), Some("start"), "one at a time: the car hint waits");
     game.tap(CLOSE_KEY);
+    assert_eq!(showing(&game), Some("map"));
+    game.tap(CLOSE_KEY);
     assert_eq!(showing(&game), Some("car"));
     assert!(on_screen(&mut game, "[H] close"));
     game.tap(CLOSE_KEY);
@@ -62,14 +64,14 @@ fn a_first_time_shows_its_hint_once() {
     game.frames(2);
     assert!(showing(&game).is_none() && game.res::<Hints>().queue.is_empty());
     let saved: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(saved, ["car", "start"]);
+    assert_eq!(saved, ["car", "map", "start"]);
     let _ = std::fs::remove_file(&file);
 }
 
 #[test]
 fn the_seen_list_on_disk_suppresses_hints() {
     let file = temp_file("suppress");
-    std::fs::write(&file, r#"["start", "car"]"#).unwrap();
+    std::fs::write(&file, r#"["start", "map", "car"]"#).unwrap();
     let mut game = game_with_hints(&file);
     let car = game.car("car_red", Vec3::new(2.0, 1.0, 2.0), 0.0, true);
     game.drive(Some(car));
