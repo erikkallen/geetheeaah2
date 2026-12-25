@@ -1,8 +1,8 @@
 //! The map screen: Tab in play shows the whole level from above, pausing play; Tab or Escape goes
 //! back. The picture is drawn afresh from the loaded map (`draw`) every time it opens, so it's
 //! right for any level and for edited maps: each cell in the average colour of its top tile, roads
-//! in one colour of their own, also where they run under something. On it: the shops, churches and
-//! garages, the ringing phones with whose they are, the mission's target, and you (`marks`), each
+//! in one colour of their own, also where they run under something. On it: the shops, churches,
+//! garages, street races and rampages, the ringing phones with whose they are, the mission's target, and you (`marks`), each
 //! with its own shape, and a legend of what's there beside it.
 //!
 //! Like the pause menu (menu.rs) it is no state: it stops virtual time and takes the keys before the
@@ -24,6 +24,7 @@ use crate::menu::swallow;
 use crate::missions::{Callers, Guidance, Missions};
 use crate::schedule::Stage;
 use crate::shops::{ShopDefs, ShopMenu};
+use crate::street_jobs::StreetJobs;
 use crate::style::{self, Kit, Look};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -218,7 +219,7 @@ struct Mark {
 }
 
 /// Everything marked on the map, what matters most last: that's drawn over the rest.
-fn marks(map: &Map, homes: &[Home], shops: &ShopDefs, guidance: &Guidance, missions: &Missions, callers: &Callers, (at, heading): (Vec3, f32)) -> Vec<Mark> {
+fn marks(map: &Map, homes: &[Home], shops: &ShopDefs, guidance: &Guidance, missions: &Missions, callers: &Callers, signs: &[(&str, &str, Vec3)], (at, heading): (Vec3, f32)) -> Vec<Mark> {
     let mark = |icon, at, name: &str| Mark { icon, at, name: name.into(), label: String::new() };
     let mut all = Vec::new();
     let title = |sprite: &str| if sprite == crate::save::MAT { Some("CHURCH") } else { shops.0.values().find(|s| s.sprite == sprite).map(|s| s.title.as_str()) };
@@ -241,6 +242,7 @@ fn marks(map: &Map, homes: &[Home], shops: &ShopDefs, guidance: &Guidance, missi
         }
     }
     all.extend(garages.into_iter().map(|p| mark(Icon::Garage, p, "Garage")));
+    all.extend(signs.iter().map(|&(sprite, name, at)| mark(Icon::Sign(sprite.into()), at, name)));
     let caller = |chain: usize| callers.get(&missions.chains[chain].name);
     for c in &guidance.calls {
         let (name, colour) = caller(c.chain);
@@ -295,14 +297,15 @@ fn fill(
     (guidance, missions, callers): (Res<Guidance>, Res<Missions>, Res<Callers>),
     (assets, mut images): (Res<AssetServer>, ResMut<Assets<Image>>),
     look: Look,
-    driving: Res<Driving>,
+    (driving, jobs): (Res<Driving>, Option<Res<StreetJobs>>),
     player: Single<&Player>,
     cars: Query<&Car>,
 ) {
     let Ok(screen) = screen.single() else { return };
     let kit = look.kit();
     let me = driving.0.and_then(|e| cars.get(e).ok()).map_or((player.pos, player.heading), |c| (c.pos, c.heading));
-    let marks = marks(&map.map, homes.of(&level), &shops, &guidance, &missions, &callers, me);
+    let signs = jobs.map(|j| j.signs(&level.name)).unwrap_or_default();
+    let marks = marks(&map.map, homes.of(&level), &shops, &guidance, &missions, &callers, &signs, me);
 
     let area = Area::of(&map.map);
     let atlas = images.get(&assets.load::<Image>(&level.atlas)).and_then(|i| i.data.as_deref()).unwrap_or_default();
@@ -445,15 +448,16 @@ mod tests {
         let shops = ShopDefs::load(crate::shops::SHOPS_FILE).unwrap();
         let callers = Callers([("Jake".to_string(), [1, 2, 3])].into());
         let mut missions = Missions::new(vec![Chain { name: "jake".into(), missions: vec!["jake_1_intro".into()] }]);
-        let names = |g: &Guidance, m: &Missions| marks(&map, &[], &shops, g, m, &callers, (Vec3::ZERO, 1.0)).into_iter().map(|m| m.name).collect::<Vec<_>>();
-        let places = ["Church", "Clothes", "Gun shop", "Hospital", "Police", "Garage", "Garage"];
+        let signs = [("race_start", "Street race", Vec3::Y)];
+        let names = |g: &Guidance, m: &Missions| marks(&map, &[], &shops, g, m, &callers, &signs, (Vec3::ZERO, 1.0)).into_iter().map(|m| m.name).collect::<Vec<_>>();
+        let places = ["Church", "Clothes", "Gun shop", "Hospital", "Police", "Garage", "Garage", "Street race"];
         assert_eq!(names(&default(), &missions), [&places[..], &["You"]].concat(), "no trees, no phone that doesn't ring");
 
         let mut guidance = Guidance { calls: vec![Call { chain: 0, phone: 0, at: Vec3::X }], ..default() };
         assert_eq!(names(&guidance, &missions), [&places[..], &["Jake is calling", "You"]].concat());
         guidance = Guidance { target: Some(Vec3::Z), ..default() };
         missions.run = Some(Run::new("jake_1_intro", Some(0)));
-        let all = marks(&map, &[], &shops, &guidance, &missions, &callers, (Vec3::ZERO, 1.0));
+        let all = marks(&map, &[], &shops, &guidance, &missions, &callers, &signs, (Vec3::ZERO, 1.0));
         let target = Mark { icon: Icon::Target(Color::srgb_u8(1, 2, 3)), at: Vec3::Z, name: "Mission target".into(), label: String::new() };
         let you = Mark { icon: Icon::You(1.0), at: Vec3::ZERO, name: "You".into(), label: String::new() };
         assert_eq!(all[places.len()..], [target, you], "in the caller's colour; you on top");

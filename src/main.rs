@@ -43,6 +43,7 @@ mod pedestrians;
 mod pickups;
 mod player;
 mod police;
+mod races;
 mod roadblocks;
 mod save;
 mod scenario;
@@ -54,6 +55,7 @@ mod script;
 mod shops;
 mod sim_area;
 mod sprite;
+mod street_jobs;
 mod style;
 mod taxis;
 mod toast;
@@ -160,7 +162,8 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, flames::FlamesPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, packages::PackagesPlugin, jumps::JumpsPlugin, map_screen::MapScreenPlugin, style::StylePlugin, scenario::ScenarioPlugin));
+        .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, flames::FlamesPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, packages::PackagesPlugin, jumps::JumpsPlugin, map_screen::MapScreenPlugin, style::StylePlugin, scenario::ScenarioPlugin))
+        .add_plugins((races::RacesPlugin, street_jobs::StreetJobsPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

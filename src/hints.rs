@@ -148,6 +148,8 @@ pub fn placeholders(fee: Option<u32>) -> Vec<(&'static str, String)> {
         ("map", key_name(crate::map_screen::MAP_KEY)),
         ("time", key_name(crate::daynight::TIME_KEY)),
         ("horn", key_name(crate::audio::HORN_KEY)),
+        ("start_job", key_name(crate::street_jobs::START_KEY)),
+        ("give_up", key_name(crate::street_jobs::GIVE_UP_KEY)),
         ("mute", key_name(crate::audio::MUTE_KEY)),
         ("volume", crate::audio::VOLUME_KEYS.map(key_name).join("/")),
         ("fee", fee.map_or("a".into(), |f| format!("${f}"))),

@@ -32,6 +32,7 @@ mod newyork_missions;
 mod on_foot;
 mod pickups;
 mod sound;
+mod street_jobs;
 mod taxis;
 mod tracks;
 mod traffic;

@@ -33,6 +33,7 @@ pub const CALLS: &[&str] = &[
     "mark", "unmark", "rings_at", "wanted", "spawn_guard", "spawn_target", "flee_in", "give_gun",
     "walk_to", "position", "set_look", "crashes", "road_block", "spawn_object", "carry", "alarm",
     "rings_after", "drive_to", "remove",
+    "street_job", "line_up", "to_go", "pace", "lend_gun",
 ];
 
 const PRELUDE: &str = r#"

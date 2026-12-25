@@ -179,7 +179,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `wait_goto(pos, radius)` | the player (on foot or driving) is within `radius` (default 1) of `pos` | |
 | `wait_steal{ cars = { kind = value }, upgraded = v, per_upgrade = n }` | the player drives a car of one of those kinds (vehicle kinds from `assets/defs`), or any car with garage upgrades if `upgraded` is given (worth `upgraded` + `per_upgrade` per upgrade level). It becomes the **mission car**. | `car, worth` |
 | `wait_deliver(garage)` | the mission car stops in that garage (a position). Leave it out for a random garage a drive away: at least `FAR_GARAGE` (`src/kerbs.rs`, 24) road cells from the player, or the farthest one if none is. The garage takes the car and the player gets out. | `worth, crashes`: what the car was worth, and the crashes it has had (0 again after a repair) |
-| `wait_kill(kind, count)` | the **player** has killed `count` (default 1) of `kind`: `"cop"`, `"pedestrian"` or `"anyone"`. Kills by others don't count. | |
+| `wait_kill(kind, count)` | the **player** has killed `count` (default 1) of `kind`: `"cop"`, `"pedestrian"`, `"anyone"`, or `"car"` for a vehicle wrecked. Kills by others don't count, and with a gun from `lend_gun` neither do those made while driving. | how many: several can die in the same frame, so it can be more than `count` |
 | `wait_kill(person, escape)` | that one person (a handle) is dead, whoever or whatever did it, or got away: on the run (`spawn_target`) and further than `escape` cells from the player (default and at most 15) | `true`: dead, `false`: got away |
 | `wait_wanted(level)` | the wanted level is at most `level` (`wait_wanted(0)`: lose the police) | |
 | `wait_stop(pos, radius)` | the mission car has stopped within `radius` (default 1) of `pos` | |
@@ -228,12 +228,18 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `road_cells(from, to)` | how many road cells it is from the road nearest `from` to the one nearest `to` (within 4 cells), or nil. `to` can be a list of places: the length of a route past all of them, each time to the nearest one left. For timers, see [Timers](#timers). |
 | `spawn_car(sprite, pos, angle)` | a parked car (sprite from the vehicle defs, e.g. `"car_red"`), without an alarm; returns its handle |
 | `drive_to(car, pos)` | someone drives that car (from `spawn_car`) over the roads to the road nearest `pos`, by the rules of the traffic, and waits there. Follow it with `position(car)`. When the mission ends it becomes ordinary traffic. |
+| `drive_to(car, places, pace)` | a rival in a race: past each place of the list in turn without stopping, at `pace` (cells/s, at most its top speed), through red lights and past slower cars. Stuck for long where the player can't see it, it's put down further on (`src/races.rs`). |
+| `pace(car, speed)` | another pace for a car sent with `drive_to` |
+| `to_go(car)` | road cells left until it is where `drive_to` sent it (past every place), 0 once it was there, or nil: a wreck, gone, or no one drives it |
+| `line_up(pos, heading, seconds)` | puts the mission car at `pos` (in the left lane), clears the other cars off the road there, and holds it still for so many seconds, counted down big on the screen (`src/races.rs`) |
+| `street_job()` | the entry of the street race or rampage that was started, from `assets/defs/street_jobs.json` (`src/street_jobs.rs`), with the key to give up in `give_up` |
 | `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: as `set_look`, or nil for a random one. Returns its handle. |
 | `spawn_guard(pos, heading, boss)` | an armed guard (dark suit) at the free spot nearest `pos`. With a `boss` (a person's handle) they stay with them, else at that spot. The alarm goes when they see the player with a gun in hand, or very close, hear the player shoot or an explosion, or when one of them or the boss is hurt; it reaches everyone with the same boss and guards nearby. Then they shoot, and come after the player a little. Dead, they drop their gun. Returns their handle. They stop, and go once out of view, when the mission ends. See `src/guards.rs`. |
 | `alarm(guard)` | the alarm goes for that guard (and who is with them) now, wherever the player is |
 | `spawn_target(pos, heading, armed)` | someone to kill (white suit and hat), who stands there until the alarm goes: then they run from the player, or with `armed = true` they stay and shoot, and take more bullets. Returns their handle. |
 | `flee_in(target, car)` | when the alarm goes, that (unarmed) target runs to `car` (from `spawn_car`), whose driver takes them away over the roads. Arrow and mark go along. With the car on fire or its driver pulled out they get out and run; a car that blows up kills them; if they can't get to it they run off on foot. |
 | `give_gun(kind, ammo)` | gives the player a gun (`assets/defs/weapons.json`), or its ammo if they have it; `ammo` default: that of a pickup |
+| `lend_gun(kind, ammo)` | puts the player's own guns aside and gives them just this one. Once the mission is over, however it ended, their own are back as they were, with any others they found meanwhile. |
 | `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
 

@@ -12,11 +12,10 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## In progress
 
-- `feat/races-rampages`: street races and timed rampages (an agent).
-
 ## Done
 
 - `feat/stunt-jumps`: five ramps in each city that throw your car through the air; landing far enough pays, the first time the most (`src/jumps.rs`, `assets/defs/jumps.json`, `stunt_ramps` in `tools/mapkit.py`).
+- `feat/races-rampages`: street races (four per city, three rivals, prizes for the first three; `src/races.rs`, `race.luau`) and rampages (five per city, a lent gun, so many kills or wrecks in time; `rampage.luau`), each started at its sign on the street, also on the map (`src/street_jobs.rs`, `assets/defs/street_jobs.json`).
 - `feat/hidden-packages`: ten in each city, with a gun and money for the third, sixth and last; the found ones are saved, the map screen counts them (`src/packages.rs`, `assets/defs/packages.json`).
 - `feat/safehouses`: four front doors for sale in each city; save on the mat of one you own, and a car left in its bay is there again after loading or the ferry, repaired, with its upgrades (`src/homes.rs`, `assets/defs/homes.json`).
 - `feat/gangster-cars`: a gangster car per city (`car_lowrider`, `ny_brougham`; `assets/defs/gangster_cars.json`), and cars with a radio you hear from outside (`loud_radio` in a vehicle def is the chance, `LoudRadio` in `src/audio.rs`; the `radio_out` sounds). Not listened to by the agent: `radio_out`'s dB in `tools/gen_sounds.py` and `outside` in `tools/radio.py` are the knobs.

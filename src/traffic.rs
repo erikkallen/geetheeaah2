@@ -6,6 +6,9 @@
 //! something in its lane that doesn't move off (a wreck, a parked car, the player) by the
 //! other lane.
 //!
+//! A driver with a `pace` races (races.rs): faster, past the places of its `course`, through red
+//! lights, and past slower traffic as soon as the other lane is free.
+//!
 //! `keep_traffic` keeps a lively number of these drivers around the player wherever they are,
 //! as pedestrians.rs `keep_crowd` does for people: far frozen ones move to the area's edge, out
 //! of view, and new ones come in there only when none are spare. Numbers:
@@ -180,7 +183,7 @@ fn keep_traffic(
 }
 
 /// Drive on the right: lane centre this far from the road's middle.
-const LANE: f32 = 0.19;
+pub(crate) const LANE: f32 = 0.19;
 const CRUISE_SPEED: f32 = 1.27;
 /// Turn arcs have this radius, unless the vehicle can't turn that tight (`turn_radius`). Up to
 /// about 1.06 a right turn stays off the sidewalk corner.
@@ -238,6 +241,11 @@ const BACK_UP_TIME: f32 = 0.8;
 const PASS_AFTER: f32 = 3.0;
 const PASS_TRAFFIC_AFTER: f32 = 10.0;
 const PASS_TIME: f32 = 6.0;
+/// A racer passes what goes slower than this share of its pace, with this much of the other lane
+/// free; it waits this long for a busy junction.
+const PASS_SLOWER: f32 = 0.8;
+const PASS_FREE: f32 = 4.0;
+const RACER_PATIENCE: f32 = 1.0;
 /// Back in the lane once this far (plus half its length) past it.
 const PASS_CLEAR: f32 = 0.75;
 /// Indicators go on for a turn this many road cells ahead.
@@ -268,6 +276,10 @@ pub struct CarAi {
     /// Heading somewhere instead of wandering (ambulance.rs): the exits that get it there
     /// soonest, and a stop in that cell.
     pub dest: Option<Destination>,
+    /// Where it goes on to from there without stopping, one after the other.
+    pub course: VecDeque<Destination>,
+    /// Racing at this speed (cells/s), or its car's top speed.
+    pub pace: Option<f32>,
     /// Free to drive out of the simulation area (no turning round at its edge, `choose`).
     pub leave_area: bool,
     /// Doesn't stop for traffic lights: an ambulance on a call, someone getting away.
@@ -281,6 +293,31 @@ impl CarAi {
     /// road, not by a traffic light or a road block. Some have less patience than others.
     pub fn honks(&self, e: Entity) -> bool {
         honk(self.blocked - 1.0 - (e.index_u32() % 8) as f32 * 0.15)
+    }
+
+    /// Road cells still to drive to the end of its course, for a car at `pos`; 0: it's there.
+    pub fn to_go(&self, pos: Vec3) -> Option<u32> {
+        let Some(dest) = &self.dest else { return Some(0) };
+        let mut left = dest.distance(cell_of(pos))?;
+        let mut from = dest.cell;
+        for next in &self.course {
+            left += next.distance(from)?;
+            from = next.cell;
+        }
+        Some(left)
+    }
+
+    /// Put down at `pos` facing `heading`, it goes on to where it was going.
+    pub fn restart(&mut self, pos: Vec3, heading: f32) {
+        let new = CarAi::new(pos, heading);
+        let old = std::mem::replace(self, new);
+        (self.dest, self.course, self.pace, self.leave_area, self.rush) = (old.dest, old.course, old.pace, old.leave_area, old.rush);
+    }
+
+    /// The straight road cells ahead on its route, with the way it drives through them.
+    pub fn straight_ahead(&self, map: &Map) -> impl Iterator<Item = (Vec3, f32)> {
+        let straight = |&&(c, _): &&(IVec3, Dir)| !is_junction(map, c);
+        self.route.iter().skip(1).filter(straight).map(|&(c, d)| lane_spot(c, heading_of(d))).collect::<Vec<_>>().into_iter()
     }
 }
 
@@ -344,6 +381,12 @@ struct KTurn {
     time: f32,
     still: f32,
     total: f32,
+}
+
+/// In the middle of road `cell`'s lane going `heading`.
+fn lane_spot(cell: IVec3, heading: f32) -> (Vec3, f32) {
+    let p = centre(cell) + right(heading) * LANE;
+    (Vec3::new(p.x, cell.y as f32 + 1.0, p.y), heading)
 }
 
 fn heading_of(d: Dir) -> f32 {
@@ -478,7 +521,8 @@ impl Path {
         let n = (route.len() + 2) * (1.0 / SAMPLE) as usize;
         let mut path = Path { pts: Vec::with_capacity(n), limit: Vec::with_capacity(n), s: Vec::with_capacity(n) };
         let Some(&(first, _)) = route.front() else { return path };
-        let cruise = CRUISE_SPEED.min(h.max_speed);
+        // how fast a driver goes at most is up to `traffic`
+        let cruise = h.max_speed;
         path.push(centre(first) - forward(heading_of(came)) * 1.5 + right(heading_of(came)) * lane, cruise);
         let mut d_in = came;
         for &(cell, d_out) in route {
@@ -577,7 +621,7 @@ impl CarAi {
     /// For a car facing `heading`. It picks up the nearest lane on its first frame.
     pub fn new(_pos: Vec3, heading: f32) -> CarAi {
         let came = Dir::ALL[((heading / FRAC_PI_2).round() as i32).rem_euclid(4) as usize];
-        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, leave_area: false, rush: false, signal: Indicate::Off }
+        CarAi { came, route: VecDeque::new(), holds: Vec::new(), waiting: 0.0, blocked: 0.0, passing: None, stuck: 0.0, backing_up: 0.0, kturn: None, was: Vec2::NAN, moving: 0.0, dest: None, course: VecDeque::new(), pace: None, leave_area: false, rush: false, signal: Indicate::Off }
     }
 
     /// Start a new route on the lane nearest to the car (in its cell or next to it) that goes
@@ -629,6 +673,10 @@ impl CarAi {
         while self.route.len() < ROUTE_LEN {
             let Some(&(cell, d)) = self.route.back() else { return };
             let next = cell + d.step();
+            // through a place of its course: on to the one after it
+            if !self.course.is_empty() && self.dest.as_ref().is_some_and(|dest| dest.cell == next) {
+                self.dest = self.course.pop_front();
+            }
             let toward = self.dest.as_ref().and_then(|dest| dest.exit(map, next, d));
             let area = area.filter(|_| !self.leave_area);
             let Some(out) = toward.or_else(|| choose(map, next, d, area, rng)) else { return };
@@ -745,7 +793,12 @@ fn traffic(
         let (h, pos) = (c.handling, c.pos.xz());
         // no faster than it really moves (pushing against a car it keeps its speed)
         let (fwd, speed) = (forward(c.heading), c.speed().clamp(-moving, moving));
-        let cruise = CRUISE_SPEED.min(h.max_speed);
+        let cruise = ai.pace.unwrap_or(CRUISE_SPEED).min(h.max_speed);
+
+        // over the finish: on it goes, out of the way of the next one
+        if ai.pace.is_some() && ai.course.is_empty() && ai.dest.as_ref().is_some_and(|d| d.cell == cell_of(c.pos)) {
+            ai.dest = None;
+        }
 
         // the route, and where the car is on it
         ai.advance(cell_of(c.pos));
@@ -795,15 +848,36 @@ fn traffic(
         }
 
         // passing: back into the lane once past it
-        if let Some((_, at, left)) = &mut ai.passing {
+        let racing = ai.pace.is_some();
+        if let Some((passed, at, left)) = &mut ai.passing {
             *left -= dt;
+            if racing
+                && let Some(o) = obstacles.list.iter().find(|o| o.entity == *passed)
+            {
+                *at = o.circles[o.circles.len() / 2]; // it drives on meanwhile
+            }
             if *left <= 0.0 || (*at - pos).dot(fwd) < -(c.half.x + PASS_CLEAR) {
                 ai.passing = None;
             }
         }
 
         let (steer, alpha) = pursue(&path, &near, &c);
-        let (mut target, blocker) = traffic_ahead(&path, &near, &c, e, &obstacles, ai.passing.map(|p| p.0), path.speed_limit(near.s, cruise));
+        let (mut target, blocker) = traffic_ahead(&path, &near, &c, e, &obstacles, ai.passing.map(|p| p.0), FOLLOW_AHEAD, path.speed_limit(near.s, cruise));
+        if let (Some(_), Some((o, _))) = (ai.pace, blocker) {
+            let f = forward(c.heading);
+            if ai.passing.is_some() {
+                // someone comes the other way: back behind it
+                if o.vel.dot(f) < -0.1 {
+                    ai.passing = None;
+                }
+            } else if o.vel.length() < cruise * PASS_SLOWER && o.vel.dot(f) > -0.1 {
+                let other = Path::new(ai.came, &ai.route, &h, -LANE);
+                let from = other.nearest(pos, c.heading);
+                if traffic_ahead(&other, &from, &c, e, &obstacles, None, PASS_FREE, f32::INFINITY).1.is_none() {
+                    ai.passing = Some((o.entity, o.circles[o.circles.len() / 2], PASS_TIME));
+                }
+            }
+        }
 
         // a red light: stop at the line; yellow: unless it's too late for that
         let light = signals.as_ref().filter(|_| !ai.rush).and_then(|s| ai.next_light(s, time.elapsed_secs())).filter(|l| l.1 != Lamp::Green);
@@ -831,7 +905,7 @@ fn traffic(
                 let dead_end = map.exits(cell).len() <= 1;
                 let taken = held.get(&cell).is_some_and(|&o| o != e);
                 let busy = taken || (!dead_end && inside.get(&cell).is_some_and(|v| v.iter().any(|&o| o != e)));
-                if busy && (ai.waiting < JUNCTION_PATIENCE || dead_end) {
+                if busy && (ai.waiting < if ai.pace.is_some() { RACER_PATIENCE } else { JUNCTION_PATIENCE } || dead_end) {
                     ai.waiting += dt;
                     target = target.min(follow_speed(dist - c.half.x, 0.0));
                 } else {
@@ -843,7 +917,7 @@ fn traffic(
         }
 
         // heading somewhere: stop in the middle of its cell
-        if let Some(dest) = &ai.dest {
+        if let Some(dest) = ai.dest.as_ref().filter(|_| ai.pace.is_none()) {
             let mid = centre(dest.cell);
             let stop = (0..path.pts.len()).filter(|&i| in_cell(path.pts[i], dest.cell)).min_by(|&a, &b| path.pts[a].distance(mid).total_cmp(&path.pts[b].distance(mid)));
             if let Some(i) = stop {
@@ -890,12 +964,13 @@ fn pursue(path: &Path, near: &Near, c: &Car) -> (f32, f32) {
 }
 
 /// The speed (at most `target`) that keeps the car's distance to whatever is in the lane
-/// within `FOLLOW_AHEAD` (but `skip`); and what that is, with how fast it may go behind it.
-fn traffic_ahead<'a>(path: &Path, near: &Near, c: &Car, e: Entity, obstacles: &'a Obstacles, skip: Option<Entity>, mut target: f32) -> (f32, Option<(&'a Obstacle, f32)>) {
+/// within `ahead` (but `skip`); and what that is, with how fast it may go behind it.
+#[allow(clippy::too_many_arguments)]
+fn traffic_ahead<'a>(path: &Path, near: &Near, c: &Car, e: Entity, obstacles: &'a Obstacles, skip: Option<Entity>, ahead: f32, mut target: f32) -> (f32, Option<(&'a Obstacle, f32)>) {
     let mut blocker = None;
-    let until = near.s + FOLLOW_AHEAD;
+    let until = near.s + ahead;
     // the path up to `until` is no further from the car than that plus `off`
-    let r = FOLLOW_AHEAD + near.off + c.half.y + LANE_CLEAR + obstacles.reach;
+    let r = ahead + near.off + c.half.y + LANE_CLEAR + obstacles.reach;
     for o in obstacles.grid.near(c.pos.xz(), r).into_iter().map(|i| &obstacles.list[i]).filter(|o| o.entity != e && Some(o.entity) != skip) {
         for &p in &o.circles {
             let Some((s, dir)) = path.beside(p, near.s, until, c.half.y + o.radius + LANE_CLEAR) else { continue };
@@ -970,7 +1045,7 @@ mod tests {
         let mut truck = h;
         (truck.wheelbase, truck.max_steer) = (0.55, 0.35);
         let path = Path::new(Dir::North, &route(&[((0, 2), Dir::North), ((0, 1), Dir::East), ((1, 1), Dir::East)]), &truck, LANE);
-        assert!(path.limit.iter().any(|&l| l < 1.0) && path.limit[0] == CRUISE_SPEED);
+        assert!(path.limit.iter().any(|&l| l < 1.0) && path.limit[0] == truck.max_speed);
         // (braking distance goes with speed squared: at half speed a quarter of what it was)
         let arc = path.limit.iter().position(|&l| l < CRUISE_SPEED).unwrap();
         assert!(path.speed_limit(path.s[arc] - 0.05, CRUISE_SPEED) < CRUISE_SPEED);

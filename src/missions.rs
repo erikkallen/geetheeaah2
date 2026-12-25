@@ -20,7 +20,7 @@ use crate::AppState;
 use crate::character::PlayerLook;
 use crate::kerbs;
 use crate::common::{Car, Dead, Driving, InPlay, Money, Pedestrian, Player, Rng, Walk, Wanted, right};
-use crate::damage::Wreck;
+use crate::damage::{HurtBy, Wreck};
 use crate::defs::Defs;
 use crate::dialog::Dialog;
 use crate::editor::MapRes;
@@ -39,7 +39,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use mlua::{FromLua, IntoLua, IntoLuaMulti, Lua, MultiValue, Table, Thread, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const MISSIONS_DIR: &str = "assets/missions";
 /// Sprites of the map objects that ring.
@@ -101,14 +101,17 @@ pub enum Victim {
     Pedestrian,
     /// Anyone on foot.
     Anyone,
+    /// No one: a car, wrecked.
+    Car,
 }
 
 impl Victim {
-    fn parse(s: &str) -> Option<Victim> {
+    pub fn parse(s: &str) -> Option<Victim> {
         Some(match s {
             "cop" => Victim::Cop,
             "pedestrian" => Victim::Pedestrian,
             "anyone" => Victim::Anyone,
+            "car" => Victim::Car,
             _ => return None,
         })
     }
@@ -118,6 +121,7 @@ impl Victim {
             Victim::Cop => officer,
             Victim::Pedestrian => !officer,
             Victim::Anyone => true,
+            Victim::Car => false,
         }
     }
 }
@@ -137,7 +141,7 @@ pub enum Wait {
     Steal { cars: BTreeMap<String, u32>, upgraded: Option<u32>, per_upgrade: u32 },
     /// Drive the mission's car into the garage at `at` (no garage on the map: `None`); it takes it.
     Deliver { at: Option<Vec3> },
-    /// `count` deaths of `target` by the player's hand.
+    /// `count` deaths (or wrecks) of `target` by the player's hand.
     Kill { target: Victim, count: u32 },
     /// `who` dead, whoever did it. On the run (guards.rs) and further than `escape` cells from the
     /// player, they got away.
@@ -205,6 +209,10 @@ pub struct Run {
     pub crash_shown: f32,
     /// Money paid since the last MISSION PASSED.
     pub earned: u32,
+    /// `line_up`: the mission's car stands still for so many more seconds (races.rs counts down).
+    pub hold: Option<f32>,
+    /// `lend_gun`: only what the player does on foot counts for the kill wait, not the car they drive.
+    pub lent: bool,
     /// Ends it at the next frame, without a banner (taxi duty off).
     pub stop: bool,
 }
@@ -254,6 +262,8 @@ pub enum Reply {
     Aboard(Option<usize>),
     /// Killed (or got away).
     Killed(bool),
+    /// How many were killed.
+    Kills(u32),
     /// The frame's seconds.
     Seconds(f32),
 }
@@ -299,7 +309,7 @@ pub fn advance(wait: &Wait, run: &mut Run, seen: &Seen) -> Progress {
             run.stay_in_car = None; // the garage has the car now
             Reply::Value(value)
         }),
-        Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Nothing),
+        Wait::Kill { count, .. } => (run.kills >= *count).then_some(Reply::Kills(run.kills)),
         Wait::KillOne { .. } => seen.killed.map(Reply::Killed),
         Wait::Wanted(level) => (seen.wanted <= *level).then_some(Reply::Nothing),
         Wait::Enter => seen.in_car.then_some(Reply::Nothing),
@@ -761,11 +771,11 @@ fn clear_props(mut commands: Commands, missions: Res<Missions>, props: Query<Ent
     }
 }
 
-fn release_cars(mut commands: Commands, missions: Res<Missions>, mut cars: Query<(Entity, &mut CarAi), With<Sent>>) {
+fn release_cars(mut commands: Commands, missions: Res<Missions>, mut cars: Query<(Entity, &Car, &mut CarAi), With<Sent>>) {
     if missions.run.is_none() {
-        for (e, mut ai) in &mut cars {
-            (ai.dest, ai.leave_area) = (None, false);
-            commands.entity(e).remove::<Sent>();
+        for (e, c, mut ai) in &mut cars {
+            *ai = CarAi::new(c.pos, c.heading);
+            commands.entity(e).remove::<(Sent, crate::races::Rival)>();
         }
     }
 }
@@ -856,6 +866,10 @@ struct Ctx<'w, 's> {
     road_blocks: Option<ResMut<'w, crate::roadblocks::RoadBlocks>>,
     died: MessageReader<'w, 's, Died>,
     busted: MessageReader<'w, 's, Busted>,
+    /// Who wrecked the cars that blew up this frame.
+    wrecks: Query<'w, 's, &'static HurtBy, Added<Wreck>>,
+    drivers: Query<'w, 's, (&'static Car, &'static mut CarAi), Without<Wreck>>,
+    street_jobs: Option<Res<'w, crate::street_jobs::StreetJobs>>,
 }
 
 /// Starts the mission answered, checks its wait, runs its script on, and ends it.
@@ -997,6 +1011,8 @@ impl Ctx<'_, '_> {
         };
         let kills = match wait {
             // only the player's kills count
+            Wait::Kill { .. } if run.lent && self.driving.0.is_some() => 0,
+            Wait::Kill { target: Victim::Car, .. } => self.wrecks.iter().filter(|by| by.0 == pe).count() as u32,
             Wait::Kill { target, .. } => deaths.iter().filter(|&&(e, by)| by == Some(pe) && self.people.get(e).is_ok_and(|p| target.matches(p.1))).count() as u32,
             _ => 0,
         };
@@ -1072,6 +1088,7 @@ impl Ctx<'_, '_> {
                 picked.map(|i| i + 1).into_lua_multi(lua)
             }
             (_, Reply::Killed(dead)) => dead.into_lua_multi(lua),
+            (_, Reply::Kills(n)) => n.into_lua_multi(lua),
             (_, Reply::Seconds(dt)) => dt.into_lua_multi(lua),
             _ => Ok(MultiValue::new()),
         }
@@ -1156,7 +1173,7 @@ impl Ctx<'_, '_> {
             }
             "wait_kill" => {
                 let (kind, count): (String, Option<u32>) = lua.unpack_multi(args)?;
-                let target = Victim::parse(&kind).ok_or_else(|| mlua::Error::runtime(format!("kill whom? {kind:?} (cop, pedestrian, anyone)")))?;
+                let target = Victim::parse(&kind).ok_or_else(|| mlua::Error::runtime(format!("kill whom? {kind:?} (cop, pedestrian, anyone, car)")))?;
                 wait(Wait::Kill { target, count: count.unwrap_or(1) })
             }
             "wanted" => {
@@ -1393,15 +1410,57 @@ impl Ctx<'_, '_> {
                 none()
             }
             "drive_to" => {
-                let (Ent(car), to): (Ent, mlua::Vector) = lua.unpack_multi(args)?;
-                let to = road_near(&self.map.map, v3(to), 4).ok_or_else(|| mlua::Error::runtime("where to? no road there"))?;
-                let dest = Destination::new(&self.map.map, kerbs::road_cell(to), |_| true);
+                let (Ent(car), to, pace): (Ent, Value, Option<f32>) = lua.unpack_multi(args)?;
+                let places = match to {
+                    Value::Table(t) => t.sequence_values::<mlua::Vector>().collect::<mlua::Result<Vec<_>>>()?,
+                    v => vec![lua.unpack(v)?],
+                };
+                let mut course = VecDeque::new();
+                for to in places {
+                    let to = road_near(&self.map.map, v3(to), 4).ok_or_else(|| mlua::Error::runtime("where to? no road there"))?;
+                    course.push_back(Destination::new(&self.map.map, kerbs::road_cell(to), |_| true));
+                }
                 // queued: it may have been spawned just now
                 self.commands.entity(car).queue_silenced(move |mut car: EntityWorldMut| {
                     let Some(mut ai) = car.get::<Car>().map(|c| CarAi::new(c.pos, c.heading)) else { return };
-                    (ai.dest, ai.leave_area) = (Some(dest), true);
+                    (ai.dest, ai.course, ai.leave_area) = (course.pop_front(), course, true);
+                    (ai.pace, ai.rush) = (pace, pace.is_some());
                     car.insert((ai, crate::common::Driver, Sent));
+                    if pace.is_some() {
+                        car.insert(crate::races::Rival::default());
+                    }
                 });
+                none()
+            }
+            "pace" => {
+                let (Ent(car), pace): (Ent, f32) = lua.unpack_multi(args)?;
+                if let Ok((_, mut ai)) = self.drivers.get_mut(car) {
+                    ai.pace = Some(pace);
+                }
+                none()
+            }
+            "to_go" => {
+                let Ent(car) = lua.unpack_multi(args)?;
+                ret(self.drivers.get(car).ok().and_then(|(c, ai)| ai.to_go(c.pos)).into_lua(lua)?)
+            }
+            "line_up" => {
+                let (at, heading, seconds): (mlua::Vector, f32, f32) = lua.unpack_multi(args)?;
+                let Some((car, _)) = run.car else { return Err(mlua::Error::runtime("no mission car to line up")) };
+                run.hold = Some(seconds);
+                self.commands.queue(move |world: &mut World| crate::races::line_up(world, car, v3(at), heading));
+                none()
+            }
+            "street_job" => ret(match &self.street_jobs {
+                Some(jobs) => mlua::LuaSerdeExt::to_value(lua, &jobs.on)?,
+                None => Value::Nil,
+            }),
+            "lend_gun" => {
+                let (kind, ammo): (String, u32) = lua.unpack_multi(args)?;
+                if !self.defs.weapons.contains_key(&kind) {
+                    return Err(mlua::Error::runtime(format!("no gun {kind:?}")));
+                }
+                run.lent = true;
+                self.commands.entity(self.player.0).queue(move |player: EntityWorldMut| crate::street_jobs::lend_gun(player, &kind, ammo));
                 none()
             }
             "give_gun" => {
@@ -1518,6 +1577,7 @@ impl Ctx<'_, '_> {
                 };
                 nearest(at, self.cars.iter().filter(|c| Some(c.0) != self.driving.0).filter_map(worth))
             }
+            Some(Wait::Kill { target: Victim::Car, .. }) => nearest(at, self.cars.iter().filter(|c| Some(c.0) != self.driving.0).map(|c| c.1.pos)),
             Some(Wait::Kill { target, .. }) => {
                 let person = nearest(at, self.people.iter().filter(|(_, officer, dead, _)| !dead && target.matches(*officer)).map(|p| p.0.pos));
                 // no cop on foot: their cars, to make them come out
@@ -1608,7 +1668,7 @@ mod tests {
         let kill = Wait::Kill { target: Victim::Cop, count: 2 };
         let mut run = Run::default();
         assert_eq!(play(&kill, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Going);
-        assert_eq!(play(&kill, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Done(Reply::Nothing));
+        assert_eq!(play(&kill, &mut run, &Seen { kills: 1, wanted: 2, ..default() }, 1), Progress::Done(Reply::Kills(2)));
         assert_eq!(play(&Wait::Wanted(0), &mut run, &Seen { wanted: 2, ..default() }, 100), Progress::Going);
         assert_eq!(play(&Wait::Wanted(0), &mut run, &Seen::default(), 1), Progress::Done(Reply::Nothing));
         assert!(Victim::Cop.matches(true) && !Victim::Cop.matches(false) && Victim::Pedestrian.matches(false) && Victim::Anyone.matches(true));

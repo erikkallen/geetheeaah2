@@ -3,7 +3,8 @@
 //! map gets. The rest get `Frozen` and stand where they are until the player comes near again;
 //! nothing is despawned or respawned, so the traffic and crowd near the player are the map's
 //! own, as before. Always simulated: the player's car, police while you're wanted (chasing or
-//! searching), officers on foot and the mission's car.
+//! searching), officers on foot, the mission's car and the
+//! rivals in a race.
 //!
 //! Nothing comes in from the frozen outside, so traffic and pedestrians near the edge turn
 //! back rather than leave (traffic.rs `choose`, pedestrians.rs `wander`): otherwise the area
@@ -81,7 +82,7 @@ fn freeze(
     driving: Res<Driving>,
     wanted: Res<Wanted>,
     missions: Option<Res<Missions>>,
-    cars: Query<(Entity, &Car, Has<Police>, Has<Frozen>)>,
+    cars: Query<(Entity, &Car, Has<Police>, Has<crate::races::Rival>, Has<Frozen>)>,
     people: Query<(Entity, &Pedestrian, Has<Officer>, Has<Frozen>)>,
 ) {
     let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.1.pos);
@@ -99,7 +100,7 @@ fn freeze(
         !freeze as usize
     };
     let chasing = wanted.level > 0;
-    let active_cars = cars.iter().map(|(e, c, police, f)| set(e, c.pos, driving.0 == Some(e) || mission_car == Some(e) || (police && chasing), f)).sum();
+    let active_cars = cars.iter().map(|(e, c, police, rival, f)| set(e, c.pos, rival || driving.0 == Some(e) || mission_car == Some(e) || (police && chasing), f)).sum();
     let active_people = people.iter().map(|(e, p, officer, f)| set(e, p.pos, officer, f)).sum();
     area.active = (active_cars, active_people);
 }

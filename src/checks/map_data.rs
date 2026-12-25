@@ -650,6 +650,7 @@ fn every_road_can_be_reached_from_the_city() {
     let map = &*MAP;
     the_ferry_can_leave(map);
     let seen = roads_join_up(map);
+    super::street_jobs::spots_are_in_order(map, "city", &seen, &on_foot_from(map, Vec3::new(24.5, 1.0, 24.5)));
     let outside = seen
         .iter()
         .filter(|c| !(0..55).contains(&c.x) || !(0..55).contains(&c.z))

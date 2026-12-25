@@ -70,6 +70,16 @@
       "text": "A pink ring marks the car or the person this job is about: only that one counts. To hand something over, walk up to the person or stop beside them in a car.",
       "keys": ""
     },
+    "race": {
+      "title": "A street race",
+      "text": "Cars meet here to race for money. Pull up on the sign in the car you want to race in and press {start_job}. Follow the arrow from checkpoint to checkpoint; getting out or wrecking your car ends it.",
+      "keys": "{start_job} race   {give_up} give up"
+    },
+    "rampage": {
+      "title": "A rampage",
+      "text": "Step on the sign and press {start_job}: you get a weapon and a target to make before the time runs out. Your own weapons are kept for you. The police won't look the other way.",
+      "keys": "{start_job} start   {give_up} give up"
+    },
     "swim": {
       "title": "Swimming",
       "text": "You swim the way you walk, only slower; hold {run} to go faster on stamina. No fighting in the water. Stay near land, in the light water: there are sharks out in the dark.",

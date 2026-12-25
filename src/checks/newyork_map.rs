@@ -22,7 +22,7 @@ pub(super) fn walk(map: &Map, way: &[Vec2]) -> f32 {
     y
 }
 
-/// The safehouses, packages and jumps. Not in the test below: that one is at its budget.
+/// The safehouses, packages, jumps, races and rampages. Not in the test below: that one is at its budget.
 #[test]
 fn new_york_has_things_to_do() {
     let map = &*NEW_YORK;
@@ -30,6 +30,7 @@ fn new_york_has_things_to_do() {
     safehouses_are_at_doors(map, &on_foot, "newyork");
     packages_can_be_found(map, &on_foot, "newyork");
     super::jumps::stunt_jumps_can_be_made(map, "newyork");
+    super::street_jobs::spots_are_in_order(map, "newyork", &roads_join_up(map), &on_foot);
 }
 
 /// One test: each on its own would load the map again (tools/test-times.sh).

@@ -22,7 +22,7 @@ use crate::traffic::CarAi;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
-const SCENARIOS: [&str; 20] = [
+const SCENARIOS: [&str; 21] = [
     // 4 s of play: the player starts outdoors and most AI traffic moves
     "smoke",
     // half health, wanted 3 and a pistol: its icon and the health icon show on the HUD
@@ -82,6 +82,10 @@ const SCENARIOS: [&str; 20] = [
     // (target/scenario-map-city-phones.png, -mission.png), New York's the same (-newyork-phones.png
     // and the screenshot)
     "map",
+    // a race and a rampage in both cities, at their sign and under way
+    // (target/scenario-street-jobs-<city|newyork>-<race|rampage>-<sign|on>.png; New York's rampage
+    // under way is the screenshot)
+    "street-jobs",
     // rain and snow where the player starts (`--level newyork --play` for there), by day and by night
     // (target/scenario-weather-<rain|snow>-<day|night>.png)
     "weather",
@@ -190,6 +194,7 @@ impl Plugin for ScenarioPlugin {
                     newyork.run_if(is("newyork")),
                     weather.run_if(is("weather")),
                     map_screen.run_if(is("map")),
+                    street_jobs.run_if(is("street-jobs")),
                     wrap_up,
                 )
                     .chain()
@@ -378,6 +383,106 @@ fn map_screen(
         }
         9 if open && *frames > 10 => {
             scenario.finish(&time, new_york, "both maps, with phones ringing and with a mission on".into());
+            true
+        }
+        _ => false,
+    };
+    if done {
+        (*step, *frames) = (*step + 1, 0);
+    }
+}
+
+/// The first race and the first rampage of the city and then of New York.
+#[allow(clippy::too_many_arguments)]
+fn street_jobs(
+    mut commands: Commands,
+    (real, time): (Res<Time<Real>>, Res<Time>),
+    (assets, level, levels): (Res<AssetServer>, Res<crate::levels::Level>, Res<crate::levels::Levels>),
+    mut edited: ResMut<crate::levels::Edited>,
+    mut scenario: ResMut<Scenario>,
+    (missions, jobs): (Res<crate::missions::Missions>, Res<crate::street_jobs::StreetJobs>),
+    mut driving: ResMut<crate::common::Driving>,
+    mut player: Single<&mut Player>,
+    mut cars: Query<&mut Car>,
+    window: Single<Entity, With<bevy::window::PrimaryWindow>>,
+    mut keys: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    mut next: ResMut<NextState<AppState>>,
+    mut test: Local<(u32, u32)>,
+) {
+    use crate::street_jobs::{GIVE_UP_KEY, START_KEY};
+    use bevy::input::keyboard::Key;
+    if scenario.result.is_some() {
+        return;
+    }
+    let (step, frames) = &mut *test;
+    *frames += 1;
+    if real.elapsed_secs() > 90.0 {
+        return scenario.finish(&time, false, format!("stuck at step {step} in {}", level.title));
+    }
+    let new_york = level.name != crate::levels::CITY;
+    let spots = &jobs.levels[&level.name];
+    let at = |[x, z]: [f32; 2]| Vec3::new(x, 1.0, z);
+    let loaded = ["textures/race_start.png", "textures/rampage_start.png", "textures/checkpoint.png", &level.atlas].into_iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(p.to_string())));
+    let mut shot = |what: &str| {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-street-jobs-{}-{what}.png", level.name)));
+    };
+    let race = missions.side_job() == Some("race");
+    let done = match *step {
+        0 | 8 if loaded && *frames > 30 && new_york == (*step == 8) => {
+            let r = &spots.races[0];
+            let car = crate::map::CarSpawn { pos: at(r.at).into(), angle: r.heading.to_radians(), sprite: if new_york { "ny_muscle" } else { "car_sport" }.into(), parked: true, driver: false };
+            driving.0 = Some(crate::vehicles::spawn_car(&mut commands, car));
+            true
+        }
+        1 | 9 if *frames > 60 => {
+            shot("race-sign");
+            type_key(&mut keys, *window, START_KEY, Key::Enter);
+            true
+        }
+        // counting down
+        2 | 10 if race && *frames > 60 => {
+            shot("race-count");
+            true
+        }
+        // the others are off, you just before the first checkpoint
+        3 | 11 if race && *frames == 240 => {
+            if let Some(mut c) = driving.0.and_then(|e| cars.get_mut(e).ok()) {
+                let to = at(spots.races[0].course[0]);
+                c.pos = to - (to - c.pos).normalize() * 2.0;
+            }
+            false
+        }
+        3 | 11 if race && *frames > 300 => {
+            shot("race-on");
+            type_key(&mut keys, *window, GIVE_UP_KEY, Key::Backspace);
+            true
+        }
+        4 | 12 if missions.run.is_none() && *frames > 3 => {
+            if let Some(car) = driving.0.take() {
+                commands.entity(car).despawn();
+            }
+            player.pos = at(spots.rampages[0].at);
+            true
+        }
+        5 | 13 if *frames > 60 => {
+            shot("rampage-sign");
+            type_key(&mut keys, *window, START_KEY, Key::Enter);
+            true
+        }
+        6 | 14 if missions.side_job() == Some("rampage") && *frames > 30 => {
+            if new_york {
+                scenario.finish(&time, true, "a race and a rampage in both cities".into());
+            } else {
+                shot("rampage-on");
+            }
+            true
+        }
+        7 if *frames > 5 => {
+            match crate::levels::GoTo::new(levels.get("newyork"), &mut edited) {
+                Ok(go) => commands.insert_resource(go),
+                Err(e) => return scenario.finish(&time, false, e),
+            }
+            next.set(AppState::Play);
             true
         }
         _ => false,

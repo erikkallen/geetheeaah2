@@ -1,0 +1,219 @@
+{
+  "objects": {
+    "checkpoint": {
+      "sprite": "checkpoint",
+      "size": 0.9,
+      "lift": 0.01
+    }
+  },
+  "street_jobs": {
+    "city": {
+      "races": [
+        {
+          "name": "Downtown blocks",
+          "at": [22.5, 24.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "car_teal", "pace": 2.0 },
+            { "sprite": "car_white", "pace": 1.9 },
+            { "sprite": "car_red", "pace": 1.8 }
+          ],
+          "prizes": [800, 300, 100],
+          "course": [[30.5, 24.5], [30.5, 12.5], [18.5, 12.5], [18.5, 42.5], [36.5, 42.5], [36.5, 24.5], [24.5, 24.5]]
+        },
+        {
+          "name": "Coast to coast",
+          "at": [-16.5, 28.5],
+          "heading": 180,
+          "rivals": [
+            { "sprite": "car_sport_teal", "pace": 2.5 },
+            { "sprite": "motorbike_red", "pace": 2.3 },
+            { "sprite": "car_pink", "pace": 2.0 }
+          ],
+          "prizes": [1200, 450, 150],
+          "course": [[-16.5, 30.5], [30.5, 30.5], [30.5, 18.5], [67.5, 18.5], [67.5, 26.5], [73.5, 26.5], [73.5, 22.5], [86.5, 22.5], [86.5, 32.5]]
+        },
+        {
+          "name": "North shore",
+          "at": [8.5, -10.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "car_sport_yellow", "pace": 2.5 },
+            { "sprite": "car_sport_white", "pace": 2.3 },
+            { "sprite": "motorbike", "pace": 2.1 }
+          ],
+          "prizes": [1500, 600, 200],
+          "course": [[31.5, -10.5], [31.5, -13.5], [48.5, -13.5], [48.5, -24.5], [-2.5, -24.5], [-2.5, -10.5], [14.5, -10.5]]
+        },
+        {
+          "name": "Port run",
+          "at": [46.5, 77.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "car_sport", "pace": 2.4 },
+            { "sprite": "car_sport_teal", "pace": 2.3 },
+            { "sprite": "car_sport_yellow", "pace": 2.1 }
+          ],
+          "prizes": [2000, 800, 250],
+          "course": [[56.5, 77.5], [56.5, 69.5], [65.5, 69.5], [65.5, 62.5], [73.5, 62.5], [73.5, 55.5], [79.5, 55.5], [79.5, 50.5], [86.5, 50.5], [86.5, 32.5], [70.5, 32.5]]
+        }
+      ],
+      "rampages": [
+        {
+          "goal": "Kill 12 people with an SMG",
+          "at": [25.5, 27.5],
+          "gun": "smg",
+          "ammo": 400,
+          "target": "anyone",
+          "count": 12,
+          "seconds": 75,
+          "prize": 600
+        },
+        {
+          "goal": "Kill 6 people with a shotgun",
+          "at": [-21.5, 19.5],
+          "gun": "shotgun",
+          "ammo": 60,
+          "target": "anyone",
+          "count": 6,
+          "seconds": 90,
+          "prize": 500
+        },
+        {
+          "goal": "Wreck 5 cars with a missile launcher",
+          "at": [17.5, 11.5],
+          "gun": "launcher",
+          "ammo": 25,
+          "target": "car",
+          "count": 5,
+          "seconds": 75,
+          "prize": 900
+        },
+        {
+          "goal": "Kill 5 people with petrol bombs",
+          "at": [23.5, 78.5],
+          "gun": "molotov",
+          "ammo": 25,
+          "target": "anyone",
+          "count": 5,
+          "seconds": 90,
+          "prize": 700
+        },
+        {
+          "goal": "Wreck 3 cars with grenades",
+          "at": [74.5, 31.5],
+          "gun": "grenade",
+          "ammo": 25,
+          "target": "car",
+          "count": 3,
+          "seconds": 90,
+          "prize": 800
+        }
+      ]
+    },
+    "newyork": {
+      "races": [
+        {
+          "name": "Midtown square",
+          "at": [18.5, 17.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "ny_cab", "pace": 1.9 },
+            { "sprite": "ny_sedan_blue", "pace": 1.8 },
+            { "sprite": "ny_cab", "pace": 1.8 }
+          ],
+          "prizes": [1000, 400, 150],
+          "course": [[44.5, 17.5], [44.5, 38.5], [-2.5, 38.5], [-2.5, 17.5], [14.5, 17.5]]
+        },
+        {
+          "name": "Harlem nights",
+          "at": [-5.5, -29.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "ny_muscle", "pace": 2.1 },
+            { "sprite": "ny_motorbike", "pace": 2.0 },
+            { "sprite": "ny_cab", "pace": 1.8 }
+          ],
+          "prizes": [1500, 600, 200],
+          "course": [[24.5, -29.5], [24.5, -41.5], [-11.5, -41.5], [-11.5, -17.5], [14.5, -17.5], [14.5, -29.5], [1.5, -29.5]]
+        },
+        {
+          "name": "Brooklyn eight",
+          "at": [85.5, 26.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "ny_muscle", "pace": 2.5 },
+            { "sprite": "ny_motorbike", "pace": 2.3 },
+            { "sprite": "ny_sedan_brown", "pace": 1.8 }
+          ],
+          "prizes": [1800, 700, 250],
+          "course": [[97.5, 26.5], [97.5, 67.5], [81.5, 67.5], [81.5, 44.5], [73.5, 44.5], [73.5, 17.5], [89.5, 17.5], [89.5, 26.5]]
+        },
+        {
+          "name": "Bridge to bridge",
+          "at": [42.5, 58.5],
+          "heading": 90,
+          "rivals": [
+            { "sprite": "ny_muscle", "pace": 2.4 },
+            { "sprite": "ny_muscle", "pace": 2.3 },
+            { "sprite": "ny_motorbike", "pace": 2.2 }
+          ],
+          "prizes": [2500, 1000, 300],
+          "course": [[81.5, 58.5], [81.5, 17.5], [44.5, 17.5], [44.5, 45.5], [38.5, 45.5], [38.5, 58.5]]
+        }
+      ],
+      "rampages": [
+        {
+          "goal": "Kill 12 people with an SMG",
+          "at": [13.5, 26.5],
+          "gun": "smg",
+          "ammo": 450,
+          "target": "anyone",
+          "count": 12,
+          "seconds": 90,
+          "prize": 900
+        },
+        {
+          "goal": "Kill 7 people with a shotgun",
+          "at": [-17.5, -28.5],
+          "gun": "shotgun",
+          "ammo": 60,
+          "target": "anyone",
+          "count": 7,
+          "seconds": 90,
+          "prize": 800
+        },
+        {
+          "goal": "Wreck 5 cars with a missile launcher",
+          "at": [27.5, 59.5],
+          "gun": "launcher",
+          "ammo": 25,
+          "target": "car",
+          "count": 5,
+          "seconds": 90,
+          "prize": 1200
+        },
+        {
+          "goal": "Kill 5 people with petrol bombs",
+          "at": [20.5, -9.5],
+          "gun": "molotov",
+          "ammo": 25,
+          "target": "anyone",
+          "count": 5,
+          "seconds": 90,
+          "prize": 1000
+        },
+        {
+          "goal": "Wreck 3 cars with grenades",
+          "at": [82.5, 34.5],
+          "gun": "grenade",
+          "ammo": 25,
+          "target": "car",
+          "count": 3,
+          "seconds": 90,
+          "prize": 1000
+        }
+      ]
+    }
+  }
+}
