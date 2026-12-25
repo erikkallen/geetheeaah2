@@ -26,5 +26,5 @@ fi
     fi
 done | sort -rn > "$out.all"
 head -n "${1:-10}" "$out.all"
-awk -v s="$startup" '{ n += $1 } END { printf "total: %d M instructions (%d tests; start-up of %d M per test not counted)\n", n, NR, s }' "$out.all"
+awk -v s="$startup" '{ n += $1 } END { printf "total: %d M instructions (%d tests, %d M on average; start-up of %d M per test not counted)\n", n, NR, n / NR, s }' "$out.all"
 rm -f "$out" "$out.all"
