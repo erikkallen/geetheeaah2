@@ -149,3 +149,16 @@ fn deep_starts_a_few_cells_off_land() {
     }
     assert!(Shore::new(&maps::ground(3, 3)).is_none(), "no water, nothing to do");
 }
+
+/// Moving water lies over every water tile and the open sea, on no land; foam only along the shore.
+#[test]
+fn waves_cover_the_water_and_foam_the_shore() {
+    let map = coast();
+    let (cells, sides) = crate::water::waves_count(&map);
+    let tiles: Vec<_> = map.blocks.iter().filter(|(_, b)| b.surface == crate::map::Surface::Water).map(|(k, _)| (k[0], k[2])).collect();
+    let land: Vec<_> = map.blocks.keys().map(|k| (k[0], k[2])).filter(|c| !tiles.contains(c)).collect();
+    assert!(!tiles.is_empty() && tiles.iter().all(|c| cells.contains(c)), "still water");
+    assert!(land.iter().all(|c| !cells.contains(c)), "waves on land");
+    let shore: usize = cells.iter().map(|&(x, z)| [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)].iter().filter(|c| land.contains(c)).count()).sum();
+    assert_eq!(sides, shore);
+}

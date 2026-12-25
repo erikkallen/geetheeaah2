@@ -29,6 +29,7 @@
       "officer": "ny_officer",
       "ambulance": "ny_ambulance",
       "people": ["ny_person_1", "ny_person_2", "ny_person_3", "ny_person_4", "ny_person_5", "ny_person_6", "ny_person_7", "ny_person_8", "ny_person_9", "ny_person_10"],
+      "water": "waves_harbour",
       "weather": ["rain", "snow"],
       "grey": 1.0,
       "hud": "meter"

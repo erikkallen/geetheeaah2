@@ -25,6 +25,7 @@ use crate::sprite;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::math::Affine2;
 use bevy::prelude::*;
 use serde::Deserialize;
 
@@ -37,6 +38,7 @@ impl Plugin for WaterPlugin {
             .add_systems(OnEnter(AppState::Play), survey)
             .add_systems(Update, swim.in_set(Stage::Input).run_if(resource_exists::<Shore>))
             .add_systems(Update, (sink, shark).chain().in_set(Stage::Damage).run_if(resource_exists::<Shore>))
+            .add_systems(Update, waves.in_set(Stage::Presentation).run_if(resource_exists::<Waves>))
             // after player.rs has set the walking pose (Effects)
             .add_systems(Update, swim_pose.in_set(Stage::Presentation));
     }
@@ -65,12 +67,21 @@ const MARGIN: i32 = 12;
 const DEEP_ALPHA: f32 = 0.4;
 const DARKENS_OVER: f32 = 1.6;
 /// Heights above the water, so nothing drawn on it fights for the same depth.
+const WAVES_Y: f32 = 0.0015;
+const FOAM_Y: f32 = 0.0028;
 const DEEP_Y: f32 = 0.004;
 const SHADOW_Y: f32 = 0.007;
 const RIPPLE_Y: f32 = 0.010;
 const JAWS_Y: f32 = 0.012;
 const BLOOD_Y: f32 = 0.014;
 const SPLASH_Y: f32 = 0.15;
+
+/// The moving water's frames per second, how many there are (a loop), and in how many columns.
+const WAVES_FPS: f32 = 6.0;
+const WAVES_FRAMES: usize = 16;
+const WAVES_COLUMNS: usize = 4;
+/// How far the foam's image reaches from the shore (cells).
+const FOAM_WIDE: f32 = 0.25;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Column {
@@ -161,6 +172,36 @@ impl Shore {
         self.cell(p.floor().as_ivec2()).is_none_or(|i| self.columns[i] == Column::Empty)
     }
 
+    /// The moving water over every water tile of `map` and the open sea around, and the foam where
+    /// it meets land. Each cell is a quarter of a frame, the foam's image is a cell long.
+    fn waves_meshes(&self, map: &Map) -> [Mesh; 2] {
+        let (mut water, mut foam) = (Quads::default(), Quads::default());
+        let tiles = map.blocks.iter().filter(|(_, b)| b.surface == Surface::Water).map(|(k, b)| (IVec2::new(k[0], k[2]), k[1] as f32 + b.max_height()));
+        let cells = (0..self.size.y).flat_map(|z| (0..self.size.x).map(move |x| IVec2::new(x, z) + self.lo));
+        let sea = cells.filter(|&c| self.cell(c).is_some_and(|i| self.columns[i] == Column::Empty)).map(|c| (c, self.level));
+        for (c, y) in tiles.chain(sea) {
+            let (at, uv) = (c.as_vec2(), c.rem_euclid(IVec2::splat(2)).as_vec2() / 2.0);
+            // (a hair inside its quarter: nothing of the next frame shows)
+            let near = |v: f32| 0.0002 + v * 0.4996;
+            let corner = |dx: f32, dz: f32| ((at + Vec2::new(dx, dz)).extend(y + WAVES_Y).xzy(), uv + Vec2::new(near(dx), near(dz)));
+            water.push([corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0), corner(1.0, 0.0)]);
+            for out in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+                if self.cell(c + out).is_none_or(|i| self.columns[i] != Column::Land) {
+                    continue;
+                }
+                let (out, middle) = (out.as_vec2(), at + 0.5);
+                // from the shore into the water, and along it
+                let along = out.perp();
+                let corner = |u: f32, v: f32| {
+                    let p = middle + out * (0.5 - v * FOAM_WIDE) + along * (u - 0.5);
+                    (p.extend(y + FOAM_Y).xzy(), Vec2::new(u, 0.002 + v * 0.996))
+                };
+                foam.push([corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0), corner(0.0, 0.0)]);
+            }
+        }
+        [water.mesh(), foam.mesh()]
+    }
+
     /// A see-through dark sheet over the deep water; near black under a `grey` sky (`Level::grey`),
     /// where the water is darker than the blue at night.
     fn deep_mesh(&self, shallow: f32, grey: f32) -> Mesh {
@@ -190,6 +231,63 @@ impl Shore {
     }
 }
 
+/// For src/checks: the cells with moving water, and how many of their sides have foam.
+#[cfg(test)]
+pub fn waves_count(map: &Map) -> (std::collections::HashSet<(i32, i32)>, usize) {
+    let [water, foam] = Shore::new(map).unwrap().waves_meshes(map);
+    let at = |m: &Mesh| m.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().chunks(4).map(|q| (q[0][0].floor() as i32, q[0][2].floor() as i32)).collect::<Vec<_>>();
+    (at(&water).into_iter().collect(), at(&foam).len())
+}
+
+/// Flat quads facing up, each four corners (anticlockwise from above) with where in the image.
+#[derive(Default)]
+struct Quads(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
+
+impl Quads {
+    fn push(&mut self, corners: [(Vec3, Vec2); 4]) {
+        let i = self.0.len() as u32;
+        self.0.extend(corners.map(|c| c.0.to_array()));
+        self.1.extend(corners.map(|c| c.1.to_array()));
+        self.2.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; self.0.len()])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.0)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.1)
+            .with_inserted_indices(Indices::U32(self.2))
+    }
+}
+
+/// The materials of the moving water and its foam, and the frame they show.
+#[derive(Resource)]
+struct Waves {
+    water: Handle<StandardMaterial>,
+    foam: Handle<StandardMaterial>,
+    frame: usize,
+}
+
+/// The waves roll: the next frame of both images. As dark and shiny as the map in the rain.
+fn waves(time: Res<Time>, mut w: ResMut<Waves>, map: Option<Res<crate::editor::MapMaterial>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let frame = (time.elapsed_secs() * WAVES_FPS) as usize % WAVES_FRAMES;
+    if frame == w.frame {
+        return;
+    }
+    w.frame = frame;
+    let map = map.and_then(|m| materials.get(&m.0)).map(|m| (m.base_color, m.perceptual_roughness));
+    let at = Vec2::new((frame % WAVES_COLUMNS) as f32, (frame / WAVES_COLUMNS) as f32) / WAVES_COLUMNS as f32;
+    let water = Affine2::from_scale_angle_translation(Vec2::splat(1.0 / WAVES_COLUMNS as f32), 0.0, at);
+    let foam = Affine2::from_scale_angle_translation(Vec2::new(1.0, 1.0 / WAVES_FRAMES as f32), 0.0, Vec2::new(0.0, frame as f32 / WAVES_FRAMES as f32));
+    for (material, part) in [(&w.water, water), (&w.foam, foam)] {
+        let Some(mut m) = materials.get_mut(material) else { continue };
+        m.uv_transform = part;
+        if let Some((colour, rough)) = map {
+            (m.base_color, m.perceptual_roughness) = (colour, rough);
+        }
+    }
+}
+
 /// A sprite sheet ready to draw: its frames and material.
 type Look = (Vec<Handle<Mesh>>, Handle<StandardMaterial>);
 
@@ -210,8 +308,17 @@ pub struct Art {
 fn survey(mut commands: Commands, map: Res<MapRes>, level: Res<crate::levels::Level>, defs: Res<WaterDefs>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(shore) = Shore::new(&map.map) else {
         commands.remove_resource::<Shore>();
+        commands.remove_resource::<Waves>();
         return;
     };
+    let [water, foam] = ["", "_foam"].map(|part| {
+        // (no frame yet: `waves` picks the first)
+        materials.add(StandardMaterial { uv_transform: Affine2::from_scale(Vec2::splat(1.0 / WAVES_FRAMES as f32)), ..sprite::material(assets.load(format!("textures/{}{part}.png", level.water))) })
+    });
+    for (mesh, material) in shore.waves_meshes(&map.map).into_iter().zip([&water, &foam]) {
+        commands.spawn((InPlay, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), Transform::default(), NotShadowCaster));
+    }
+    commands.insert_resource(Waves { water, foam, frame: usize::MAX });
     let clear = StandardMaterial { alpha_mode: AlphaMode::Blend, unlit: true, ..default() };
     commands.spawn((InPlay, Mesh3d(meshes.add(shore.deep_mesh(defs.shallow, level.grey))), MeshMaterial3d(materials.add(clear.clone())), Transform::default(), NotShadowCaster, NotShadowReceiver));
     let mut look = |name: &str, size: f32, n: usize| (sheet(&mut meshes, size, size, n), materials.add(sprite::material(assets.load(format!("textures/{name}.png")))));

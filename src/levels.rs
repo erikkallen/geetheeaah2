@@ -45,6 +45,8 @@ pub struct Level {
     pub ambulance: String,
     /// The looks of the people on the street.
     pub people: Vec<String>,
+    /// The moving water: `<name>.png` and the foam at its shore, `<name>_foam.png` (water.rs).
+    pub water: String,
     /// What can fall from the sky ("rain", "snow"), now and then (weather.rs).
     pub weather: Vec<String>,
     /// How grey the light is: 0 in the sun, 1 at its bleakest (daynight.rs).
@@ -67,6 +69,7 @@ impl Default for Level {
             officer: "officer".into(),
             ambulance: "ambulance".into(),
             people: (1..=9).map(|i| format!("person_{i}")).collect(),
+            water: "waves".into(),
             weather: Vec::new(),
             grey: 0.0,
             hud: crate::style::Style::Neon,
