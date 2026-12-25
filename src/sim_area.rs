@@ -39,7 +39,7 @@ struct SimDefs {
 impl SimDefs {
     fn load(dir: &str) -> Result<SimDefs, String> {
         let file = format!("{dir}/sim_area.json");
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let text = crate::files::read(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["sim_area"].clone()).map_err(|e| format!("{file}: sim_area: {e}"))
     }

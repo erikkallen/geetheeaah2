@@ -55,7 +55,7 @@ pub(crate) struct CrowdDefs {
 impl CrowdDefs {
     fn load(dir: &str) -> Result<CrowdDefs, String> {
         let file = format!("{dir}/crowd.json");
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let text = crate::files::read(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["crowd"].clone()).map_err(|e| format!("{file}: crowd: {e}"))
     }

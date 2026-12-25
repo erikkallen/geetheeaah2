@@ -292,16 +292,12 @@ pub struct Defs {
 impl Defs {
     /// Every `*.json` in `dir`, merged.
     pub fn load(dir: &str) -> Result<Defs, String> {
-        let mut files: Vec<_> = std::fs::read_dir(dir)
+        let texts = crate::files::list(dir)
             .map_err(|e| format!("{dir}: {e}"))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        files.sort();
-        let texts = files
-            .iter()
-            .map(|p| std::fs::read_to_string(p).map(|t| (p.display().to_string(), t)).map_err(|e| format!("{}: {e}", p.display())))
+            .into_iter()
+            .filter(|n| n.ends_with(".json"))
+            .map(|n| format!("{dir}/{n}"))
+            .map(|p| crate::files::read(&p).map_err(|e| format!("{p}: {e}")).map(|t| (p, t)))
             .collect::<Result<Vec<_>, _>>()?;
         Defs::parse_all(texts.iter().map(|(name, text)| (name.as_str(), text.as_str())))
     }
@@ -377,7 +373,7 @@ impl Defs {
 /// `Defs` skips the section), like sim_area.rs's.
 pub fn settings<T: DeserializeOwned>(dir: &str, file: &str, name: &str) -> Result<T, String> {
     let file = format!("{dir}/{file}");
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+    let text = crate::files::read(&file).map_err(|e| format!("{file}: {e}"))?;
     let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
     serde_json::from_value(doc[name].clone()).map_err(|e| format!("{file}: {name}: {e}"))
 }

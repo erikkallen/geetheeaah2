@@ -19,6 +19,7 @@ mod dialog;
 mod editor;
 mod events;
 mod explosives;
+mod files;
 mod ferry;
 mod flames;
 mod garage;
@@ -64,6 +65,8 @@ mod traffic;
 mod vehicles;
 mod water;
 mod weapons;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod weather;
 mod world;
 
@@ -89,6 +92,10 @@ fn fast_scenarios() -> bool {
 
 /// Exits with the app's exit code (scenarios: 1 on FAIL).
 fn main() -> AppExit {
+    // the page starts the game (web.rs)
+    if cfg!(target_arch = "wasm32") {
+        return AppExit::Success;
+    }
     // a downloaded build may be started from anywhere: its assets lie next to it
     if !std::path::Path::new("assets").is_dir()
         && let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf()))
@@ -109,11 +116,20 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
     };
+    run(start, level)
+}
+
+fn run(start: AppState, level: String) -> AppExit {
     let fast = fast_scenarios();
     let present_mode = if fast { bevy::window::PresentMode::AutoNoVsync } else { default() };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
-            primary_window: Some(Window { title: "geetheeaah2".into(), present_mode, ..default() }),
+            // the last two: the page's canvas in the web version
+            primary_window: Some(Window { title: "geetheeaah2".into(), present_mode, canvas: Some("#game".into()), fit_canvas_to_parent: true, ..default() }),
+            ..default()
+        }).set(AssetPlugin {
+            // there are none; a browser would ask the server for one per file
+            meta_check: bevy::asset::AssetMetaCheck::Never,
             ..default()
         }))
         .add_plugins(EguiPlugin::default())

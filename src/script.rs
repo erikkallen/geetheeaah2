@@ -101,11 +101,10 @@ impl Scripts {
     /// Every `*.luau` in `dir`, by file stem.
     pub fn load(dir: &str) -> Result<Scripts, String> {
         let mut sources = Vec::new();
-        for e in std::fs::read_dir(dir).map_err(|e| format!("{dir}: {e}"))?.flatten() {
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "luau") {
-                let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-                sources.push((p.file_stem().unwrap().to_string_lossy().into_owned(), text));
+        for file in crate::files::list(dir).map_err(|e| format!("{dir}: {e}"))? {
+            if let Some(name) = file.strip_suffix(".luau") {
+                let text = crate::files::read(&format!("{dir}/{file}")).map_err(|e| format!("{dir}/{file}: {e}"))?;
+                sources.push((name.to_string(), text));
             }
         }
         sources.sort();

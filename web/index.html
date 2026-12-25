@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>geetheeaah2</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #eee; font: 18px sans-serif }
+  #game { display: block; outline: none }
+  #note { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none }
+</style>
+<canvas id="game"></canvas>
+<div id="note" role="status">Loading...</div>
+<script type="importmap">{ "imports": { "wasi_snapshot_preview1": "./wasi.js" } }</script>
+<script type="module">
+  import { setMemory } from "./wasi.js";
+  const note = document.getElementById("note");
+  try {
+    if (!await navigator.gpu?.requestAdapter()) throw new Error("this browser offers no WebGPU, which the game needs");
+    const { default: init, start } = await import("./pkg/geetheeaah2.js");
+    setMemory((await init()).memory);
+    note.remove();
+    // ?play&level=newyork is --play --level newyork
+    const args = [...new URLSearchParams(location.search)].map(([k, v]) => `--${k} ${v}`).join(" ");
+    start(args);
+  } catch (e) {
+    // how winit leaves start(): the game runs on
+    if (!String(e).includes("Using exceptions for control flow")) {
+      document.body.append(note);
+      note.textContent = `The game can't start: ${e.message ?? e}`;
+      throw e;
+    }
+  }
+</script>

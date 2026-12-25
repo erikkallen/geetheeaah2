@@ -86,7 +86,7 @@ pub struct PillDef {
 impl StaminaDefs {
     pub fn load(dir: &str) -> Result<StaminaDefs, String> {
         let file = format!("{dir}/stamina.json");
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let text = crate::files::read(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["stamina"].clone()).map_err(|e| format!("{file}: stamina: {e}"))
     }

@@ -106,7 +106,7 @@ pub struct ShopDefs(pub BTreeMap<String, ShopDef>);
 
 impl ShopDefs {
     pub fn load(file: &str) -> Result<ShopDefs, String> {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let text = crate::files::read(file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["shops"].clone()).map(ShopDefs).map_err(|e| format!("{file}: shops: {e}"))
     }

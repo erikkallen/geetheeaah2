@@ -239,15 +239,8 @@ fn setup(
     (file, level): (Option<Res<MapFile>>, Res<Level>),
 ) {
     let atlas = assets.load(&level.atlas);
-    let mut names: Vec<String> = std::fs::read_dir("assets/textures")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".png").map(String::from))
-        .filter(|n| !n.ends_with("_walk"))
-        .collect();
-    names.sort();
-    let sprites = names.into_iter().map(|n| (n.clone(), assets.load(format!("textures/{n}.png")))).collect();
+    let names = crate::files::list("assets/textures").unwrap_or_default();
+    let sprites = names.iter().filter_map(|n| n.strip_suffix(".png")).filter(|n| !n.ends_with("_walk")).map(|n| (n.to_string(), assets.load(format!("textures/{n}.png")))).collect();
     let path = file.map_or(level.map.clone(), |f| f.0.clone());
     let (map, status) = match Map::load(&path) {
         Ok(m) => (m, format!("loaded {path}")),

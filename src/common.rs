@@ -222,7 +222,7 @@ pub struct Rng(pub u64);
 
 impl Default for Rng {
     fn default() -> Self {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+        let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         Rng(seed | 1)
     }
 }

@@ -55,7 +55,7 @@ pub struct TrafficDefs {
 impl TrafficDefs {
     fn load(dir: &str) -> Result<TrafficDefs, String> {
         let file = format!("{dir}/traffic.json");
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let text = crate::files::read(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         serde_json::from_value(doc["traffic"].clone()).map_err(|e| format!("{file}: traffic: {e}"))
     }

@@ -8,6 +8,7 @@
 //! ferry.rs travels, save.rs loads, the editor picks.
 
 use crate::defs::{DEFS_DIR, Defs, settings};
+use crate::files::exists;
 use crate::editor::{Editor, MapRes};
 use crate::map::Map;
 use crate::missions::{self, Missions};
@@ -16,7 +17,6 @@ use bevy::prelude::*;
 use bevy::state::state::StateTransitionSystems;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// The first city, where the game starts.
 pub const CITY: &str = "city";
@@ -78,7 +78,7 @@ impl Default for Level {
 }
 
 fn texture(name: &str) -> bool {
-    Path::new(&format!("assets/textures/{name}.png")).exists()
+    exists(&format!("assets/textures/{name}.png"))
 }
 
 fn person(name: &str) -> bool {
@@ -92,16 +92,16 @@ impl Level {
         let missed = std::cell::RefCell::new(Vec::new());
         let missing = |what: &str| missed.borrow_mut().push(what.to_string());
         let car = |sprite: &str| defs.vehicles.values().any(|v| v.sprites.iter().any(|s| s == sprite)) && texture(sprite);
-        if !Path::new(&self.map).exists() {
+        if !exists(&self.map) {
             missing(&self.map);
             self.map = city.map;
         }
-        if !Path::new("assets").join(&self.atlas).exists() {
+        if !exists(&format!("assets/{}", self.atlas)) {
             missing(&self.atlas);
             self.atlas = city.atlas;
         }
-        for (file, dir) in [(&mut self.missions, ""), (&mut self.phones, DEFS_DIR)] {
-            if !file.is_empty() && !Path::new(dir).join(&*file).exists() {
+        for (file, dir) in [(&mut self.missions, String::new()), (&mut self.phones, format!("{DEFS_DIR}/"))] {
+            if !file.is_empty() && !exists(&format!("{dir}{file}")) {
                 missing(file);
                 file.clear();
             }

@@ -341,7 +341,7 @@ fn index_objects(objects: &[Object]) -> HashMap<(i32, i32), Vec<u32>> {
 
 impl Map {
     pub fn load(path: &str) -> Result<Map, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let text = crate::files::read(path).map_err(|e| e.to_string())?;
         ron::from_str(&text).map_err(|e| e.to_string())
     }
 

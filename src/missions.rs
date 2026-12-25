@@ -1495,7 +1495,7 @@ impl Ctx<'_, '_> {
             "defs" => {
                 let name: String = lua.unpack_multi(args)?;
                 let file = format!("{}/{name}.json", crate::defs::DEFS_DIR);
-                let text = std::fs::read_to_string(&file).map_err(|e| mlua::Error::runtime(format!("{file}: {e}")))?;
+                let text = crate::files::read(&file).map_err(|e| mlua::Error::runtime(format!("{file}: {e}")))?;
                 let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| mlua::Error::runtime(format!("{file}: {e}")))?;
                 ret(mlua::LuaSerdeExt::to_value(lua, &json)?)
             }
