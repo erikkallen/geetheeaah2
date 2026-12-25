@@ -18,8 +18,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 - **Shot people lie differently**: someone shot now gets the run-over sprite, with tyre tracks on it; give the shot their own dead sprite (both cities' looks), as the beaten have.
 - **Footprints**: walking through blood, oil or mud leaves a few footprints in that colour, fading like tyre marks (`src/tracks.rs`), for the player and pedestrians.
-- **The thrown motorcyclist keeps their colours**: a blue rider pulled or knocked off the bike turns into someone else.
-- **Pedestrians spin during dialogs**: while a speech box is up, people on the street turn round like mad.
 - **Jake first**: a new game starts with Jake's phone ringing alone; his missions work as the tutorial, and only then do the other callers ring ("we heard of your good work"). Saves from before must not lose anything.
 
 ## In progress
@@ -28,6 +26,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `fix/spinning-and-rider`: pedestrians stand still while a dialog, a menu or the map pauses play; whoever you pull off a motorbike keeps the clothes they rode in.
 - `feat/moving-water`: waves roll over all water and the open sea, foam laps at the shore, a look per city (`water` in levels.json, `tools/textures/waves.py`, `waves` in `src/water.rs`).
 - `feat/shader-flames`: fire is a shader (`assets/shaders/flames.wesl`, `src/flames.rs`): flames that lick, break off and cool, along a whole burning car or over petrol, lighting up what is around them.
 - `feat/map-screen`: Tab opens a full-screen map of the level you're in and pauses play: streets, shops, garages, churches, hospital, police station, ringing phones, the mission target and you. A minimap in the corner can follow later.

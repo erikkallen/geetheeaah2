@@ -338,6 +338,10 @@ pub(crate) fn wander(
     mut pedestrians: Query<(Entity, &mut Pedestrian, &mut Walk, &mut Transform, Option<&mut Panic>), (Without<Dead>, Without<Down>, Without<Frozen>)>,
 ) {
     let dt = time.delta_secs();
+    // paused: a step of no length would look blocked, and they'd turn away every frame
+    if dt == 0.0 {
+        return;
+    }
     // in the rain they hurry
     let walk = PEDESTRIAN_SPEED * weather.map_or(1.0, |w| w.hurry);
     let map = &map.map;
@@ -419,15 +423,20 @@ impl Tumble {
     }
 }
 
-/// A car's driver pulled out by `by` (carjacking): a pedestrian with a random look tumbles from
+/// A car's driver pulled out by `by` (carjacking): a pedestrian with a random look
+/// (off a motorbike, `bike`: its rider's) tumbles from
 /// `from` (in the car) to `to` (on the ground beside it), lies there knocked down for a moment,
 /// then gets up and runs away from `by`. Only in play mode, like `spawn_pedestrian`.
-pub fn throw_out(commands: &mut Commands, from: Vec3, to: Vec3, by: Entity) -> Entity {
+pub fn throw_out(commands: &mut Commands, from: Vec3, to: Vec3, by: Entity, bike: Option<Entity>) -> Entity {
     let away = to.xz() - from.xz();
     let e = spawn_pedestrian(commands, from, if away.length_squared() > 1e-6 { heading_of(away) } else { 0.0 });
     commands.queue(move |world: &mut World| {
         let left = world.resource_mut::<Rng>().range(THROWN_DOWN_TIME.0, THROWN_DOWN_TIME.1);
-        let look = world.get::<Pedestrian>(e).map_or(0, |p| p.look);
+        let rider = bike.map(|b| CAST.len() + crate::vehicles::rider_look(b, world.resource::<Level>().people.len()));
+        let look = world.get_mut::<Pedestrian>(e).map_or(0, |mut p| {
+            p.look = rider.unwrap_or(p.look);
+            p.look
+        });
         let looks = world.resource::<Looks>();
         let (lying, down) = (looks.lying.clone(), looks.down[look].clone());
         world.entity_mut(e).remove::<Walk>().insert((Down { left, by }, Tumble::new(from, to), Mesh3d(lying), MeshMaterial3d(down)));

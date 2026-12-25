@@ -179,11 +179,20 @@ fn ridden_motorbikes_have_a_rider() {
     let rider = game.get::<Rider>(ridden).0;
     assert_eq!(game.get::<ChildOf>(rider).parent(), ridden, "the rider sits on the bike");
     assert!(!game.has::<Rider>(parked), "a rider on a parked bike");
+    let colours = |g: &Game, e: Entity| {
+        let material = g.get::<MeshMaterial3d<StandardMaterial>>(e).0.clone();
+        let image = g.res::<Assets<StandardMaterial>>().get(&material).unwrap().base_color_texture.clone().unwrap();
+        // "person_3" of textures/person_3_walk.png or _down.png
+        image.path().unwrap().to_string().rsplit_once('_').unwrap().0.to_string()
+    };
+    let look = colours(&game, rider);
     at_door(&mut game, ridden);
     game.tap(KeyCode::KeyE);
     assert!(game.until(1.5, |g| g.res::<Driving>().0 == Some(ridden)), "not on the bike");
     game.frame();
     assert!(!game.has::<Rider>(ridden) && game.world().get_entity(rider).is_err(), "the AI rider is still on");
+    let thrown = game.all::<crate::common::Pedestrian>()[0];
+    assert_eq!(colours(&game, thrown), look, "the rider changed clothes on the way to the ground");
     let player = game.all::<crate::common::Player>()[0];
     assert_eq!(*game.get::<Visibility>(player), Visibility::Inherited, "the player doesn't show on the bike");
     game.tap(KeyCode::KeyE);

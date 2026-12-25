@@ -77,3 +77,17 @@ fn pedestrians_flee_from_where_the_player_died() {
         assert!(game.get::<Pedestrian>(e).pos.xz().distance(at.xz()) > 2.0 + 0.8 * crate::pedestrians::PANIC_SPEED, "didn't get away");
     }
 }
+
+/// While a dialog, a menu or the map pauses play nobody moves or turns (a step of no length
+/// looked like a blocked one, so they spun).
+#[test]
+fn nobody_turns_while_play_is_paused() {
+    let mut game = Game::new(maps::ground(20, 20));
+    let e = game.pedestrian(Vec3::new(10.5, 1.0, 10.5));
+    game.frames(2);
+    game.res_mut::<Time<Virtual>>().pause();
+    game.frame();
+    let was = game.get::<Transform>(e).rotation;
+    game.frames(5);
+    assert_eq!(game.get::<Transform>(e).rotation, was);
+}

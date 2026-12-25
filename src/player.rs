@@ -402,7 +402,7 @@ fn jack(
         j.pulled = true;
         // from the driver's seat, out past the player
         let seat = c.pos.lerp(j.door, 0.3).with_y(j.door.y);
-        crate::pedestrians::throw_out(&mut commands, seat, landing(&map.map, &c, j.door), pe);
+        crate::pedestrians::throw_out(&mut commands, seat, landing(&map.map, &c, j.door), pe, c.rider.then_some(j.car));
         crimes.write(Crime { by: pe, kind: CrimeKind::Assault, at: p.pos });
     }
     if j.t >= JACK_TIME {

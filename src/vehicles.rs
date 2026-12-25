@@ -124,6 +124,11 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
 #[derive(Component)]
 pub struct Rider(pub Entity);
 
+/// Which of the level's `people` looks (how many there are) rides motorbike `bike`.
+pub fn rider_look(bike: Entity, people: usize) -> usize {
+    bike.index_u32() as usize % people
+}
+
 /// Riders on and off motorbikes: one sits on every bike with a `Driver` (not a wreck), in a
 /// pedestrian's look (an officer's on a police bike), in the seated shape.
 #[allow(clippy::type_complexity)]
@@ -149,7 +154,7 @@ fn seat_riders(
                     (meshes.add(shapes::rider(shapes::BODY_HALF)), mats)
                 });
                 let n = mats.len() - 1;
-                let look = if police { n } else { e.index_u32() as usize % n };
+                let look = if police { n } else { rider_look(e, n) };
                 let seat = Transform::from_xyz(0.0, shapes::saddle(), 0.0).with_scale(Vec3::splat(shapes::RIDER_SCALE));
                 let child = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats[look].clone()), seat, ChildOf(e))).id();
                 commands.entity(e).insert(Rider(child));
