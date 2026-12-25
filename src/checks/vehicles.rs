@@ -259,3 +259,53 @@ fn wrecks_go_after_a_while_out_of_view() {
     game.frames(3);
     assert!(game.all::<Leftover>().is_empty() && game.world().get_entity(car).is_err(), "still there");
 }
+
+/// A car that blows up kills whoever sits in it or stands beside it, armour or not.
+#[test]
+fn an_exploding_car_kills_you_armour_or_not() {
+    use crate::common::{Armor, Health};
+    use crate::events::Died;
+    for inside in [true, false] {
+        for points in [0.0, 100.0] {
+            let mut game = Game::new(maps::strip(20));
+            game.place(Vec3::new(5.5, 1.0, 3.2));
+            let me = game.player;
+            game.world().entity_mut(me).insert(Armor { points, max: 100.0 });
+            let car = game.car("car_red", Vec3::new(5.5, 1.0, 2.6), EAST, true);
+            if inside {
+                game.drive(Some(car));
+            }
+            game.record::<Died>();
+            game.frame();
+            game.get_mut::<Health>(car).hp = 0.0;
+            game.frames(5);
+            assert!(game.has::<Wreck>(car), "no boom");
+            assert!(game.seen::<Died>().iter().any(|d| d.entity == me), "alive: inside {inside}, armour {points}");
+        }
+    }
+}
+
+/// A police car chasing at night, its alarm going, has its lights on until it burns out.
+#[test]
+fn a_wreck_has_no_lights() {
+    use crate::car_lights::{Lamp, LightsOn};
+    let mut game = Game::new(maps::strip(20));
+    game.place(Vec3::new(5.5, 1.0, 3.5));
+    let car = game.car("police_car", Vec3::new(10.5, 1.0, 2.6), EAST, true);
+    game.world().entity_mut(car).insert((Police::default(), Driver, crate::alarms::Alarm(60.0)));
+    game.res_mut::<LightsOn>().0 = true;
+    game.res_mut::<Wanted>().level = 1;
+    let lit = |g: &mut Game| {
+        let children: Vec<Entity> = g.get::<Children>(car).iter().collect();
+        children.into_iter().filter(|&c| g.has::<Lamp>(c) && *g.get::<Visibility>(c) != Visibility::Hidden).count()
+    };
+    game.frames(2);
+    assert!(lit(&mut game) > 0, "no lights to begin with");
+    game.get_mut::<crate::common::Health>(car).hp = 0.0;
+    game.frames(2);
+    assert!(game.has::<Wreck>(car), "no boom");
+    for _ in 0..40 {
+        game.frame();
+        assert_eq!(lit(&mut game), 0, "a wreck with lights");
+    }
+}

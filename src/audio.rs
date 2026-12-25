@@ -546,9 +546,9 @@ fn loops(
     marks: Res<crate::tracks::Marks>,
     cars: Query<&Car>,
     traffic: Query<(Entity, &Car, &crate::traffic::CarAi), Without<Frozen>>,
-    alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>)>,
-    police: Query<(Entity, &Car, &crate::police::Police), Without<Frozen>>,
-    ambulances: Query<(Entity, &Car, &Ambulance), Without<Frozen>>,
+    alarms: Query<(Entity, &Car), (With<crate::alarms::Alarm>, Without<Frozen>, Without<Wreck>)>,
+    police: Query<(Entity, &Car, &crate::police::Police), (Without<Frozen>, Without<Wreck>)>,
+    ambulances: Query<(Entity, &Car, &Ambulance), (Without<Frozen>, Without<Wreck>)>,
 ) {
     // alarms, sirens and tyres: each car its own
     let own = |e: Entity| e.to_bits() as u32 as usize;

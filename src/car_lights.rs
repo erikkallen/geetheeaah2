@@ -7,7 +7,7 @@
 //! What lights them: braking (`Lamps::brake`, set by vehicles.rs), the indicators
 //! (`Lamps::indicate`), a car alarm (alarms.rs `Alarm`: indicators and headlights blink orange),
 //! police chasing and ambulances on a job (roof lights flash), and `LightsOn` (headlights and
-//! tail lights of every manned car, for day and night).
+//! tail lights of every manned car, for day and night). A wreck's are all out.
 
 use crate::alarms::Alarm;
 use crate::common::{Driver, Driving, Wanted};
@@ -319,14 +319,14 @@ fn light_up(
     wanted: Res<Wanted>,
     missions: Option<Res<crate::missions::Missions>>,
     mut cars: Query<
-        (Entity, &mut Lamps, &Children, Option<&Alarm>, Option<&crate::police::Police>, Option<&crate::ambulance::Ambulance>, Has<crate::traffic::CarAi>, Has<Driver>),
+        (Entity, &mut Lamps, &Children, Option<&Alarm>, Option<&crate::police::Police>, Option<&crate::ambulance::Ambulance>, Has<crate::traffic::CarAi>, Has<Driver>, Has<crate::damage::Wreck>),
         Without<crate::sim_area::Frozen>,
     >,
     mut lamps: Query<(&Lamp, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let t = time.elapsed_secs();
     let ambulance_shift = missions.is_some_and(|m| m.side_job() == Some("ambulance"));
-    for (e, mut l, children, alarm, police, ambulance, ai, driver) in &mut cars {
+    for (e, mut l, children, alarm, police, ambulance, ai, driver, wreck) in &mut cars {
         l.hold = if l.brake { BRAKE_HOLD } else { (l.hold - time.delta_secs()).max(0.0) };
         let player = driving.0 == Some(e);
         let flashing = match (police, ambulance) {
@@ -339,7 +339,7 @@ fn light_up(
         let state = State { night: on.0 && (driver || player), brake: l.hold > 0.0, indicate, alarm: alarm.map(|a| a.0), flashing };
         for &child in children {
             let Ok((lamp, mut vis, mut mat)) = lamps.get_mut(child) else { continue };
-            let (lit, alt) = state.lit(*lamp, t);
+            let (lit, alt) = if wreck { (false, false) } else { state.lit(*lamp, t) };
             vis.set_if_neq(if lit { Visibility::Inherited } else { Visibility::Hidden });
             let want = &assets.materials[material(*lamp, alt)];
             if mat.0 != *want {

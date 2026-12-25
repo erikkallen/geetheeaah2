@@ -256,14 +256,14 @@ fn explode(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cars: Query<(Entity, &mut Car, &mut Health, &mut VehicleDamage, &mut MeshMaterial3d<StandardMaterial>, Has<Wreck>), Without<Sinking>>,
-    player: Single<(Entity, &Player, &Health), Without<Car>>,
+    player: Single<(Entity, &Player, &Health, Option<&Armor>), Without<Car>>,
     pedestrians: Query<(Entity, &Pedestrian, &Health), (Without<Dead>, Without<Car>)>,
     mut damage: MessageWriter<Damage>,
     mut exploded: MessageWriter<Exploded>,
 ) {
     let blasts: Vec<(Entity, Vec3, DamageDef)> =
         cars.iter().filter(|(_, _, hp, _, _, wreck)| !wreck && hp.hp <= 0.0).map(|(e, c, _, h, _, _)| (e, c.pos, h.def)).collect();
-    let (pe, p, ph) = *player;
+    let (pe, p, ph, armor) = *player;
     for &(e, pos, def) in &blasts {
         // the car itself: wreck texture, effects off, no driver
         let Ok((_, mut car, _, mut h, mut mat, _)) = cars.get_mut(e) else { continue };
@@ -328,7 +328,8 @@ fn explode(
         let driver = driving.0 == Some(e);
         let on_foot_hit = driving.0.is_none() && p.pos.xz().distance(pos.xz()) < def.explode_radius * PLAYER_BLAST;
         if driver || on_foot_hit {
-            damage.write(Damage { target: pe, amount: ph.max, source: Some(e) });
+            // no armor helps against this
+            damage.write(Damage { target: pe, amount: ph.max + armor.map_or(0.0, |a| a.points), source: Some(e) });
         }
         for (ped, at, hp) in &pedestrians {
             if at.pos.xz().distance(pos.xz()) < def.explode_radius {
