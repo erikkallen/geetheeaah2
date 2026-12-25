@@ -1423,6 +1423,9 @@ for sprite, x, y, z in (
     assert not near and (math.floor(x), y - 1, math.floor(z)) in blocks, f"{sprite} at {(x, y, z)}: {near or 'nothing to stand on'}"
     obj(x, z, sprite, PICKUP, angle=0.6, y=y)
 
+# Vince's phone, on the marina's quay ("marina" in assets/defs/missions.json)
+obj(39.5, 28.5, "phone_booth", 0.3, angle=PI / 2, lift=0.05, radius=0.12)
+
 # the ferry's pier: from the road in the city's north-east corner out over the beach (src/ferry.rs,
 # tools/newyork.py). What stood there goes, but the street lights.
 FERRY_X, FERRY_Z = (37, 45), (14, 15)

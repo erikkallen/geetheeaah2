@@ -1,6 +1,6 @@
 -- Ramona calls: Salazar's bookkeeper, on a quiet corner with two armed guards. He runs when the
 -- alarm goes; too far away and he's gone.
-rings_at("south side")
+rings_at("south suburb")
 rings_after("jake_3_cop")
 
 dialog("Ramona", {

@@ -80,8 +80,8 @@ part of it; F5 switches between the map you're editing and playing it.
   with police cars and officers behind them. Smashing through costs a good part of your speed (a
   motorbike most of it, a truck the least); or slow down and go round over the sidewalk.
 - **Missions:** Jake rings first, and his first three jobs show you how the city works. Do them well and Lola,
-  Ramona, Vince and Zeke call too, each on their own phone, with an arrow in their colour. Ramona's
-  are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
+  Ramona, Vince and Zeke call too, each on their own phone, with an arrow in their colour. Vince
+  calls from the marina and Ramona from the suburbs in the south. Ramona's jobs are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
   come too close or when they hear a shot. Jobs get harder as you go: a stolen car goes to
   a garage across town, dents cost money, and owners call the police. Vince plans
   bank heists: pick up the crew, wait at the wheel while they rob the bank, and get away from three

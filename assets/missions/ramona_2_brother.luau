@@ -1,12 +1,12 @@
 -- Salazar's brother Nando, on the west side with three guards and a car with the engine running.
 -- When the alarm goes he runs to it and is driven off. Stop the car, or lose him.
-rings_at("north side")
+rings_at("south-west suburb")
 
 local SPOT = vec(15.5, 1, 18.5) -- a street on the west side
 
 dialog("Ramona", {
     "{name}. The next one is Salazar's little brother. Nando drove the car the night they shot Hector.",
-    "He's collecting on the west side, with three guards. His own car stands right behind him, driver at the wheel.",
+    "He's collecting in the city, on the west side, with three guards. His own car stands right behind him, driver at the wheel.",
     "One shot and he's in it and gone. Shoot the tyres, burn it, block the road, I don't care. He doesn't go home.",
     "There's an SMG in the bin next to you. Hector bought it for the restaurant. It was that kind of restaurant.",
 })

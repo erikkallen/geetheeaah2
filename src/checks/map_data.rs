@@ -1127,7 +1127,14 @@ fn ramonas_places_are_on_the_map() {
         assert_eq!(map.exits(c).len(), 2, "{c}: no straight street for Nando's car");
         assert!([IVec3::Z, IVec3::NEG_Z].iter().all(|&d| map.blocks.get(&(c + d).to_array()).is_some_and(|b| b.surface == Surface::Ground)), "{c}: no sidewalk");
     }
-    let kerbs: Vec<_> = crate::kerbs::kerbs(map).into_iter().filter(|k| k.road == spot).collect();
+    let all = crate::kerbs::kerbs(map);
+    // near enough to their phones: the bookkeeper's corner in the suburb, Vince's wagon by the quay
+    let phones = crate::missions::Phones::find(map, &crate::missions::Phones::spots(&crate::levels::Level::default()));
+    for (name, range) in [("south suburb", 12.0..=20.0), ("marina", 3.0..=8.0)] {
+        let at = phones.at[phones.names[name]].xz();
+        assert!(all.iter().any(|k| range.contains(&k.at.xz().distance(at))), "no kerb {range:?} cells from the phone at {name}");
+    }
+    let kerbs: Vec<_> = all.into_iter().filter(|k| k.road == spot).collect();
     assert!(!kerbs.is_empty());
     for k in &kerbs {
         for dx in [-0.5, 0.0, 0.5] {

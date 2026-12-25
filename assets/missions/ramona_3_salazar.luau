@@ -1,11 +1,11 @@
 -- Victor Salazar himself, in the park by the west beach: armed, tough, with three guards round him
 -- and two more on the way in. He doesn't run.
-rings_at("south side")
+rings_at("south suburb")
 
 local PARK = vec(15, 1, 34.5)
 
 dialog("Ramona", {
-    "This is the last one, {name}. Victor sits in the park on the west side and waits for me to send somebody.",
+    "This is the last one, {name}. Victor sits in the park on the west side of the city and waits for me to send somebody.",
     "Five guards, and he shoots better than any of them. He won't run. A Salazar doesn't, he says.",
     "Buy armour first. Don't walk into the middle of them: stay back, let them come to you, a few at a time.",
     "Take the SMG again. And tell him Hector's kitchen is closed.",

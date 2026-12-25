@@ -18248,6 +18248,7 @@ objects:[
 (pos:(-15.500,2.0,-4.500),angle:0.600,sprite:"gun_molotov",size:(0.200,0.200)),
 (pos:(22.500,1.0,-35.500),angle:0.600,sprite:"gun_molotov",size:(0.200,0.200)),
 (pos:(46.500,1.0,27.500),angle:0.600,sprite:"gun_molotov",size:(0.200,0.200)),
+(pos:(39.500,1.0,28.500),angle:1.571,sprite:"phone_booth",size:(0.300,0.300),lift:0.05,radius:0.12),
 (pos:(42.500,1.0,14.070),angle:3.142,sprite:"street_light",size:(0.500,0.500),lift:0.60,radius:0.04,trunk:0.015),
 (pos:(42.500,1.0,15.930),sprite:"street_light",size:(0.500,0.500),lift:0.60,radius:0.04,trunk:0.015),
 (pos:(44.500,1.0,14.070),angle:3.142,sprite:"street_light",size:(0.500,0.500),lift:0.60,radius:0.04,trunk:0.015),
