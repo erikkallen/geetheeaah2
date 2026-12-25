@@ -24,6 +24,7 @@ mlua = { version = "0.12", features = ["luau", "send", "serde"] }
 bevy = { version = "0.20", features = ["webgpu"] }
 # the same version as the wasm-bindgen program that web/build.sh runs
 wasm-bindgen = "=0.2.130"
+web-sys = { version = "0.3", features = ["Window", "Storage"] }
 
 # fast-ish dev builds: optimise deps, keep our code quick to compile
 [profile.dev]

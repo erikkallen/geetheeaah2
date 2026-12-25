@@ -65,8 +65,11 @@ fn seen_file(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) 
 }
 
 /// `name` in `$XDG_DATA_HOME/geetheeaah2/`, else in `$HOME/.local/share/geetheeaah2/` (also the
-/// sound settings, audio.rs).
+/// sound settings, audio.rs). In a browser: its key in the page's storage (files.rs).
 pub fn data_file(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>, name: &str) -> Option<PathBuf> {
+    if cfg!(target_arch = "wasm32") {
+        return Some(PathBuf::from("geetheeaah2").join(name));
+    }
     let base = xdg.filter(|x| !x.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(home?).join(".local/share")))?;
     Some(base.join("geetheeaah2").join(name))
 }
@@ -161,16 +164,13 @@ pub fn fill(text: &str, with: &[(&str, String)]) -> String {
 }
 
 fn load_seen(file: &Option<PathBuf>) -> BTreeSet<String> {
-    let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let text = file.as_ref().and_then(|f| crate::files::kept(f).ok());
     text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 fn save_seen(file: &Option<PathBuf>, seen: &BTreeSet<String>) {
     let Some(f) = file else { return };
-    if let Some(dir) = f.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Err(e) = std::fs::write(f, serde_json::to_string(seen).unwrap()) {
+    if let Err(e) = crate::files::keep(f, &serde_json::to_string(seen).unwrap()) {
         warn!("{}: {e}", f.display());
     }
 }

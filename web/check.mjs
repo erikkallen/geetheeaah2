@@ -59,6 +59,19 @@ try {
   const cpu = await busy() - before, n = times.length - 1;
   const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
   console.log(`${query}: ${(n / (times[n] - times[0]) * 1000).toFixed(1)} fps, 99% of frames within ${gaps[Math.floor(n * 0.99)].toFixed(0)} ms, ${(cpu / n * 1000).toFixed(1)} ms CPU per frame`);
+  // F5 (the editor) and Tab (the map) must not be the browser's
+  await js(`window.taken = []; addEventListener("keydown", (e) => setTimeout(() => taken.push(e.key + ":" + e.defaultPrevented)), true)`);
+  for (const [k, code] of [["Tab", 9], ["Tab", 9], ["F5", 116], ["F5", 116]]) {
+    for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code });
+    await sleep(700);
+  }
+  console.log("keys the game took:", await js("taken.join(' ')"), "| sound:", await js("sounds.map((s) => s.state + ' at ' + s.currentTime.toFixed(1) + ' s').join()"));
+  if (await js("taken.some((t) => t.endsWith('false')) || !sounds.some((s) => s.state === 'running')")) failed = true;
+  console.log("kept:", await js("Object.keys(localStorage).join(' ')"));
+  // a save in slot 2 must show on the title screen of a new visit
+  await js(`localStorage.setItem("geetheeaah2/save-2.json", Date.now() - 7200000 + "\\n" + JSON.stringify({ level: "newyork", money: 1250 }))`);
+  await send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+  await sleep(4000);
   const shot = await send("Page.captureScreenshot");
   mkdirSync(join(here, "../target"), { recursive: true });
   writeFileSync(join(here, `../target/web-${port}.png`), Buffer.from(shot.data, "base64"));

@@ -14,4 +14,8 @@ Needs: `rustup target add wasm32-unknown-unknown`, WASI SDK 34 in `~/.local/opt/
   few system calls are in `wasi.js`.
 - Its C++ constructors must run exactly once, before Luau starts: `App::new()` does that.
 
-Not there yet: saves and settings are not kept, and the editor can't write maps. Sound is untested.
+- Saves and settings are in the page's local storage (`keep` and `kept` in `src/files.rs`).
+- `.github/workflows/release.yml` builds it for releases and puts it on https://erikkallen.nl/geetheeaah2/
+  (GitHub Pages; needs HTTPS, as browsers only offer WebGPU there and on localhost).
+
+The editor can't write maps in a browser.

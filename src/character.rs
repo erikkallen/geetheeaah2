@@ -100,8 +100,7 @@ fn keep(file: Res<LookFile>, look: Res<PlayerLook>, screen: Query<(), With<Chara
     }
     *kept = Some(look.clone());
     let Some(f) = file.0.as_ref().filter(|_| !first) else { return };
-    let _ = f.parent().map(std::fs::create_dir_all);
-    if let Err(e) = std::fs::write(f, serde_json::to_string(&*look).unwrap()) {
+    if let Err(e) = crate::files::keep(f, &serde_json::to_string(&*look).unwrap()) {
         warn!("{}: {e}", f.display());
     }
 }
@@ -228,7 +227,7 @@ pub struct CharacterPlugin;
 impl Plugin for CharacterPlugin {
     fn build(&self, app: &mut App) {
         let file = LookFile::default();
-        let kept = file.0.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        let kept = file.0.as_ref().and_then(|f| crate::files::kept(f).ok());
         app.insert_resource(kept.map_or_else(PlayerLook::default, |t| PlayerLook::read(&t)))
             .insert_resource(file)
             .add_systems(Last, keep)

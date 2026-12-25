@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
 <title>geetheeaah2</title>
 <link rel="icon" href="data:,">
 <style>
@@ -13,6 +14,10 @@
 <script type="importmap">{ "imports": { "wasi_snapshot_preview1": "./wasi.js" } }</script>
 <script type="module">
   import { setMemory } from "./wasi.js";
+  // browsers keep sound off until the first click or key
+  const sounds = [];
+  window.AudioContext = class extends AudioContext { constructor(...a) { super(...a); sounds.push(this); } };
+  for (const on of ["pointerdown", "keydown"]) addEventListener(on, () => sounds.forEach((s) => s.state === "suspended" && s.resume()), true);
   const note = document.getElementById("note");
   try {
     if (!await navigator.gpu?.requestAdapter()) throw new Error("this browser offers no WebGPU, which the game needs");
@@ -30,4 +35,5 @@
       throw e;
     }
   }
+  window.sounds = sounds; // for check.mjs
 </script>

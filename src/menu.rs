@@ -38,11 +38,16 @@ pub enum Item {
     Quit,
 }
 
-const TITLE: &[Item] = &[Item::Play, Item::Load, Item::Player, Item::Editor, Item::Quit];
+const TITLE: &[Item] = quit_last(&[Item::Play, Item::Load, Item::Player, Item::Editor, Item::Quit]);
 const LOADS: &[Item] = &[Item::LoadSlot(0), Item::LoadSlot(1), Item::LoadSlot(2), Item::LoadSlot(3), Item::Back];
 const SAVES: &[Item] = &[Item::SaveSlot(0), Item::SaveSlot(1), Item::SaveSlot(2), Item::SaveSlot(3), Item::Back];
 const _: () = assert!(LOADS.len() == SLOTS + 1 && SAVES.len() == SLOTS + 1);
-const PAUSE: &[Item] = &[Item::Continue, Item::Title, Item::Editor, Item::Quit];
+const PAUSE: &[Item] = quit_last(&[Item::Continue, Item::Title, Item::Editor, Item::Quit]);
+
+/// Without the Quit at the end in a browser: you close the page.
+const fn quit_last(items: &'static [Item]) -> &'static [Item] {
+    if cfg!(target_arch = "wasm32") { items.split_at(items.len() - 1).0 } else { items }
+}
 
 impl Item {
     fn label(self) -> &'static str {

@@ -392,14 +392,11 @@ impl Default for SoundSettings {
 impl SoundSettings {
     /// The file's settings, or the defaults if there is none (or it can't be read).
     pub fn load(file: &std::path::Path) -> SoundSettings {
-        std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        crate::files::kept(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save(&self, file: &std::path::Path) {
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(file, serde_json::to_string_pretty(self).unwrap()) {
+        if let Err(e) = crate::files::keep(file, &serde_json::to_string_pretty(self).unwrap()) {
             warn!("{}: {e}", file.display());
         }
     }

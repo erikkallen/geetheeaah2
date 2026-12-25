@@ -1,5 +1,6 @@
-# Playable builds for Linux, Windows and macOS. A pushed tag `v*` makes a GitHub release with
+# Playable builds for Linux, Windows, macOS and the web. A pushed tag `v*` makes a GitHub release with
 # them; "Run workflow" on the Actions page only builds them (downloads on the run's page).
+# Both put the web version on https://erikkallen.nl/geetheeaah2/ ("Run workflow": on main only).
 name: Release
 
 on:
@@ -65,8 +66,58 @@ jobs:
           path: geetheeaah2-*.*
           if-no-files-found: error
 
+  web:
+    runs-on: ubuntu-latest
+    env:
+      DIR: geetheeaah2-web
+      WASM_BINDGEN: wasm-bindgen
+      SDK: wasi-sdk-34.0-x86_64-linux
+      SDK_SHA256: b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: WASI SDK and wasm-bindgen
+        run: |
+          curl -fsSL -o sdk.tar.gz "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$SDK.tar.gz"
+          echo "$SDK_SHA256  sdk.tar.gz" | sha256sum -c
+          tar xzf sdk.tar.gz -C "$RUNNER_TEMP"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/$SDK" >> "$GITHUB_ENV"
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | grep -oP 'version = "\K[^"]+')
+          command -v wasm-bindgen > /dev/null && [ "$(wasm-bindgen --version)" = "wasm-bindgen $version" ] ||
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+      - run: web/build.sh --locked
+      - name: Pack
+        run: |
+          mkdir "$DIR"
+          cp -r assets web/index.html web/wasi.js web/pkg "$DIR"
+          rm -r "$DIR/assets/maps/test"
+          zip -qr "$DIR.zip" "$DIR"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: geetheeaah2-web.zip
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: geetheeaah2-web
+
+  pages:
+    needs: web
+    if: ${{ github.ref_type == 'tag' || github.ref_name == 'main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
   release:
-    needs: build
+    needs: [build, web]
     # with the builds that worked: "Re-run failed jobs" adds the others to the release later
     if: ${{ !cancelled() && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
@@ -75,6 +126,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          # not Pages' own
+          pattern: "{linux,windows,macos,web}*"
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}

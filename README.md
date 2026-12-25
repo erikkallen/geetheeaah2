@@ -2,6 +2,9 @@
 
 # geetheeaah2
 
+**[▶ Run in browser](https://erikkallen.nl/geetheeaah2/)** (a recent Chrome or another browser with
+WebGPU; a keyboard; the first visit downloads some tens of MB), or [download it](#ready-made-builds).
+
 A top-down 2.5D crime game in Rust and [Bevy](https://bevyengine.org) 0.20, in the spirit of the
 early ones: two cities from the 80s, seen from straight above. Start out in a sunny, neon-lit
 Miami spread over a group of islands: take cars, answer ringing phones, do jobs for people you
@@ -147,7 +150,14 @@ and macOS (Apple silicon and Intel): unpack and start `geetheeaah2` in the folde
 isn't signed by Apple; if macOS refuses to open it, run `xattr -dr com.apple.quarantine <folder>` first.
 
 To make a release: `git tag v0.1.0 && git push origin v0.1.0`; GitHub Actions
-(`.github/workflows/release.yml`) builds all three and attaches them.
+(`.github/workflows/release.yml`) builds all of them, attaches them and puts the web version online.
+
+### In a browser
+
+Play it at [erikkallen.nl/geetheeaah2](https://erikkallen.nl/geetheeaah2/). Your saves and settings stay in
+that browser: clearing its site data deletes them. The map editor works, but can't save maps there.
+`geetheeaah2-web.zip` in the releases is the same, to host yourself: it needs a web server
+(`python3 -m http.server` in its folder will do). How to build it: [web/README.md](web/README.md).
 
 The first build takes a while: it compiles Bevy, with dependencies fully optimised so the game
 runs smoothly in debug builds. Later builds only recompile the game.

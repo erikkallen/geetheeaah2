@@ -32,7 +32,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use web_time::{Duration, SystemTime};
 
 /// The mat's sprite.
 pub const MAT: &str = "church";
@@ -65,8 +65,8 @@ impl SaveFile {
     /// What's in each slot.
     pub fn slots(&self) -> [Slot; SLOTS] {
         std::array::from_fn(|n| {
-            let Some(file) = self.slot(n).filter(|f| f.exists()) else { return Slot::Empty };
-            let written = std::fs::metadata(&file).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+            let Some(file) = self.slot(n) else { return Slot::Empty };
+            let Some(written) = crate::files::kept_since(&file) else { return Slot::Empty };
             Save::read(&file).map_or(Slot::Broken, |s| Slot::Saved(Box::new(s), written))
         })
     }
@@ -170,19 +170,13 @@ pub struct Save {
 }
 
 impl Save {
-    /// Written next to the old save and then put in its place, so a crash halfway keeps the old.
     pub fn write(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let new = file.with_extension("json.new");
-        std::fs::write(&new, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(new, file)
+        crate::files::keep(file, &serde_json::to_string_pretty(self)?)
     }
 
     /// `None`: no save, or one that can't be read (said in the log).
     pub fn read(file: &Path) -> Option<Save> {
-        let text = std::fs::read_to_string(file).ok()?;
+        let text = crate::files::kept(file).ok()?;
         serde_json::from_str(&text).inspect_err(|e| warn!("{}: {e}", file.display())).ok()
     }
 
