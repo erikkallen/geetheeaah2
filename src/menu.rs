@@ -12,7 +12,8 @@ use crate::character::{CharacterScreen, CharacterSelect};
 use crate::dialog::Dialog;
 use crate::editor::{Editor, MapRes, MeshView};
 use crate::levels::Edited;
-use crate::save::{Save, SaveFile};
+use crate::levels::Levels;
+use crate::save::{SLOTS, SaveFile, latest};
 use crate::style::{self, Kit, Look, Style};
 use bevy::input::InputSystems;
 use bevy::input::keyboard::keyboard_input_system;
@@ -23,8 +24,13 @@ use bevy::prelude::*;
 #[derive(Message, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
     Play,
-    /// Go on from the save (save.rs).
+    /// Shows the saves to go on from.
     Load,
+    /// Go on from this save, or write it (save.rs).
+    LoadSlot(usize),
+    SaveSlot(usize),
+    /// Out of the saves, without doing anything.
+    Back,
     Continue,
     Player,
     Title,
@@ -33,6 +39,9 @@ pub enum Item {
 }
 
 const TITLE: &[Item] = &[Item::Play, Item::Load, Item::Player, Item::Editor, Item::Quit];
+const LOADS: &[Item] = &[Item::LoadSlot(0), Item::LoadSlot(1), Item::LoadSlot(2), Item::LoadSlot(3), Item::Back];
+const SAVES: &[Item] = &[Item::SaveSlot(0), Item::SaveSlot(1), Item::SaveSlot(2), Item::SaveSlot(3), Item::Back];
+const _: () = assert!(LOADS.len() == SLOTS + 1 && SAVES.len() == SLOTS + 1);
 const PAUSE: &[Item] = &[Item::Continue, Item::Title, Item::Editor, Item::Quit];
 
 impl Item {
@@ -40,6 +49,8 @@ impl Item {
         match self {
             Item::Play => "Play",
             Item::Load => "Load game",
+            Item::LoadSlot(n) | Item::SaveSlot(n) => ["Save 1", "Save 2", "Save 3", "Save 4"][n],
+            Item::Back => "Back",
             Item::Continue => "Continue",
             Item::Player => "Choose player",
             Item::Title => "Title screen",
@@ -124,10 +135,11 @@ fn menu_keys(
     if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
         picked.write(menu.items[menu.selected]);
     }
+    let back = menu.items.contains(&Item::Back);
+    if keys.just_pressed(KeyCode::Escape) && (back || *state.get() == AppState::Play) {
+        picked.write(if back { Item::Back } else { Item::Continue });
+    }
     if *state.get() == AppState::Play {
-        if keys.just_pressed(KeyCode::Escape) {
-            picked.write(Item::Continue);
-        }
         // Escape stays held: forgotten, its key repeat would count as pressing it again
         swallow(&mut keys, &mut mouse, &mut scroll, &[KeyCode::Escape]);
     }
@@ -143,13 +155,15 @@ pub fn swallow(keys: &mut ButtonInput<KeyCode>, mouse: &mut ButtonInput<MouseBut
     *scroll = default();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn act(
     mut commands: Commands,
     mut picked: MessageReader<Item>,
     mut menus: Query<(Entity, &mut Menu)>,
     (lines, mut texts): (Query<(&Line, &Children)>, Query<&mut Text>),
     (map, ed, edited): (Option<Res<MapRes>>, Option<Res<Editor>>, Option<Res<Edited>>),
-    mut next: ResMut<NextState<AppState>>,
+    (state, mut next): (Res<State<AppState>>, ResMut<NextState<AppState>>),
+    (look, file, levels): (Look, Option<Res<SaveFile>>, Option<Res<Levels>>),
     mut time: ResMut<Time<Virtual>>,
     mut select: ResMut<CharacterSelect>,
     dialog: Option<Res<Dialog>>,
@@ -160,7 +174,12 @@ fn act(
             Item::Play => next.set(AppState::Play),
             Item::Title => next.set(AppState::Title),
             Item::Editor => next.set(AppState::Editor),
-            Item::Load => {} // save.rs
+            Item::LoadSlot(_) => {} // save.rs
+            Item::Load | Item::Back if *state.get() == AppState::Title => {
+                menus.iter().for_each(|(e, _)| commands.entity(e).despawn());
+                spawn_sky(&mut commands, &look.of(Style::Neon), if *item == Item::Load { LOADS } else { TITLE }, file.as_deref(), levels.as_deref());
+            }
+            Item::Load => {}
             Item::Player => select.pending = true,
             Item::Quit => {
                 let unsaved = map.as_ref().zip(ed.as_ref()).is_some_and(|(m, e)| m.generation != e.saved) || edited.as_ref().is_some_and(|e| !e.0.is_empty());
@@ -179,7 +198,8 @@ fn act(
                 }
                 exit.write(AppExit::Success);
             }
-            Item::Continue => {
+            // out of the pause menu, or done in the church
+            Item::Continue | Item::SaveSlot(_) | Item::Back => {
                 menus.iter().for_each(|(e, _)| commands.entity(e).despawn());
                 // a dialog that opened just as you paused goes on waiting
                 if !dialog.as_ref().is_some_and(|d| d.is_open()) {
@@ -247,14 +267,15 @@ fn screen(items: &'static [Item], selected: usize, z: i32, style: Style) -> impl
     )
 }
 
-/// `saved`: what's in the save, under "Load game".
-fn lines(parent: &mut ChildSpawnerCommands, kit: &Kit, items: &'static [Item], saved: Option<String>) {
+/// `below`: smaller text under a line.
+fn lines(parent: &mut ChildSpawnerCommands, kit: &Kit, items: &'static [Item], below: impl Fn(Item) -> Option<String>) {
+    let width = if items.contains(&Item::Back) { 420.0 } else { 300.0 };
     for (i, &item) in items.iter().enumerate() {
-        let below = saved.clone().filter(|_| item == Item::Load);
+        let below = below(item);
         parent
             .spawn((
                 Line(i),
-                Node { width: px(300.0), padding: UiRect::axes(px(12.0), px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, border: UiRect::all(px(2.0)), border_radius: BorderRadius::all(px(if kit.neon() { 14.0 } else { 3.0 })), ..default() },
+                Node { width: px(width), padding: UiRect::axes(px(12.0), px(8.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, border: UiRect::all(px(2.0)), border_radius: BorderRadius::all(px(if kit.neon() { 14.0 } else { 3.0 })), ..default() },
                 BackgroundColor::default(),
                 BorderColor::default(),
                 BoxShadow::default(),
@@ -280,13 +301,19 @@ fn lines(parent: &mut ChildSpawnerCommands, kit: &Kit, items: &'static [Item], s
     parent.spawn((Text::new("Up / Down and Enter, or the mouse"), kit.body(15.0), TextColor(CREAM)));
 }
 
-fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<Res<SaveFile>>, look: Look) {
-    let kit = look.of(Style::Neon);
-    let saved = file.and_then(|f| Save::read(f.0.as_deref()?));
-    // a save: that's where most will want to go on
-    let selected = if saved.is_some() { 1 } else { 0 };
+fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<Res<SaveFile>>, levels: Option<Res<Levels>>, look: Look) {
     // coming from play indoors: the building is whole again
     view.set_if_neq(MeshView::default());
+    spawn_sky(&mut commands, &look.of(Style::Neon), TITLE, file.as_deref(), levels.as_deref());
+}
+
+/// The title with `items`: its own, or the saves.
+fn spawn_sky(commands: &mut Commands, kit: &Kit, items: &'static [Item], file: Option<&SaveFile>, levels: Option<&Levels>) {
+    let slots = file.map(|f| f.slots());
+    let last = slots.as_ref().and_then(|s| latest(s));
+    let text = |n: usize| Some(slots.as_ref()?[n].text(levels?));
+    // a save: that's where most will want to go on, from the last one
+    let selected = if items == LOADS { last.unwrap_or(0) } else if last.is_some() { 1 } else { 0 };
     // the setting sun, with stripes of sky through its lower half
     let mut sun = vec![ColorStop::percent(LEMON, 0.0), ColorStop::percent(ORANGE, 45.0)];
     for (from, to) in [(52.0, 54.0), (62.0, 65.0), (72.0, 76.0), (82.0, 87.0), (93.0, 99.0)] {
@@ -299,7 +326,7 @@ fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<
         ColorStop::percent(ORANGE.with_alpha(0.35), 100.0),
     ];
     commands
-        .spawn((DespawnOnExit(AppState::Title), screen(TITLE, selected, 0, kit.style), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
+        .spawn((DespawnOnExit(AppState::Title), screen(items, selected, 0, kit.style), BackgroundGradient::from(LinearGradient::to_bottom(sky))))
         .with_children(|root| {
             // the sun behind the name: a row of no height, so the name is drawn over it
             root.spawn(Node { height: px(0.0), justify_content: JustifyContent::Center, ..default() }).with_child((
@@ -307,16 +334,34 @@ fn spawn_title(mut commands: Commands, mut view: ResMut<MeshView>, file: Option<
                 BackgroundGradient::from(LinearGradient::to_bottom(sun)),
             ));
             root.spawn((Text::new("Geetheeaah 2"), kit.title(150.0), Node { margin: UiRect::bottom(px(110.0)), ..default() }));
-            lines(root, &kit, TITLE, Some(saved.map_or("save your game in a church".into(), |s| s.summary())));
+            lines(root, kit, items, |item| match item {
+                Item::Load => Some(last.and_then(text).unwrap_or("save your game in a church".into())),
+                Item::LoadSlot(n) => text(n),
+                _ => None,
+            });
         });
 }
 
-fn spawn_pause(commands: &mut Commands, kit: &Kit) {
-    let back = if kit.neon() { NIGHT } else { Color::srgb_u8(12, 10, 16) };
+/// In play, over the game (its time already stopped): which save to write. `texts`: what's in them.
+pub fn spawn_saves(commands: &mut Commands, kit: &Kit, texts: [String; SLOTS], selected: usize) {
     commands
-        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 0, 20, kit.style), BackgroundColor(back.with_alpha(0.75))))
+        .spawn((DespawnOnExit(AppState::Play), screen(SAVES, selected, 20, kit.style), BackgroundColor(shade(kit))))
+        .with_children(|root| {
+            root.spawn((Text::new(kit.words("save game")), kit.title(72.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
+            lines(root, kit, SAVES, |item| if let Item::SaveSlot(n) = item { Some(texts[n].clone()) } else { None });
+        });
+}
+
+/// What the game is seen through behind a menu.
+fn shade(kit: &Kit) -> Color {
+    (if kit.neon() { NIGHT } else { Color::srgb_u8(12, 10, 16) }).with_alpha(0.75)
+}
+
+fn spawn_pause(commands: &mut Commands, kit: &Kit) {
+    commands
+        .spawn((DespawnOnExit(AppState::Play), screen(PAUSE, 0, 20, kit.style), BackgroundColor(shade(kit))))
         .with_children(|root| {
             root.spawn((Text::new(kit.words("paused")), kit.title(88.0), Node { margin: UiRect::bottom(px(20.0)), ..default() }));
-            lines(root, kit, PAUSE, None);
+            lines(root, kit, PAUSE, |_| None);
         });
 }

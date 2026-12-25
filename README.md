@@ -141,8 +141,9 @@ runs smoothly in debug builds. Later builds only recompile the game.
 ## Controls
 
 To save, walk into a church and stand on the mat (not during a mission or side job, or while the
-police want you). "Load game" on the title screen goes on from there; "Play" starts over. There is one
-save, `$XDG_DATA_HOME/geetheeaah2/save.json` (usually under `~/.local/share`).
+police want you). There are four saves: pick one there, and one to go on from under "Load game" on
+the title screen; "Play" starts over. They are `save.json`, `save-2.json` and on in
+`$XDG_DATA_HOME/geetheeaah2/` (usually under `~/.local/share`).
 
 Menus (the title screen, and the pause menu that Esc opens in play): ↑ / ↓ (or W / S) and Enter,
 or the mouse. Esc closes the pause menu. The title screen has play, load game, choose player, map

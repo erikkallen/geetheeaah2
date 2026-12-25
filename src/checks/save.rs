@@ -66,7 +66,15 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     game.frame();
     assert!(said(&mut game).contains("mission") && !file.exists());
     game.res_mut::<Missions>().run = None;
+    game.res_mut::<crate::dialog::Dialog>().close(); // Jake's
     game.frames(2);
+    // it asks where: all empty, the first is offered; the game waits
+    assert!(game.res::<Time<Virtual>>().is_paused() && !file.exists());
+    let menu = game.all::<Menu>()[0];
+    assert_eq!(game.get::<Menu>(menu).selected, 0);
+    game.tap(KeyCode::Enter);
+    game.frames(2);
+    assert!(!game.res::<Time<Virtual>>().is_paused() && game.all::<Menu>().is_empty());
     assert_eq!(said(&mut game), "Game saved");
     assert_eq!(Save::read(&file).unwrap().summary(), "Sam, $1,250, 2 missions");
 
@@ -74,6 +82,27 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     game.res_mut::<Money>().0 = 7;
     game.frames(5);
     assert_eq!(Save::read(&file).unwrap().money, 1250);
+    assert!(game.all::<Menu>().is_empty(), "asked twice");
+
+    // the next visit: this game's own slot again; Escape doesn't save, the third slot is another file
+    let visit = |game: &mut Game, key: KeyCode, downs: u32| {
+        game.place(mat + Vec3::Z * 3.0);
+        game.frames(2);
+        game.place(mat);
+        game.frames(2);
+        let menu = game.all::<Menu>()[0];
+        assert_eq!(game.get::<Menu>(menu).selected, 0);
+        (0..downs).for_each(|_| game.tap(KeyCode::ArrowDown));
+        game.tap(key);
+        game.frames(2);
+        assert!(game.all::<Menu>().is_empty() && !game.res::<Time<Virtual>>().is_paused());
+    };
+    visit(&mut game, KeyCode::Escape, 0);
+    assert_eq!(Save::read(&file).unwrap().money, 1250);
+    visit(&mut game, KeyCode::Enter, 2);
+    let third = dir.join("save-3.json");
+    assert_eq!((Save::read(&third).unwrap().money, Save::read(&file).unwrap().money), (7, 1250));
+    std::fs::remove_file(third).unwrap();
 
     // starting over forgets the missions; the save stays
     game.world().write_message(Item::Title);
@@ -87,6 +116,14 @@ fn saved_in_a_church_and_loaded_from_the_title() {
 
     // loading brings it all back, outside the church's door
     game.world().write_message(Item::Title);
+    game.frames(2);
+    game.tap(KeyCode::Enter);
+    game.frames(2);
+    let menu = game.all::<Menu>()[0];
+    assert_eq!((game.all::<Menu>().len(), game.get::<Menu>(menu).selected), (1, 0), "the saves, the last one chosen");
+    game.tap(KeyCode::Escape);
+    game.frames(2);
+    game.tap(KeyCode::Enter); // back on the title, and in again
     game.frames(2);
     game.tap(KeyCode::Enter);
     game.frames(2);
@@ -108,7 +145,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     assert_eq!(Save::read(&file).unwrap().summary(), "Kim, $99, 3 missions");
     game.world().write_message(Item::Title);
     game.frames(2);
-    game.world().write_message(Item::Load);
+    game.world().write_message(Item::LoadSlot(0));
     game.frames(3);
     game.player = game.all::<Player>()[0];
     assert_eq!(game.res::<crate::levels::Level>().name, "city");
@@ -121,7 +158,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     std::fs::write(&file, "{ not a save").unwrap();
     game.world().write_message(Item::Title);
     game.frames(2);
-    game.world().write_message(Item::Load);
+    game.world().write_message(Item::LoadSlot(0));
     game.frames(2);
     assert_eq!(*game.res::<State<AppState>>().get(), AppState::Title);
     std::fs::remove_dir_all(dir).unwrap();

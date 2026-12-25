@@ -152,6 +152,8 @@ fn across_and_back_and_loading_there() {
     game.get_mut::<Health>(player).hp = 40.0;
     game.place(Vec3::new(4.5, 1.0, 1.0));
     game.frames(2);
+    game.world().write_message(Item::SaveSlot(0));
+    game.frames(2);
     let save = Save::read(&file).unwrap();
     assert_eq!((save.level.as_str(), save.summary().as_str()), ("newyork", "Sam, $150, 4 missions"));
     game.world().write_message(Item::Title);
@@ -161,7 +163,7 @@ fn across_and_back_and_loading_there() {
     assert_eq!((game.res::<Missions>().done[jake], game.res::<Money>().0, guns(&game)), (0, 0, vec![]));
     game.world().write_message(Item::Title);
     game.frames(2);
-    game.world().write_message(Item::Load);
+    game.world().write_message(Item::LoadSlot(0));
     land(&mut game, "newyork");
     assert_eq!((guns(&game), game.res::<Money>().0), (vec![("shotgun".to_string(), 7)], 150));
     assert_eq!(game.get::<Health>(game.player).hp, 40.0);
