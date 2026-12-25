@@ -9,7 +9,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## To do
 
 - **Things to do between missions**, each a feature of its own, as Lua side jobs where that fits:
-  - Hidden packages: a number of them in each city, a reward for every few; found ones are saved.
   - Stunt jumps: ramps that pay for a long enough jump.
 
 ## In progress
@@ -18,6 +17,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/hidden-packages`: ten in each city, with a gun and money for the third, sixth and last; the found ones are saved, the map screen counts them (`src/packages.rs`, `assets/defs/packages.json`).
 - `feat/safehouses`: four front doors for sale in each city; save on the mat of one you own, and a car left in its bay is there again after loading or the ferry, repaired, with its upgrades (`src/homes.rs`, `assets/defs/homes.json`).
 - `feat/gangster-cars`: a gangster car per city (`car_lowrider`, `ny_brougham`; `assets/defs/gangster_cars.json`), and cars with a radio you hear from outside (`loud_radio` in a vehicle def is the chance, `LoudRadio` in `src/audio.rs`; the `radio_out` sounds). Not listened to by the agent: `radio_out`'s dB in `tools/gen_sounds.py` and `outside` in `tools/radio.py` are the knobs.
 - `feat/save-slots`: four saves (`save.json`, the one people had, and `save-2.json` and on); the church and "Load game" ask which, each with the city, money, missions and how long ago (`Slot` in `src/save.rs`).

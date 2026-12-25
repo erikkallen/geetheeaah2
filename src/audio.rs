@@ -726,8 +726,17 @@ fn ambience(
     }
 }
 
-/// MISSION PASSED / FAILED (the banner, the frame it's set) and the dialog's lines going by.
-fn mission_sounds(mut req: ResMut<Requests>, guidance: Option<Res<crate::missions::Guidance>>, dialog: Option<Res<crate::dialog::Dialog>>, mut lines: Local<usize>) {
+/// A hidden package found, MISSION PASSED / FAILED (the banner, the frame it's set) and the dialog's lines going by.
+fn mission_sounds(
+    mut req: ResMut<Requests>,
+    found: Query<&crate::packages::PackageText, Changed<Text>>,
+    guidance: Option<Res<crate::missions::Guidance>>,
+    dialog: Option<Res<crate::dialog::Dialog>>,
+    mut lines: Local<usize>,
+) {
+    if found.iter().any(|t| t.is_new()) {
+        req.once.push((Sfx::Passed, None));
+    }
     if let Some(g) = guidance.filter(|g| g.is_changed())
         && let Some((passed, _)) = &g.banner
     {

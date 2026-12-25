@@ -9,6 +9,38 @@ use crate::missions::Missions;
 use crate::save::{Save, SaveFile, SaveText};
 use crate::weapons::WeaponBar;
 
+/// Found once, with a reward for the third; a save keeps which.
+fn hidden_packages(game: &mut Game) {
+    use crate::packages::{Package, PackageDefs, PackageText};
+    let places = [Vec3::new(2.5, 1.0, 2.5), Vec3::new(4.5, 1.0, 2.5), Vec3::new(6.5, 1.0, 2.5), Vec3::new(8.5, 1.0, 2.5)];
+    game.res_mut::<PackageDefs>().places.insert("city".into(), places.to_vec());
+    let play = |game: &mut Game, item: Item| {
+        game.world().write_message(Item::Title);
+        game.frames(2);
+        game.world().write_message(item);
+        game.frames(3);
+        game.player = game.all::<Player>()[0];
+        game.all::<Package>().len()
+    };
+    assert_eq!(play(game, Item::Play), 4);
+    let guns = |g: &Game| g.app.world().get::<WeaponBar>(g.player).map_or(vec![], |b| b.guns.iter().map(|w| w.kind.clone()).collect::<Vec<_>>());
+    let (start, before) = (game.res::<Money>().0, guns(game));
+    for (n, &at) in places[..3].iter().enumerate() {
+        game.place(at);
+        game.frames(3); // taken once
+        assert_eq!(game.all::<Package>().len(), 3 - n);
+        assert_eq!(game.res::<Money>().0 - start, [250, 500, 1750][n]);
+    }
+    assert!(!before.contains(&"smg".to_string()) && guns(game).contains(&"smg".to_string()));
+    let e = game.all::<PackageText>()[0];
+    assert_eq!(game.get::<Text>(e).0, "Package 3 of 4, smg, $1,250");
+    game.world().write_message(Item::SaveSlot(1));
+    game.frames(2);
+    assert_eq!(play(game, Item::Play), 4, "a new game has them all");
+    assert_eq!(play(game, Item::LoadSlot(1)), 1, "the found ones stay found");
+    std::fs::remove_file(game.res::<SaveFile>().slot(1).unwrap()).unwrap();
+}
+
 /// Bought on its mat; saving there keeps the car in its bay.
 fn a_safehouse(game: &mut Game) {
     use crate::homes::{HomeDefs, HomeText};
@@ -85,6 +117,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
             crate::daynight::DayNightPlugin,
             crate::menu::MenuPlugin,
             crate::save::SavePlugin,
+            crate::packages::PackagesPlugin,
         ))
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(SaveFile(Some(file.clone())));
@@ -170,6 +203,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     assert!(game.res::<Missions>().done[jake] == 0 && game.res::<Missions>().unlocked.is_empty() && game.res::<Money>().0 == 0);
     game.res_mut::<PlayerLook>().shirt = 0;
     a_safehouse(&mut game);
+    hidden_packages(&mut game);
 
     // loading brings it all back, outside the church's door
     game.world().write_message(Item::Title);
