@@ -1438,6 +1438,7 @@ for sprite, x, z in (("gun_pistol", 40.0, 16.5), ("ammo", 38.6, 16.6)):  # the p
     obj(x, z, sprite, PICKUP, angle=0.6)
 obj(FERRY_X[1] + 0.3, FERRY_Z[1], "ferry_dock", 0.6, angle=PI / 2, lift=0.02)
 
+stunt_ramps("city")
 
 write_map("map.ron")
 print(f"{len(blocks)} blocks, {len(cars)} cars, {len(objects)} objects, {len(bays)} parking bays, "

@@ -16,6 +16,7 @@ use crate::garage::GarageMenu;
 use crate::guidance::{TARGET_COLOR, arrow_image};
 use crate::hints::key_name;
 use crate::homes::{Home, HomeDefs};
+use crate::jumps::JumpDefs;
 use crate::packages::PackageDefs;
 use crate::levels::Level;
 use crate::map::{ATLAS_GUTTER, ATLAS_TILE_PX, ATLAS_TILES, Map, Surface, TOP};
@@ -290,7 +291,7 @@ fn spawn_icon(parent: &mut ChildSpawnerCommands, icon: &Icon, kit: &Kit, assets:
 fn fill(
     mut commands: Commands,
     screen: Query<Entity, Added<MapScreen>>,
-    (map, level, shops, homes, packages): (Res<MapRes>, Res<Level>, Res<ShopDefs>, Res<HomeDefs>, Option<Res<PackageDefs>>),
+    (map, level, shops, homes, packages, jumps): (Res<MapRes>, Res<Level>, Res<ShopDefs>, Res<HomeDefs>, Option<Res<PackageDefs>>, Option<Res<JumpDefs>>),
     (guidance, missions, callers): (Res<Guidance>, Res<Missions>, Res<Callers>),
     (assets, mut images): (Res<AssetServer>, ResMut<Assets<Image>>),
     look: Look,
@@ -344,8 +345,9 @@ fn fill(
             if !guidance.objective.is_empty() {
                 side.spawn((Text::new(&guidance.objective), kit.body(18.0), TextColor(kit.heading()), Node { margin: UiRect::top(px(10)), ..default() }));
             }
-            if let Some(p) = packages {
-                let line = format!("Hidden packages: {} of {}", p.found(&level.name, &missions), p.of(&level.name).len());
+            let found = packages.map(|p| format!("Hidden packages: {} of {}", p.found(&level.name, &missions), p.of(&level.name).len()));
+            let jumped = jumps.map(|j| format!("Stunt jumps: {} of {}", j.done(&level.name, &missions), j.of(&level.name).len()));
+            for line in found.into_iter().chain(jumped) {
                 side.spawn((Text::new(line), kit.body(18.0), TextColor(Color::WHITE), Node { margin: UiRect::top(px(10)), ..default() }));
             }
             let keys = format!("{} or {}: back to the game", key_name(MAP_KEY), key_name(KeyCode::Escape));

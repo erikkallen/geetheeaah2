@@ -29,6 +29,7 @@ mod hints;
 mod homes;
 mod hud;
 mod kerbs;
+mod jumps;
 mod levels;
 mod map;
 mod map_screen;
@@ -55,6 +56,7 @@ mod sim_area;
 mod sprite;
 mod style;
 mod taxis;
+mod toast;
 mod tracks;
 mod traffic;
 mod vehicles;
@@ -158,7 +160,7 @@ fn main() -> AppExit {
             audio::SoundPlugin,
             menu::MenuPlugin,
         ))
-        .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, flames::FlamesPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, packages::PackagesPlugin, map_screen::MapScreenPlugin, style::StylePlugin, scenario::ScenarioPlugin));
+        .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, flames::FlamesPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, packages::PackagesPlugin, jumps::JumpsPlugin, map_screen::MapScreenPlugin, style::StylePlugin, scenario::ScenarioPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

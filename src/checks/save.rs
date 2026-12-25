@@ -11,7 +11,7 @@ use crate::weapons::WeaponBar;
 
 /// Found once, with a reward for the third; a save keeps which.
 fn hidden_packages(game: &mut Game) {
-    use crate::packages::{Package, PackageDefs, PackageText};
+    use crate::packages::{Package, PackageDefs};
     let places = [Vec3::new(2.5, 1.0, 2.5), Vec3::new(4.5, 1.0, 2.5), Vec3::new(6.5, 1.0, 2.5), Vec3::new(8.5, 1.0, 2.5)];
     game.res_mut::<PackageDefs>().places.insert("city".into(), places.to_vec());
     let play = |game: &mut Game, item: Item| {
@@ -32,7 +32,7 @@ fn hidden_packages(game: &mut Game) {
         assert_eq!(game.res::<Money>().0 - start, [250, 500, 1750][n]);
     }
     assert!(!before.contains(&"smg".to_string()) && guns(game).contains(&"smg".to_string()));
-    let e = game.all::<PackageText>()[0];
+    let e = game.all::<crate::toast::Toast>()[0];
     assert_eq!(game.get::<Text>(e).0, "Package 3 of 4, smg, $1,250");
     game.world().write_message(Item::SaveSlot(1));
     game.frames(2);

@@ -22,6 +22,16 @@ pub(super) fn walk(map: &Map, way: &[Vec2]) -> f32 {
     y
 }
 
+/// The safehouses, packages and jumps. Not in the test below: that one is at its budget.
+#[test]
+fn new_york_has_things_to_do() {
+    let map = &*NEW_YORK;
+    let on_foot = on_foot_from(map, Vec3::new(24.5, 1.0, 24.5));
+    safehouses_are_at_doors(map, &on_foot, "newyork");
+    packages_can_be_found(map, &on_foot, "newyork");
+    super::jumps::stunt_jumps_can_be_made(map, "newyork");
+}
+
 /// One test: each on its own would load the map again (tools/test-times.sh).
 #[test]
 fn new_york_is_all_there() {
@@ -31,8 +41,6 @@ fn new_york_is_all_there() {
     assert!(roads.iter().filter(|c| c.x > 65).count() > 300, "Brooklyn's roads");
     let on_foot = on_foot_from(map, Vec3::new(24.5, 1.0, 24.5));
     parking_is_in_order(map, &on_foot);
-    safehouses_are_at_doors(map, &on_foot, "newyork");
-    packages_can_be_found(map, &on_foot, "newyork");
     assert!(churches_can_be_walked_into(map, &on_foot).len() >= 4);
 
     // as big as the city, and you start near the middle of it

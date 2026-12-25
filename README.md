@@ -91,6 +91,8 @@ part of it; F5 switches between the map you're editing and playing it.
 - **Churches:** white ones with a neon cross; stand on the mat inside to save your game.
 - **Hidden packages:** ten in each city, out of sight of the streets. Walk over one for $250, and for a gun and more
   money at the third, sixth and last. The map (Tab) counts them but doesn't show where they are.
+- **Stunt jumps:** five striped ramps in each city. Take one at speed and land at least 21 m on: $500 the first time,
+  $50 after that. Trucks are too long to get up them.
 - **Safehouses:** four front doors in each city are for sale, from $2,500 to $20,000. Save on the mat of one you
   own, and leave a car in its parking bay: it's there again when you load the game, repaired and with its upgrades.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after

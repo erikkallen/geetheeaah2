@@ -194,6 +194,23 @@ def ramp(x, z, lvl, rising):  # one level up over one cell, towards `rising`
     corners[(x, lvl, z)] = {"n": (8, 8, 0, 0), "e": (0, 8, 8, 0), "s": (0, 0, 8, 8), "w": (8, 0, 0, 8)}[rising]
 
 
+def stunt_ramps(level):
+    """The stunt jumps of assets/defs/jumps.json (src/jumps.rs): two cells long, one high. What stood on them
+    and in their lane, five cells before and eight after, goes, but not the street lights in the run-up (cars pass those)."""
+    for x, z, rising in json.loads((ROOT / "assets/defs/jumps.json").read_text())["jumps"]["ramps"][level]:
+        dx, dz = SIDES[rising]
+        on = [(x + dx * k, z + dz * k) for k in range(-5, 10)]
+        gone = [i for i, (tx, ty, tz, _) in enumerate(taken) if ty < 1.5 and (math.floor(tx), math.floor(tz)) in on
+                and ("street_light" not in objects[i] or (math.floor(tx), math.floor(tz)) in on[4:7])]
+        for i in reversed(gone):
+            del objects[i], taken[i]
+        for k, (low, high) in enumerate(((0, 4), (4, 8))):
+            cx, cz = on[5 + k]
+            assert (cx, 1, cz) not in blocks and (cx, 0, cz) in blocks and (cx, 0, cz) not in surfaces, f"no room for a ramp at {(cx, cz)}"
+            box(cx, cz, 1, "metal_plate", "concrete")
+            corners[(cx, 1, cz)] = {"n": (high, high, low, low), "e": (low, high, high, low), "s": (low, low, high, high), "w": (high, low, low, high)}[rising]
+
+
 def edge_obj(x, z, side, sprite, w, l, y=1.0, lift=0.0, out=None):
     """A strip one cell long (fence, railing) along side `side` of cell (x, z), just inside it, and
     posts that block cars and people along it (`out`: how far past the cell's edge they stand)."""

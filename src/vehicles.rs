@@ -220,7 +220,7 @@ fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive(
+pub fn drive(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -229,7 +229,8 @@ fn drive(
     driving: Res<Driving>,
     mut cars: Query<
         (Entity, &mut Car, &mut Transform, Option<&crate::damage::VehicleDamage>, Has<Police>, Option<&mut crate::car_lights::Lamps>, Option<&mut Tyres>, Option<&crate::traffic::CarAi>, Has<crate::common::Driver>),
-        Without<Sinking>,
+        // (in the air: jumps.rs)
+        (Without<Sinking>, Without<crate::jumps::Airborne>),
     >,
     frozen: Query<(), With<crate::sim_area::Frozen>>,
     (mut knocked, mut crimes): (MessageWriter<Knocked>, MessageWriter<Crime>),

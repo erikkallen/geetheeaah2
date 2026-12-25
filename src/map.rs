@@ -850,7 +850,6 @@ mod tests {
         assert_eq!(tile_uv(t, 1.0, 1.0), [262.0 / size, 262.0 / size]);
     }
 
-    #[test]
     fn sample_map_roofs_have_borders() {
         // plain roofs in tools/gen_map.py's ATLAS order: roof, roof_tiles, roof_metal, roof_tar,
         // roof_gravel, roof_slate; their _edge/_corner versions go wherever a roof meets the sky
@@ -1127,10 +1126,11 @@ mod tests {
         assert!(!map.blocks.is_empty());
         let max = map.blocks.values().flat_map(|b| b.faces).flatten().map(|t| t.index).max().unwrap();
         assert!((max as u32) < ATLAS_TILES * ATLAS_TILES);
-        // the generator leaves corners out (they load as full boxes), except on its ramps
-        assert!(map.blocks.values().all(|b| b.corners == full() || Dir::ALL.iter().any(|&d| b.corners == Block::ramp(d))));
+        // the generator leaves corners out (they load as full boxes), except on its ramps (the stunt jumps' are half as steep)
+        assert!(map.blocks.values().all(|b| b.corners == full() || b.corners.contains(&(FULL / 2)) || Dir::ALL.iter().any(|&d| b.corners == Block::ramp(d))));
         assert!(map.blocks.values().any(|b| b.corners != full()), "the industrial area has ramps");
         assert!(!map.cars.is_empty());
+        sample_map_roofs_have_borders(); // here: another test would load the map again
     }
 
     #[test]

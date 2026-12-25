@@ -13,6 +13,7 @@ use crate::missions::Missions;
 use crate::pickups::{GlowLook, in_reach, make_glow};
 use crate::schedule::Stage;
 use crate::sprite;
+use crate::toast::{self, Toast};
 use crate::weapons::WeaponBar;
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -21,18 +22,17 @@ use std::collections::BTreeMap;
 /// Its size (cells) and how high above the ground it is drawn.
 const SIZE: f32 = 0.3;
 const LIFT: f32 = 0.03;
-/// How long the message shows (seconds).
-const SHOWN: f32 = 4.0;
 
 pub struct PackagesPlugin;
 
 impl Plugin for PackagesPlugin {
     fn build(&self, app: &mut App) {
+        toast::add(app);
         let defs: PackageDefs = crate::defs::settings(crate::defs::DEFS_DIR, "packages.json", "packages").unwrap_or_else(|e| panic!("{e}"));
         app.insert_resource(defs)
             .init_resource::<GlowLook>()
             .add_systems(OnEnter(AppState::Play), spawn)
-            .add_systems(Update, (find, clear_found, fade).chain().in_set(Stage::Effects));
+            .add_systems(Update, (find, clear_found).chain().in_set(Stage::Effects));
     }
 }
 
@@ -72,23 +72,11 @@ fn key(level: &str, n: usize) -> String {
 #[derive(Component)]
 pub struct Package(usize);
 
-/// What finding one says, and the seconds left.
-#[derive(Component)]
-pub struct PackageText(f32);
-
-impl PackageText {
-    /// One was found just now.
-    pub fn is_new(&self) -> bool {
-        self.0 > 0.0
-    }
-}
-
 fn spawn(
     mut commands: Commands,
     (defs, level, assets, glow): (Res<PackageDefs>, Res<Level>, Res<AssetServer>, Res<GlowLook>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    look: crate::style::Look,
 ) {
     let mesh = meshes.add(sprite::quad(SIZE, SIZE, 0.0, 1.0));
     let material = materials.add(sprite::material(assets.load("textures/package.png")));
@@ -97,13 +85,6 @@ fn spawn(
         let e = commands.spawn((InPlay, Package(n), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), at)).id();
         make_glow(&mut commands, &glow, e, at.translation.y, pos, LIFT - 0.01);
     }
-    commands.spawn((
-        InPlay,
-        DespawnOnExit(AppState::Play),
-        GlobalZIndex(4),
-        Node { position_type: PositionType::Absolute, top: percent(26.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() },
-        children![(PackageText(0.0), Text::new(""), look.kit().label(28.0), look.kit().sign(), Visibility::Hidden)],
-    ));
 }
 
 /// On foot, like the other items.
@@ -114,7 +95,7 @@ fn find(
     (mut money, mut missions): (ResMut<Money>, ResMut<Missions>),
     player: Single<(Entity, &Player, &Health, Option<&mut WeaponBar>), Without<Sinking>>,
     packages: Query<&Package>,
-    mut text: Single<(&mut Text, &mut PackageText)>,
+    mut text: Single<(&mut Text, &mut Toast)>,
 ) {
     let (e, p, health, bar) = player.into_inner();
     if driving.0.is_some() || health.hp <= 0.0 {
@@ -141,8 +122,8 @@ fn find(
     }
     money.0 = money.0.saturating_add(sum);
     line += &format!(", {}", money_text(sum).replace(' ', ""));
-    let (t, left) = &mut *text;
-    (t.0, left.0) = (line, SHOWN);
+    let (text, toast) = &mut *text;
+    toast.show(text, line);
 }
 
 /// The found ones go, also those of a game just loaded.
@@ -152,10 +133,4 @@ fn clear_found(mut commands: Commands, (level, missions): (Res<Level>, Res<Missi
             commands.entity(e).despawn();
         }
     }
-}
-
-fn fade(time: Res<Time>, mut text: Single<(&mut PackageText, &mut Visibility)>) {
-    let (left, vis) = &mut *text;
-    left.0 -= time.delta_secs();
-    vis.set_if_neq(if left.0 > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
 }

@@ -22,6 +22,7 @@ mod garage;
 mod hints;
 mod hits;
 mod hud;
+mod jumps;
 mod lola;
 mod map_data;
 mod map_screen;

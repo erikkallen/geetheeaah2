@@ -933,6 +933,7 @@ def hollow():
                 faces[0] = "None"
 
 
+stunt_ramps("newyork")
 hollow()
 turnable = {T(n): IDX[n] for n in ("sidewalk_worn", "ny_concrete", "ny_plaza_wet", "lot_rubble", "ny_lawn", "grass_dead", "ny_mud", "ny_path")}
 for k, (faces, _) in blocks.items():  # the same cracks and puddles all over, but not all the same way round

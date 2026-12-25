@@ -318,6 +318,7 @@ fn parked_cars_stand_in_bays_off_the_road() {
     parking_is_in_order(map, &on_foot);
     safehouses_are_at_doors(map, &on_foot, "city");
     packages_can_be_found(map, &on_foot, "city");
+    super::jumps::stunt_jumps_can_be_made(map, "city");
     // here, not a test of its own: loading the map again would cost more than all of this
     let mats = churches_can_be_walked_into(map, &on_foot);
     assert!(mats.len() >= 5, "churches at {mats:?}");
@@ -342,20 +343,21 @@ pub fn packages_can_be_found(map: &Map, on_foot: &HashSet<IVec2>, level: &str) {
     };
     for (n, &at) in places.iter().enumerate() {
         assert!(places[..n].iter().all(|p| p.distance(at) > 10.0), "two close together at {at}");
-        assert!(map.objects.iter().all(|o| Vec3::from(o.pos).distance(at) > 0.4), "something on {at}");
+        assert!(map.objects.iter().all(|o| (o.pos[0] - at.x).abs() > 0.4 || (o.pos[2] - at.z).abs() > 0.4 || (o.pos[1] - at.y).abs() > 0.4), "something on {at}");
         assert!(!map.is_road((at - Vec3::Y * 0.5).floor().as_ivec3()), "{at} is in the street");
         let cell = |p: Vec3| p.floor().with_y((p.y * 4.0).round()).as_ivec3();
         if at.y == 1.0 && on_foot.contains(&at.xz().floor().as_ivec2()) {
             continue;
         }
-        let mut todo: Vec<Vec3> = on_foot.iter().map(|c| Vec3::new(c.x as f32 + 0.5, 1.0, c.y as f32 + 0.5)).filter(|p| p.xz().distance(at.xz()) < 14.0).collect();
+        let around = (-8..=8).flat_map(|x| (-8..=8).map(move |z| at.xz().floor().as_ivec2() + IVec2::new(x, z)));
+        let mut todo: Vec<Vec3> = around.filter(|c| on_foot.contains(c)).map(|c| Vec3::new(c.x as f32 + 0.5, 1.0, c.y as f32 + 0.5)).collect();
         let mut seen: HashSet<IVec3> = todo.iter().map(|&p| cell(p)).collect();
         while let Some(p) = todo.pop() {
             for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
                 // (from the ground only up onto something: the rest of the ground is in `todo`)
                 let up = map.blocks.contains_key(&(p.floor().as_ivec3().with_y(1) + IVec3::new(d.x, 0, d.y)).to_array());
                 if (p.y > 1.0 || up)
-                    && let Some(q) = walk(p, d).filter(|q| q.xz().distance(at.xz()) < 14.0)
+                    && let Some(q) = walk(p, d).filter(|q| q.xz().distance(at.xz()) < 9.0)
                     && seen.insert(cell(q))
                 {
                     todo.push(q);
