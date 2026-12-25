@@ -243,7 +243,7 @@ fn set_up(
             && chasing.iter().all(|c| this_side(at, c.pos.xz(), me.pos.xz()))
             && !map.map.objects_in((a - side).min(a + side).min(b - side).min(b + side), (a - side).max(a + side).max(b - side).max(b + side)).into_iter().any(|i| {
                 let o = &map.map.objects[i];
-                let to = Vec2::new(o.pos[0], o.pos[2]) - at;
+                let to = o.nearest(at + f * MIDDLE) - at;
                 to.dot(f) > -0.3 - o.radius && to.dot(f) < 2.1 + o.radius && to.perp_dot(f).abs() < 0.5 + o.radius
             })
     };

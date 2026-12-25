@@ -309,3 +309,31 @@ fn a_wreck_has_no_lights() {
         assert_eq!(lit(&mut game), 0, "a wreck with lights");
     }
 }
+
+/// A car stops where it touches a fence as drawn: no gap, and never through it, also at 20 frames
+/// a second or right at a fence's end.
+#[test]
+fn cars_stop_at_the_fence_you_see() {
+    use bevy::time::TimeUpdateStrategy;
+    let thick = 0.125;
+    // (the fence's angle, how far beside the car's middle it is, frames a second)
+    for (angle, aside, fps) in [(EAST, 0.0, 60.0), (EAST, 0.1, 20.0), (0.0, 0.07, 60.0), (0.0, 0.0, 20.0)] {
+        let mut map = maps::strip(20);
+        let at = Vec3::new(10.5, 1.0, 2.5);
+        map.objects.push(crate::map::Object { pos: at.into(), angle, sprite: "fence".into(), size: [1.0, thick], lift: 0.0, radius: thick / 2.0, trunk: 0.0 });
+        let mut game = Game::new(map);
+        game.world().insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / fps)));
+        let car = game.car("car_red", Vec3::new(8.5, 1.0, 2.5 - aside), EAST, true);
+        let speed = game.get::<Car>(car).handling.max_speed;
+        game.get_mut::<Car>(car).vel = Vec2::new(speed, 0.0);
+        let front = at.x - if angle == 0.0 { 0.5 + thick / 2.0 } else { thick / 2.0 };
+        let mut nearest = f32::INFINITY;
+        for _ in 0..(2.0 * fps) as u32 {
+            game.frame();
+            let c = game.get::<Car>(car);
+            nearest = nearest.min(front - c.pos.x - c.half.x);
+        }
+        // a step short of it at most
+        assert!((-0.001..speed / fps + 0.001).contains(&nearest), "angle {angle}, {aside} aside, {fps} fps: {nearest} short of the fence");
+    }
+}

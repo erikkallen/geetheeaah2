@@ -336,13 +336,13 @@ pub fn slide(map: &Map, cars: &[&Car], p: Vec3, d: Vec2, outline: &[Vec2]) -> Op
     at
 }
 
-/// `q` (x, z) pushed out to the edge of every blocking object's circle a body there (at height
+/// `q` (x, z) pushed out to the edge of every blocking object a body there (at height
 /// `y`) overlaps.
 fn out_of_objects(map: &Map, y: f32, mut q: Vec2) -> Vec2 {
     let r = Vec2::splat(PERSON_RADIUS);
     for i in map.objects_in(q - r, q + r) {
         let o = &map.objects[i];
-        let (c, reach) = (Vec2::new(o.pos[0], o.pos[2]), o.radius + PERSON_RADIUS);
+        let (c, reach) = (o.nearest(q), o.radius + PERSON_RADIUS);
         let off = q - c;
         if (o.pos[1] - y).abs() < PERSON_HEIGHT && off.length() < reach {
             q = c + off.normalize_or(Vec2::X) * (reach + 1e-4);

@@ -182,19 +182,24 @@ pub fn ray_circle(from: Vec2, dir: Vec2, centre: Vec2, radius: f32) -> Option<f3
 
 /// Distance along a ray to where it enters a car's footprint (the box `Car::covers` tests).
 pub fn ray_car(from: Vec2, dir: Vec2, car: &Car) -> Option<f32> {
-    // in the car's frame: x along its length, y across
-    let (f, r) = (forward(car.heading), right(car.heading));
-    let rel = from - car.pos.xz();
+    ray_box(from, dir, (car.pos.xz(), car.heading, car.half))
+}
+
+/// Distance along a ray to where it enters a box: its middle, heading, and half its length and width.
+fn ray_box(from: Vec2, dir: Vec2, (at, heading, half): (Vec2, f32, Vec2)) -> Option<f32> {
+    // in the box's frame: x along its length, y across
+    let (f, r) = (forward(heading), right(heading));
+    let rel = from - at;
     let (o, d) = (Vec2::new(rel.dot(f), rel.dot(r)), Vec2::new(dir.dot(f), dir.dot(r)));
     let (mut near, mut far) = (0.0_f32, f32::INFINITY);
     for a in 0..2 {
         if d[a] == 0.0 {
-            if o[a].abs() > car.half[a] {
+            if o[a].abs() > half[a] {
                 return None;
             }
             continue;
         }
-        let (t1, t2) = ((-car.half[a] - o[a]) / d[a], (car.half[a] - o[a]) / d[a]);
+        let (t1, t2) = ((-half[a] - o[a]) / d[a], (half[a] - o[a]) / d[a]);
         near = near.max(t1.min(t2));
         far = far.min(t1.max(t2));
     }
@@ -214,7 +219,10 @@ pub fn object_distance(map: &Map, from: Vec2, dir: Vec2, y: f32, range: f32) -> 
         .into_iter()
         .map(|i| &map.objects[i])
         .filter(|o| (o.pos[1] - y).abs() < LEVEL_REACH)
-        .filter_map(|o| ray_circle(from, dir, Vec2::new(o.pos[0], o.pos[2]), o.radius))
+        .filter_map(|o| {
+            let at = Vec2::new(o.pos[0], o.pos[2]);
+            if o.long() { ray_box(from, dir, (at, o.angle, Vec2::new(o.radius, o.size[0] / 2.0))) } else { ray_circle(from, dir, at, o.radius) }
+        })
         .fold(range, f32::min)
 }
 

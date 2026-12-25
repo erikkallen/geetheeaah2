@@ -212,12 +212,17 @@ def stunt_ramps(level):
 
 
 def edge_obj(x, z, side, sprite, w, l, y=1.0, lift=0.0, out=None):
-    """A strip one cell long (fence, railing) along side `side` of cell (x, z), just inside it, and
-    posts that block cars and people along it (`out`: how far past the cell's edge they stand)."""
+    """A strip one cell long (fence, railing) along side `side` of cell (x, z), just inside it, that blocks
+    cars and people (map.rs `Object::ends`); with `out`, posts that far past the cell's edge do instead.
+    Without it the posts are here too, for what is placed later to keep clear of; `write_map` drops them."""
     dx, dz = SIDES[side]
     inset = 0.5 - l / 2
     obj(x + 0.5 + dx * inset, z + 0.5 + dz * inset, sprite, w, l, angle=0.0 if dz else PI / 2, lift=lift, y=y)
+    n = len(objects)
     barrier(x, z, side, sprite, y, -l / 2 if out is None else out)
+    if out is None:
+        objects[n - 1] += f"#strip {l / 2:.4f}"
+        objects[n:] = [o + "#post" for o in objects[n:]]
 
 
 def church(x0, z0, side):
@@ -305,7 +310,8 @@ def write_map(name, compact=False):
         walk = f", surface: {surfaces[(x, y, z)]}" if (x, y, z) in surfaces else ""
         shape = f"corners: {corners[(x, y, z)]}, " if (x, y, z) in corners else ""
         lines.append(f"        ({x}, {y}, {z}): ({shape}faces: ({', '.join(faces)}), collides: {collides}{walk}),")
-    lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + objects + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
+    solid = [re.sub(r"radius: [\d.]+(.*)#strip ([\d.]+)$", r"radius: \2\1", o) for o in objects if not o.endswith("#post")]
+    lines += ["    },", "    cars: ["] + cars + ["    ],", "    objects: ["] + solid + ["    ],", "    parking: ["] + bays + ["    ],", ")", ""]
     # most of a map test is reading this file: leave out spaces and the objects' zeros (map.rs's defaults)
     text = "\n".join(re.sub(r", (lift|radius|trunk|angle): 0\.0+(?=[,)])", "", l) if "lift: " in l else l for l in lines)
     text = re.sub(r"(?m)^ +", "", text).replace(", ", ",").replace(": ", ":")

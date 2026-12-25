@@ -126,8 +126,8 @@ pub fn decoration_problems(
                 const N: usize = 30;
                 let origin = at.floor().xz() - Vec2::ONE;
                 // the floor of the 5x5 cells the points and outlines reach, without objects (from
-                // the shared cache; None where a ramp makes it vary inside the cell), and the
-                // circles of the objects around: floor_for and surface_at, much cheaper
+                // the shared cache; None where a ramp makes it vary inside the cell), and what
+                // blocks around: floor_for and surface_at, much cheaper
                 let (ox, oz) = (origin.x as i32 - 1, origin.y as i32 - 1);
                 let flat: Vec<Option<Option<(f32, Surface)>>> = (0..25)
                     .map(|i| {
@@ -148,22 +148,22 @@ pub fn decoration_problems(
                         })
                     })
                     .collect();
-                let circles: Vec<(Vec2, f32)> = local
+                let solids: Vec<(&crate::map::Object, f32)> = local
                     .objects
                     .iter()
                     .filter(|o| o.radius > 0.0 && (o.pos[1] - at.y).abs() < PERSON_HEIGHT)
                     // reaching into the 3x3 cells (and the outlines just past them)
                     .filter(|o| {
                         let d = (Vec2::new(o.pos[0], o.pos[2]) - origin - Vec2::splat(1.5)).abs();
-                        d.max_element() < 1.6 + o.radius
+                        d.max_element() < 1.6 + if o.long() { o.size[0] / 2.0 } else { 0.0 } + o.radius
                     })
-                    .map(|o| (Vec2::new(o.pos[0], o.pos[2]), o.radius * o.radius))
+                    .map(|o| (o, o.radius * o.radius))
                     .collect();
                 let floor = |q: Vec2| -> Option<(f32, Surface)> {
                     let (cx, cz) = (q.x.floor() as i32 - ox, q.y.floor() as i32 - oz);
                     match flat[(cz * 5 + cx) as usize] {
                         Some(f) => {
-                            f.filter(|_| !circles.iter().any(|&(c, r2)| c.distance_squared(q) < r2))
+                            f.filter(|_| !solids.iter().any(|(o, r2)| o.nearest(q).distance_squared(q) < *r2))
                         }
                         None => local
                             .ground_at(q.x, at.y, q.y, PERSON_HEIGHT, PERSON_STEP)
@@ -683,7 +683,7 @@ pub fn roads_join_up(map: &Map) -> HashSet<IVec3> {
     let solid: HashSet<IVec2> = map
         .objects
         .iter()
-        .filter(|o| o.radius >= 0.15)
+        .filter(|o| o.radius >= 0.15 || o.long())
         .map(|o| IVec2::new(o.pos[0].floor() as i32, o.pos[2].floor() as i32))
         .collect();
     let blocked = |c: IVec3| {

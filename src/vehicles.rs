@@ -215,6 +215,9 @@ pub(crate) fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
     pos - forward(heading) * rear + forward(turned) * rear
 }
 
+/// Steps longer than this (cells) could jump over a railing, the thinnest thing in the way.
+const FENCE_STEP: f32 = 0.08;
+
 /// A car's footprint: position, heading, half size.
 type Print = (Vec2, f32, Vec2);
 
@@ -360,7 +363,13 @@ pub fn drive(
             // the index lists each object by every cell its circle reaches; the margin covers
             // `touches` reaching a little past the circle at the box's corners
             let reach = Vec2::splat(c.half.length() + KNOCK_MARGIN);
-            let knock: Vec<usize> = map.map.objects_in(next - reach, next + reach).into_iter()
+            let close = map.map.objects_in(next - reach, next + reach);
+            // the end of a fence between the points of the outline (`car_floor`)
+            let old = (c.pos.xz(), c.heading, c.half);
+            let poked = close.iter().map(|&i| &map.map.objects[i]).any(|o| {
+                o.long() && (o.pos[1] - c.pos.y).abs() < h.height && o.ends().iter().any(|&p| touches((next, heading, c.half), p, o.radius) && !touches(old, p, o.radius))
+            });
+            let knock: Vec<usize> = close.into_iter()
                 .filter(|&i| {
                     let o = &map.map.objects[i];
                     (o.pos[1] - c.pos.y).abs() < h.height
@@ -378,7 +387,10 @@ pub fn drive(
             }
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
-            let floor = car_floor(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, &h, &pass);
+            // a long step (few frames a second) could jump a fence: look halfway too
+            let halfway = c.pos.xz().midpoint(next);
+            let jumps = vel.length() * dt > FENCE_STEP && car_floor(&map.map, Vec3::new(halfway.x, c.pos.y, halfway.y), &outline, &h, &pass).is_none();
+            let floor = if poked || jumps { None } else { car_floor(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, &h, &pass) };
             // another car in the way (one you already touch isn't, unless you'd go deeper)
             let here = (c.pos.xz(), c.heading, c.half);
             let around: Vec<&(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> = grid.near(next, c.half.x + longest).into_iter().map(|i| &others[i]).filter(|o| o.0 != e).collect();

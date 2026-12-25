@@ -265,12 +265,39 @@ pub struct Object {
     /// Drawn this far above the ground: a tree canopy above people's heads.
     #[serde(default)]
     pub lift: f32,
-    /// Blocks movement within this distance of `pos` (a trunk); 0 = walk through.
+    /// Blocks movement within this distance of `pos` (a trunk) or, for a fence, of its middle line
+    /// (`nearest`); 0 = walk through.
     #[serde(default)]
     pub radius: f32,
     /// Radius of a post from the ground up to the sprite (tree trunk, lamp post); 0 = none.
     #[serde(default)]
     pub trunk: f32,
+}
+
+impl Object {
+    /// The ends of what blocks: a fence or railing (far longer than wide) blocks along its whole
+    /// length, `radius` to either side; anything else is a circle around `pos`.
+    pub fn ends(&self) -> [Vec2; 2] {
+        let at = Vec2::new(self.pos[0], self.pos[2]);
+        if !self.long() {
+            return [at; 2];
+        }
+        let half = crate::common::right(self.angle) * self.size[0] / 2.0;
+        [at - half, at + half]
+    }
+
+    pub fn long(&self) -> bool {
+        self.radius > 0.0 && self.size[0] > 4.0 * self.size[1]
+    }
+
+    /// The point of it nearest to `p` (x, z): it blocks within `radius` of that.
+    pub fn nearest(&self, p: Vec2) -> Vec2 {
+        if !self.long() {
+            return Vec2::new(self.pos[0], self.pos[2]);
+        }
+        let [a, b] = self.ends();
+        a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0)
+    }
 }
 
 /// A parking bay painted on the ground, one car each. Its length runs along `angle`.
@@ -329,9 +356,10 @@ impl<T> std::fmt::Debug for Cached<T> {
 fn index_objects(objects: &[Object]) -> HashMap<(i32, i32), Vec<u32>> {
     let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
     for (i, o) in objects.iter().enumerate().filter(|(_, o)| o.radius > 0.0) {
-        let (x, z, r) = (o.pos[0], o.pos[2], o.radius);
-        for cx in (x - r).floor() as i32..=(x + r).floor() as i32 {
-            for cz in (z - r).floor() as i32..=(z + r).floor() as i32 {
+        let [a, b] = o.ends();
+        let (lo, hi) = ((a.min(b) - o.radius).floor().as_ivec2(), (a.max(b) + o.radius).floor().as_ivec2());
+        for cx in lo.x..=hi.x {
+            for cz in lo.y..=hi.y {
                 cells.entry((cx, cz)).or_default().push(i as u32);
             }
         }
@@ -387,7 +415,7 @@ impl Map {
         self.with_blocking(|cells| {
             cells.get(&(x.floor() as i32, z.floor() as i32)).is_some_and(|list| {
                 list.iter().map(|&i| &self.objects[i as usize]).any(|o| {
-                    (o.pos[1] - y).abs() < body && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius && !pass(o)
+                    (o.pos[1] - y).abs() < body && o.nearest(Vec2::new(x, z)).distance(Vec2::new(x, z)) < o.radius && !pass(o)
                 })
             })
         })
@@ -1152,10 +1180,10 @@ mod tests {
         // the scan: every object, but only those within the largest radius in x need a look
         let mut by_x: Vec<&Object> = map.objects.iter().filter(|o| o.radius > 0.0).collect();
         by_x.sort_by(|a, b| a.pos[0].total_cmp(&b.pos[0]));
-        let reach = by_x.iter().map(|o| o.radius).fold(0.0, f32::max);
+        let reach = by_x.iter().map(|o| if o.long() { o.radius + o.size[0] / 2.0 } else { o.radius }).fold(0.0, f32::max);
         let scan = |x: f32, y: f32, z: f32| {
             let from = by_x.partition_point(|o| o.pos[0] < x - reach);
-            by_x[from..].iter().take_while(|o| o.pos[0] <= x + reach).any(|o| (o.pos[1] - y).abs() < 0.4 && Vec3::new(o.pos[0] - x, 0.0, o.pos[2] - z).length() < o.radius)
+            by_x[from..].iter().take_while(|o| o.pos[0] <= x + reach).any(|o| (o.pos[1] - y).abs() < 0.4 && o.nearest(Vec2::new(x, z)).distance(Vec2::new(x, z)) < o.radius)
         };
         let mut hits = 0;
         // every object's centre and points around it, plus a coarse grid
