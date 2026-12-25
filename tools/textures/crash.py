@@ -1,7 +1,7 @@
 """Texture group: crash. Run through ../gen_textures.py (groups run in a fixed order).
 
 What a car leaves when it knocks things over: litter from a trash can, a water puddle and a
-water spray (4 frames, like fire.png) from a hydrant. The flames are fire.png, scaled.
+water spray (4 frames) from a hydrant.
 """
 import math
 from _base import *  # noqa: F401,F403

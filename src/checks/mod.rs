@@ -78,6 +78,7 @@ impl Game {
             .init_asset::<Image>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Mesh>()
+            .init_asset::<crate::flames::FlameMaterial>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)))
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()

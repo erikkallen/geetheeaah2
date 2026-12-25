@@ -764,7 +764,7 @@ fn cars_3d(
             h.hp = hp;
         }
     }
-    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "car_damage", "fire", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "car_damage", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
         && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
     let wrecked = row[15..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
     // the camera is down and the explosion over

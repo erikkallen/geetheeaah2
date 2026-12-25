@@ -8,7 +8,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## To do
 
-- **Map screen**: a full-screen map of the level you're in, opened with a key and pausing play: streets, shops, garages, churches, hospital, police station, ringing phones, the mission target and you. Works in both cities. A minimap in the corner can follow later.
 - **Safehouses**: buy a place in a district (both cities) with mission money; save there, and keep a car in its garage that is still there after loading. Touches `src/save.rs`: do it before or after the save slots, not at the same time.
 - **More save slots**: several saves instead of the one `save.json`; pick a slot when saving and under "Load game", each showing the city, the money and when it was saved. The save people have now must still load.
 - **Things to do between missions**, each a feature of its own, as Lua side jobs where that fits:
@@ -17,12 +16,21 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Hidden packages: a number of them in each city, a reward for every few; found ones are saved.
   - Stunt jumps: ramps that pay for a long enough jump.
 
+- **Shot people lie differently**: someone shot now gets the run-over sprite, with tyre tracks on it; give the shot their own dead sprite (both cities' looks), as the beaten have.
+- **Footprints**: walking through blood, oil or mud leaves a few footprints in that colour, fading like tyre marks (`src/tracks.rs`), for the player and pedestrians.
+- **The thrown motorcyclist keeps their colours**: a blue rider pulled or knocked off the bike turns into someone else.
+- **Pedestrians spin during dialogs**: while a speech box is up, people on the street turn round like mad.
+- **Jake first**: a new game starts with Jake's phone ringing alone; his missions work as the tutorial, and only then do the other callers ring ("we heard of your good work"). Saves from before must not lose anything.
+
 ## In progress
+
+- `feat/map-screen`: the map screen (an agent).
+- `feat/gangster-cars`: a gangster car per city, and loud radios heard from outside some cars (an agent).
 
 ## Done
 
 - `feat/moving-water`: waves roll over all water and the open sea, foam laps at the shore, a look per city (`water` in levels.json, `tools/textures/waves.py`, `waves` in `src/water.rs`).
-- `feat/better-flames`: flames with sharp, licking tongues (`tools/textures/flames.py`) that glow, stand upright on the screen and light up what is around them (`flames` in `src/damage.rs`), for burning cars and petrol bombs.
+- `feat/shader-flames`: fire is a shader (`assets/shaders/flames.wesl`, `src/flames.rs`): flames that lick, break off and cool, along a whole burning car or over petrol, lighting up what is around them.
 - `feat/police-blind-spot`: cops and patrol cars don't see the quarter behind them (`witnessed` in `src/police.rs`), except right up close, shots, alarms and being rammed; rain and snow shorten how far they see (`sight` in `assets/defs/weather.json`).
 - `feat/throw-further`: F shoots and punches (Left Ctrl still does too); grenades and petrol bombs go when you let go, 1.2 to 4 cells far by how long you held (`throw_range` in `src/weapons.rs`), a ring on the ground shows where (`aim` in `src/explosives.rs`).
 - The 8-bit look (F8) is removed: the switch, `tools/pixelate.py`, `assets/textures_8bit/` and the `8bit` scenario. Older entries below still mention it.

@@ -16,6 +16,7 @@ use crate::damage::{self, Anim, VehicleDamage, Wreck};
 use crate::defs::{Defs, ProjectileDef, WeaponDef};
 use crate::editor::MapRes;
 use crate::events::{Crime, CrimeKind, Damage, Exploded};
+use crate::flames::{FlameMaterial, flames};
 use crate::map::{Map, Surface};
 use crate::pedestrians::Panic;
 use crate::schedule::Stage;
@@ -160,6 +161,7 @@ fn fly(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut burns: ResMut<Assets<FlameMaterial>>,
     mut shots: Query<(Entity, &mut Projectile)>,
     cars: Query<(Entity, &Car), Without<Sinking>>,
     people: Query<(Entity, &Pedestrian, &Health), Without<Dead>>,
@@ -195,12 +197,8 @@ fn fly(
         }
         if let Some(secs) = s.def.burn {
             let fire = commands.spawn((InPlay, Fire { pos: ground, left: secs, radius, damage: s.damage, by: s.by }, Transform::from_translation(ground), Visibility::default())).id();
-            if let Some(tex) = damage::texture(&assets, "fire") {
-                // a ring of six, the ones further down the screen over the ones behind, and a big one in the middle
-                let ring = [(0.0, -0.62, 0.8), (-0.55, -0.3, 0.9), (0.55, -0.34, 0.8), (0.0, -0.08, 1.25), (-0.52, 0.3, 0.8), (0.56, 0.26, 0.95), (0.03, 0.55, 0.85)];
-                let flames = damage::flames(&mut commands, &mut meshes, &mut materials, tex, ring.iter().map(|&(x, z, s)| (Vec3::new(x * radius, 0.1, z * radius), s * radius)));
-                commands.entity(fire).add_child(flames);
-            }
+            let burning = flames(&mut meshes, &mut burns, Vec3::Y * 0.1, 0.0, radius * 1.1, 0.45, at.x + at.z);
+            commands.entity(fire).with_child(burning);
             continue;
         }
         if let Some(blast) = flat("explosion") {

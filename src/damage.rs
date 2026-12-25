@@ -13,10 +13,10 @@ use crate::AppState;
 use crate::common::{Armor, Car, Dead, Driving, Health, InPlay, Pedestrian, Player, Rng, Sinking};
 use crate::defs::{Damage as DamageDef, Defs, VehicleDef};
 use crate::editor::{MapRes, ObjectSprite};
+use crate::flames::{FlameMaterial, flames};
 use crate::events::{Damage, Exploded, Knocked};
 use crate::schedule::Stage;
 use crate::sprite;
-use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 pub struct DamagePlugin;
@@ -25,7 +25,7 @@ impl Plugin for DamagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<KnockedOver>()
             .add_systems(Update, (take_damage, explode, apply_damage).chain().in_set(Stage::Damage))
-            .add_systems(Update, (animate_effects, flicker, knock_over, fly_debris).in_set(Stage::Effects))
+            .add_systems(Update, (animate_effects, knock_over, fly_debris).in_set(Stage::Effects))
             .add_systems(Update, hide_knocked)
             .add_systems(OnExit(AppState::Play), stand_up);
     }
@@ -34,9 +34,6 @@ impl Plugin for DamagePlugin {
 /// Explosion animation speed, frames per second (8 frames).
 pub const EXPLOSION_FPS: f32 = 16.0;
 pub const FIRE_FPS: f32 = 10.0;
-const FIRE_FRAMES: usize = 8;
-/// How bright a fire lights up what is around it (lumens), by day and by night.
-const FIRE_LUMENS: [f32; 2] = [3500.0, 9000.0];
 /// The player on foot dies this close to a blast (as a share of its radius).
 const PLAYER_BLAST: f32 = 0.7;
 /// How hard the blast shoves cars away, cells per second at the centre.
@@ -44,9 +41,6 @@ const BLAST_PUSH: f32 = 4.0;
 /// A crash only counts after this long without touching anything: one bump is one hit, however
 /// many frames it scrapes along.
 const HIT_GAP: f32 = 0.4;
-/// Flame sizes, times the car's width (or 0.6 of its length, if more).
-const SMALL_FLAME: f32 = 0.8;
-const BIG_FLAME: f32 = 1.15;
 /// The dents are the car's own shape, this much bigger so they lie on top of it.
 const DENTS_SCALE: f32 = 1.02;
 /// Knocked-over objects fly off at this share of the car's speed and slow down this fast.
@@ -200,6 +194,7 @@ fn take_damage(
     mut rng: ResMut<Rng>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut burns: ResMut<Assets<FlameMaterial>>,
     mut cars: Query<(Entity, &mut Car, &mut Health, &mut VehicleDamage, Has<Burning>), (Without<Wreck>, Without<Sinking>)>,
 ) {
     let dt = time.delta_secs();
@@ -239,14 +234,12 @@ fn take_damage(
             if let Some((old, _)) = h.flame.take() {
                 commands.entity(old).despawn();
             }
-            if let (Some(big), Some(tex)) = (flame, texture(&assets, "fire")) {
-                let size = w.max(l * 0.6) * if big { BIG_FLAME } else { SMALL_FLAME };
-                // the small one on the bonnet (the front: -z in the car's frame), the big ones all over
+            if let Some(big) = flame {
+                // the small one on the bonnet (the front: -z in the car's frame), the big one all over
                 // above the roof: lower, the cabin would cut through it
                 let y = h.shape.roof() + 0.008;
-                let spots: &[(f32, f32)] = if big { &[(-0.3, 0.85), (0.05, 1.0), (0.32, 0.8)] } else { &[(-0.25, 1.0)] };
-                let spots = spots.iter().map(|&(z, s)| (Vec3::new(0.0, y, z * l), s * size));
-                let fire = flames(&mut commands, &mut meshes, &mut materials, tex, spots);
+                let (at, line, radius, lick) = if big { (0.0, l * 0.6, w * 0.55, 0.34) } else { (-l * 0.3, 0.0, w * 0.4, 0.2) };
+                let fire = commands.spawn(flames(&mut meshes, &mut burns, Vec3::new(0.0, y, at), line, radius, lick, rng.range(0.0, 1.0))).id();
                 commands.entity(e).add_child(fire);
                 h.flame = Some((fire, big));
             }
@@ -370,57 +363,6 @@ fn culprit(source: Entity, driven: Option<Entity>, player: Option<Entity>, car_h
     match player {
         Some(p) if driven == Some(source) => p,
         _ => car_hurt_by(source).unwrap_or(source),
-    }
-}
-
-/// The light of a fire, its flames are its children.
-#[derive(Component)]
-pub struct Flames;
-
-/// A fire of flames at `spots` (where from the fire's middle, how big), to put on the ground or a car.
-pub fn flames(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    texture: Handle<Image>,
-    spots: impl Iterator<Item = (Vec3, f32)>,
-) -> Entity {
-    // unlit: it gives light itself, so it is as bright at night
-    let look = materials.add(StandardMaterial { unlit: true, ..sprite::material(texture) });
-    let light = PointLight { color: Color::srgb(1.0, 0.55, 0.2), range: 2.2, intensity: FIRE_LUMENS[0], ..default() };
-    let fire = commands.spawn((Flames, Transform::default(), Visibility::default(), children![(light, Transform::from_xyz(0.0, 0.5, 0.0))])).id();
-    for (i, (at, size)) in spots.enumerate() {
-        let frames = sheet(meshes, size, size, FIRE_FRAMES);
-        commands.entity(fire).with_child((
-            Mesh3d(frames[0].clone()),
-            MeshMaterial3d(look.clone()),
-            // (a little higher each, or they'd flicker through each other)
-            Transform::from_translation(at + Vec3::Y * i as f32 * 0.004),
-            NotShadowCaster,
-            Anim::new(frames, FIRE_FPS, i as f32 * 0.37, false),
-        ));
-    }
-    fire
-}
-
-/// Flames lick up the screen whichever way the car under them faces, and their light flickers.
-fn flicker(
-    time: Res<Time>,
-    lit: Option<Res<crate::car_lights::LightsOn>>,
-    fires: Query<(&Children, &GlobalTransform), With<Flames>>,
-    mut parts: Query<(&mut Transform, Option<&mut PointLight>)>,
-) {
-    let most = FIRE_LUMENS[lit.is_some_and(|l| l.0) as usize];
-    for (children, at) in &fires {
-        for &c in children {
-            let Ok((mut t, light)) = parts.get_mut(c) else { continue };
-            if let Some(mut light) = light {
-                let x = time.elapsed_secs() * 9.0 + c.index_u32() as f32;
-                light.intensity = most * (0.8 + 0.12 * x.sin() + 0.08 * (x * 2.7).sin());
-            } else {
-                t.rotation = at.rotation().inverse();
-            }
-        }
     }
 }
 

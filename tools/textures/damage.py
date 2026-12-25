@@ -84,7 +84,7 @@ def strip(frames, size):
     return sheet
 
 
-def fire():  # fire.png is drawn by flames.py now; this only draws the same random numbers as ever,
+def fire():  # flames are a shader now (assets/shaders/flames.wesl); this only draws the same random numbers as ever,
     for i in range(4):  # for the images after it
         flame_frame(dmg, 32, i * 6.283 / 4)
 
