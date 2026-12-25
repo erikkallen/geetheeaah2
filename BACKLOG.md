@@ -16,8 +16,6 @@ touch. An item that depends on unfinished work says so ("after feat/police").
   - Hidden packages: a number of them in each city, a reward for every few; found ones are saved.
   - Stunt jumps: ramps that pay for a long enough jump.
 
-- **Shot people lie differently**: someone shot now gets the run-over sprite, with tyre tracks on it; give the shot their own dead sprite (both cities' looks), as the beaten have.
-- **Footprints**: walking through blood, oil or mud leaves a few footprints in that colour, fading like tyre marks (`src/tracks.rs`), for the player and pedestrians.
 - **Jake first**: a new game starts with Jake's phone ringing alone; his missions work as the tutorial, and only then do the other callers ring ("we heard of your good work"). Saves from before must not lose anything.
 
 ## In progress
@@ -26,6 +24,7 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 
 ## Done
 
+- `feat/shot-and-footprints`: who is shot or blown up lies on their own sprite (`<look>_shot.png`), only who a car runs over has its tyre print; walking through blood, mud, a garage's oil or the new oil puddle of a burnt-out car leaves footprints that fade (`tread` in `src/tracks.rs`).
 - `fix/spinning-and-rider`: pedestrians stand still while a dialog, a menu or the map pauses play; whoever you pull off a motorbike keeps the clothes they rode in.
 - `feat/moving-water`: waves roll over all water and the open sea, foam laps at the shore, a look per city (`water` in levels.json, `tools/textures/waves.py`, `waves` in `src/water.rs`).
 - `feat/shader-flames`: fire is a shader (`assets/shaders/flames.wesl`, `src/flames.rs`): flames that lick, break off and cool, along a whole burning car or over petrol, lighting up what is around them.

@@ -358,8 +358,10 @@ pub fn fin() -> Mesh {
 pub enum Lying {
     /// Knocked down, on their back.
     Down,
-    /// Run over or shot.
+    /// Run over.
     Dead,
+    /// Shot: on their back, a hand on the wound.
+    Shot,
     /// Beaten to death, curled up.
     Beaten,
 }
@@ -371,6 +373,7 @@ pub fn lying(pose: Lying) -> Mesh {
     let (limbs, head, half) = match pose {
         Lying::Down => ([[18, 20, 10, 26], [30, 20, 38, 26], [21, 30, 19, 42], [27, 30, 30, 42]], v(24.0, 12.5), 8.0),
         Lying::Dead => ([[16, 18, 5, 10], [32, 18, 43, 13], [19, 30, 12, 43], [29, 30, 38, 41]], v(32.0, 11.5), 11.0),
+        Lying::Shot => ([[18, 20, 8, 15], [30, 20, 26, 25], [21, 30, 17, 43], [27, 30, 35, 40]], v(22.0, 12.0), 8.0),
         Lying::Beaten => ([[18, 20, 22, 12], [30, 20, 27, 11], [20, 30, 28, 36], [28, 30, 34, 37]], v(25.0, 12.5), 8.0),
     };
     let mut f = Faces::new([48.0 * PX; 2], PERSON_LIFT);
@@ -1042,7 +1045,7 @@ mod tests {
             assert!(pos.iter().all(|p| p[1] + lift > -1e-5), "{name}: under the ground");
         }
         // people (in this test: each test costs a start-up)
-        let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([6.0, BODY_HALF, 10.0].map(rider)).chain([Lying::Down, Lying::Dead, Lying::Beaten].map(lying));
+        let people = (0..4).map(|i| walker(i, BODY_HALF)).chain([6.0, BODY_HALF, 10.0].map(rider)).chain([Lying::Down, Lying::Dead, Lying::Shot, Lying::Beaten].map(lying));
         for (i, mesh) in people.enumerate() {
             let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
             let ys = || pos.iter().map(|p| p[1] + PERSON_LIFT);

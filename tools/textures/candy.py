@@ -35,6 +35,6 @@ glam(sheet, [(32 * i + 11, 10, 32 * i + 21, 20) for i in range(len(WALK))], lamb
 down("candy", DRESS, HAIR, TAN_SKIN)
 beaten("candy", DRESS, HAIR, TAN_SKIN)
 dead("candy", DRESS, HAIR, TAN_SKIN, None)
-for pose, head in (("down", (19, 8, 29, 17)), ("beaten", (20, 8, 30, 17)), ("dead", (27, 7, 37, 16))):
+for pose, head in (("down", (19, 8, 29, 17)), ("beaten", (20, 8, 30, 17)), ("dead", (27, 7, 37, 16)), ("shot", (17, 8, 27, 17))):
     f = OUT / f"candy_{pose}.png"
     glam(Image.open(f), [head], lambda x0, y0, x1, y1: (x0 - 3, y0 - 3, x1 + 3, y1 + 1)).save(f)

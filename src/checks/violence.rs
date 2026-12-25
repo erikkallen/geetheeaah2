@@ -133,3 +133,22 @@ fn a_death_names_the_killer() {
     assert_eq!(by(blown_up), Some(Some(p)));
     assert_eq!(by(by_rammed), Some(Some(p)), "the blast of a car the player crashed into");
 }
+
+/// Only who a car drives into gets its tyre print; who is shot lies on the shot sprite.
+#[test]
+fn the_dead_lie_the_way_they_died() {
+    let mut game = Game::new(maps::ground(20, 20));
+    let car = game.car("car_red", Vec3::new(3.5, 1.0, 3.5), 0.0, true);
+    let shooter = game.pedestrian(Vec3::new(16.5, 1.0, 16.5));
+    let [run_over, shot] = [8.5, 12.5].map(|x| game.pedestrian(Vec3::new(x, 1.0, 10.5)));
+    for (target, source) in [(run_over, car), (shot, shooter)] {
+        game.world().write_message(crate::events::Damage { target, amount: 1000.0, source: Some(source) });
+    }
+    game.frames(3);
+    for (e, sprite) in [(run_over, "_dead.png"), (shot, "_shot.png")] {
+        let material = &game.get::<MeshMaterial3d<StandardMaterial>>(e).0;
+        let image = game.res::<Assets<StandardMaterial>>().get(material).unwrap().base_color_texture.clone().unwrap();
+        let path = image.path().unwrap().to_string();
+        assert!(path.ends_with(sprite), "{path}, not {sprite}");
+    }
+}

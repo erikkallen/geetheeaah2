@@ -6,12 +6,16 @@
 //!
 //! vehicles.rs fills in `Tyres` for every car (AI traffic too); `marking` says which wheels
 //! leave marks, and so when the tyres screech.
+//!
+//! Footprints are marks too (`tread`): whoever walks through a `Puddle` (blood by a body, oil by a
+//! burnt-out car), over a garage's oily floor or through mud leaves a few, fainter every step.
 
 use crate::AppState;
-use crate::common::{Car, InPlay, forward, right};
+use crate::common::{Car, Dead, InPlay, Walk, forward, right};
 use crate::editor::MapRes;
 use crate::map::{Map, Surface, TOP};
 use crate::schedule::Stage;
+use crate::shapes::PERSON_LIFT;
 use crate::vehicles::Tyres;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -31,7 +35,7 @@ impl Plugin for TracksPlugin {
         app.insert_resource(defs)
             .init_resource::<Marks>()
             .add_systems(OnEnter(AppState::Play), setup)
-            .add_systems(Update, (lay, draw).chain().in_set(Stage::Effects));
+            .add_systems(Update, (lay, tread, draw).chain().in_set(Stage::Effects));
     }
 }
 
@@ -53,9 +57,45 @@ pub struct TrackDefs {
     pub piece: f32,
     /// Darkest colour (rgba, fresh).
     pub colour: [f32; 4],
+    pub prints: PrintDefs,
     /// Atlas tiles on plain ground that are soft (grass, sand, dirt, fields): no marks.
     pub soft_tiles: Vec<u16>,
 }
+
+/// Footprints.
+#[derive(Deserialize, Clone, Debug)]
+pub struct PrintDefs {
+    /// How many someone leaves after stepping in something.
+    pub steps: u32,
+    /// Their size, and how far left and right of the middle the feet come down (cells).
+    pub length: f32,
+    pub width: f32,
+    pub apart: f32,
+    /// Colours (rgba, the first print).
+    pub blood: [f32; 4],
+    pub oil: [f32; 4],
+    pub mud: [f32; 4],
+    /// Atlas tiles that are mud.
+    pub mud_tiles: Vec<u16>,
+}
+
+/// What sticks to people's soles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dirt {
+    Blood,
+    Oil,
+    Mud,
+}
+
+/// Something wet on the ground around the entity's `Transform`, this far (cells).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Puddle {
+    pub of: Dirt,
+    pub radius: f32,
+}
+
+/// How far from the middle of a garage's floor its oil stains reach (cells).
+const GARAGE_OIL: f32 = 0.2;
 
 /// Which wheels leave marks (rear, front): the rear ones when sliding or cornering hard, all
 /// of them when braking hard. A screech plays while either is on.
@@ -70,6 +110,9 @@ pub struct Mark {
     pub a: Vec3,
     pub b: Vec3,
     pub born: f32,
+    /// Rgba, fresh.
+    pub colour: [f32; 4],
+    pub width: f32,
 }
 
 /// Every mark, oldest first, and where each car's wheels last laid one.
@@ -125,7 +168,7 @@ fn setup(mut commands: Commands, mut marks: ResMut<Marks>, mut meshes: ResMut<As
     commands.spawn((
         TrackMesh,
         InPlay,
-        Mesh3d(meshes.add(build(&marks, 0.0, &[0.0; 4], 0.0, 1.0))),
+        Mesh3d(meshes.add(build(&marks, 0.0, 1.0))),
         MeshMaterial3d(materials.add(material)),
         Transform::default(),
         Visibility::Hidden,
@@ -156,7 +199,7 @@ fn lay(
             let on = if i < 2 { rear } else { front } && hard(&map.map, p.x, c.pos.y, p.z, &d.soft_tiles);
             ends[i] = match ends[i] {
                 Some(a) if on && a.distance(p) >= d.piece => {
-                    marks.push(Mark { a, b: p, born: now }, d.max);
+                    marks.push(Mark { a, b: p, born: now, colour: d.colour, width: d.width }, d.max);
                     Some(p)
                 }
                 Some(a) if on => Some(a),
@@ -172,13 +215,71 @@ fn lay(
     marks.fade(now, d.fade);
 }
 
+/// Footprints, one each time a foot comes down (every other frame of the walk cycle), of
+/// whoever stepped in something a moment ago.
+fn tread(
+    time: Res<Time>,
+    defs: Res<TrackDefs>,
+    map: Res<MapRes>,
+    mut marks: ResMut<Marks>,
+    walkers: Query<(Entity, &Walk, &Transform), (Without<Dead>, Without<crate::sim_area::Frozen>)>,
+    puddles: Query<(&Puddle, &Transform)>,
+    // per walker: the steps they've taken, and what's on their soles for how many more
+    mut soles: Local<HashMap<Entity, (u32, Option<(Dirt, u32)>)>>,
+) {
+    let (d, map) = (&defs.prints, &map.map);
+    let mut last = std::mem::take(&mut *soles);
+    for (e, w, t) in &walkers {
+        let step = (w.walked / (2.0 * crate::player::STRIDE)) as u32;
+        let (was, mut on) = last.remove(&e).unwrap_or((step, None));
+        if step != was {
+            let p = t.translation - Vec3::Y * PERSON_LIFT;
+            if let Some(dirt) = stepped_in(map, puddles.iter(), p, &d.mud_tiles) {
+                on = Some((dirt, d.steps));
+            } else if let Some((dirt, left)) = on {
+                let ahead = (t.rotation * Vec3::NEG_Z).with_y(0.0).normalize_or_zero();
+                let side = Vec3::new(-ahead.z, 0.0, ahead.x) * if step % 2 == 0 { d.apart } else { -d.apart };
+                if hard(map, p.x, p.y, p.z, &defs.soft_tiles) {
+                    let mut colour = match dirt {
+                        Dirt::Blood => d.blood,
+                        Dirt::Oil => d.oil,
+                        Dirt::Mud => d.mud,
+                    };
+                    colour[3] *= left as f32 / d.steps as f32;
+                    let at = |k: f32| p + side + Vec3::Y * LIFT + ahead * d.length * k;
+                    // the heel and the sole
+                    for (a, b, width) in [(-0.5, -0.22, d.width * 0.8), (-0.08, 0.5, d.width)] {
+                        marks.push(Mark { a: at(a), b: at(b), born: time.elapsed_secs(), colour, width }, defs.max);
+                    }
+                }
+                on = (left > 1).then_some((dirt, left - 1));
+            }
+        }
+        soles.insert(e, (step, on));
+    }
+}
+
+/// What someone at `p` (their feet) stands in.
+fn stepped_in<'a>(map: &Map, puddles: impl Iterator<Item = (&'a Puddle, &'a Transform)>, p: Vec3, mud: &[u16]) -> Option<Dirt> {
+    let mut near = puddles.filter(|(q, t)| (t.translation.y - p.y).abs() < 0.3 && t.translation.xz().distance(p.xz()) < q.radius);
+    if let Some((q, _)) = near.next() {
+        return Some(q.of);
+    }
+    let b = map.blocks.get(&[p.x.floor() as i32, (p.y - 0.01).floor() as i32, p.z.floor() as i32])?;
+    if b.surface == Surface::Garage {
+        return ((p.xz() - p.xz().floor()).distance(Vec2::splat(0.5)) < GARAGE_OIL).then_some(Dirt::Oil);
+    }
+    b.faces[TOP].is_some_and(|t| mud.contains(&t.index)).then_some(Dirt::Mud)
+}
+
 /// The marks as one mesh: a quad per piece, its alpha fading with age.
-fn build(marks: &Marks, now: f32, colour: &[f32; 4], width: f32, fade: f32) -> Mesh {
+fn build(marks: &Marks, now: f32, fade: f32) -> Mesh {
     let n = marks.marks.len();
     let (mut pos, mut col, mut idx) = (Vec::with_capacity(n * 4), Vec::with_capacity(n * 4), Vec::with_capacity(n * 6));
     for m in &marks.marks {
         let along = (m.b - m.a).xz().normalize_or_zero();
-        let across = Vec3::new(-along.y, 0.0, along.x) * width / 2.0;
+        let across = Vec3::new(-along.y, 0.0, along.x) * m.width / 2.0;
+        let colour = m.colour;
         let c = [colour[0], colour[1], colour[2], colour[3] * strength(now - m.born, fade)];
         let b = pos.len() as u32;
         pos.extend([m.a - across, m.a + across, m.b + across, m.b - across].map(|p| p.to_array()));
@@ -205,7 +306,6 @@ fn draw(
     vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     // ponytail: rebuilt every frame while there are marks (at most `max` quads: cheap)
     if shown {
-        let d = &*defs;
-        let _ = meshes.insert(&mesh.0, build(&marks, time.elapsed_secs(), &d.colour, d.width, d.fade));
+        let _ = meshes.insert(&mesh.0, build(&marks, time.elapsed_secs(), defs.fade));
     }
 }

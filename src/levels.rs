@@ -82,7 +82,7 @@ fn texture(name: &str) -> bool {
 }
 
 fn person(name: &str) -> bool {
-    ["walk", "down", "dead"].iter().all(|kind| texture(&format!("{name}_{kind}")))
+    ["walk", "down", "dead", "shot"].iter().all(|kind| texture(&format!("{name}_{kind}")))
 }
 
 impl Level {

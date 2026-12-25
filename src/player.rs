@@ -30,7 +30,7 @@ pub const JUMP_KEY: KeyCode = KeyCode::Space;
 pub const RUN_KEYS: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
 
 /// Distance per walk-cycle frame.
-const STRIDE: f32 = 0.12;
+pub const STRIDE: f32 = 0.12;
 /// How close to a car's side the player has to be to get in.
 const ENTER_RANGE: f32 = 0.3;
 const GRAVITY: f32 = 14.0;

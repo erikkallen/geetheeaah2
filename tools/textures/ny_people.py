@@ -156,6 +156,7 @@ for name, (coat, hair, skin, look) in LOOKS.items():
     dead(name, coat, bald, skin, None)
     lying(name, "down", (24, 12.5), 8, look)
     lying(name, "dead", (32, 11.5), 11, look)
+    lying(name, "shot", (22, 12.5), 8, look)
     if name != "ny_officer":  # like the first city's: shot, never beaten to death
         melee.beaten(name, coat, bald, skin)
         lying(name, "beaten", (25, 12.5), 8, look)

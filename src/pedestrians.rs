@@ -19,6 +19,7 @@ use crate::editor::{Editor, MapRes};
 use crate::events::{Died, Exploded, Punched, ShotFired};
 use crate::levels::Level;
 use crate::map::{FULL, Map, Surface, chunk_of};
+use crate::tracks::{Dirt, Puddle};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
 use crate::shapes::{self, Lying, PERSON_LIFT};
@@ -85,6 +86,8 @@ const SHOT_NEAR_MISS: f32 = 1.5;
 const SHOT_RANGE: f32 = 20.0;
 /// An explosion scares everyone within this many times its blast radius.
 const BLAST_SCARE: f32 = 2.0;
+/// How far the blood around a body reaches (cells).
+const BLOOD_POOL: f32 = 0.24;
 /// Seeing someone die this close (cells) is enough to run.
 const DEATH_SEEN: f32 = 4.0;
 /// Turns tried, in order, when running away is blocked: straight away first, then wider and
@@ -463,7 +466,8 @@ fn tumble(mut commands: Commands, time: Res<Time>, mut people: Query<(Entity, &m
     }
 }
 
-/// Health at 0 (run over, blown up, shot, punched): dead. A punch this frame did it: beaten.
+/// Health at 0: dead. A punch this frame did it: beaten; a car driving into them: run over, with
+/// its tyre print; anything else (shot, blown up): shot.
 #[allow(clippy::too_many_arguments)]
 fn die(
     mut commands: Commands,
@@ -472,13 +476,15 @@ fn die(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut died: MessageWriter<Died>,
-    mut punches: MessageReader<Punched>,
+    (mut punches, mut hits): (MessageReader<Punched>, MessageReader<crate::events::Damage>),
+    driving: Query<(), (With<Car>, Without<crate::damage::Wreck>)>,
     pedestrians: Query<(Entity, &Pedestrian, &Health, Option<&crate::damage::HurtBy>), Without<Dead>>,
 ) {
     let punched: Vec<Entity> = punches.read().map(|p| p.target).collect();
+    let run_over: Vec<Entity> = hits.read().filter(|d| d.source.is_some_and(|s| driving.contains(s))).map(|d| d.target).collect();
     for (e, p, h, by) in &pedestrians {
         if h.hp <= 0.0 {
-            let sprite = if punched.contains(&e) { "beaten" } else { "dead" };
+            let sprite = if punched.contains(&e) { "beaten" } else if run_over.contains(&e) { "dead" } else { "shot" };
             kill(&mut commands, &level, &assets, &mut meshes, &mut materials, e, p, sprite);
             died.write(Died { entity: e, source: by.map(|b| b.0), at: p.pos });
         }
@@ -542,7 +548,7 @@ fn get_up(
     }
 }
 
-/// Lies still where it was, on `<look>_<sprite>.png` (48x48): `dead` (run over, with blood) or
+/// Lies still where it was, on `<look>_<sprite>.png` (48x48): `dead` (run over), `shot` or
 /// `beaten`.
 fn kill(
     commands: &mut Commands,
@@ -557,9 +563,16 @@ fn kill(
     let name = look_names(level).nth(p.look).unwrap();
     let mut body = commands.entity(e);
     body.insert(Dead).remove::<(Walk, Down, Panic, Tumble)>();
+    if sprite != "beaten" {
+        body.insert(Puddle { of: Dirt::Blood, radius: BLOOD_POOL });
+    }
     if std::path::Path::new(&format!("assets/textures/{name}_{sprite}.png")).exists() {
         body.insert((
-            Mesh3d(meshes.add(shapes::lying(if sprite == "beaten" { Lying::Beaten } else { Lying::Dead }))),
+            Mesh3d(meshes.add(shapes::lying(match sprite {
+                "beaten" => Lying::Beaten,
+                "shot" => Lying::Shot,
+                _ => Lying::Dead,
+            }))),
             MeshMaterial3d(materials.add(sprite::material(assets.load(format!("textures/{name}_{sprite}.png"))))),
         ));
     } else {

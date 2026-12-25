@@ -68,6 +68,32 @@ def dead(name, shirt, hair, skin, cap):
     for y in range(4, 46, 4):  # bloody tyre print across the body
         d.rectangle([(9 + y // 6) * S, y * S, (16 + y // 6) * S, (y + 2) * S], fill=(70, 4, 6, 190))
     save(img, f"{name}_dead", (48, 48))
+    if name != "player":  # who wakes up in hospital
+        shot(name, shirt, hair, skin, cap)
+
+
+def shot(name, shirt, hair, skin, cap):
+    """<name>_shot.png (48x48): fallen on their back, a hand on the wound, blood running out from under them."""
+    rng = random.Random(name + " shot")
+    img, d = canvas(48, 48)
+    blood_pool(d, rng, 29, 26, 10)
+    dark = tuple(int(c * 0.6) for c in shirt)
+
+    def limb(x0, y0, x1, y1, col, end):
+        d.line([(x0 * S, y0 * S), (x1 * S, y1 * S)], fill=col, width=4 * S)
+        d.ellipse([(x1 - 2) * S, (y1 - 2) * S, (x1 + 2) * S, (y1 + 2) * S], fill=end)
+
+    limb(18, 20, 8, 15, shirt, skin)
+    limb(21, 30, 17, 43, (50, 50, 70), (35, 30, 30))
+    limb(27, 30, 35, 40, (50, 50, 70), (35, 30, 30))
+    d.ellipse([16 * S, 17 * S, 32 * S, 31 * S], fill=shirt, outline=dark, width=S)
+    for x, y, k in ((25, 24, 4), (20, 22, 2.5)):  # the holes, blood soaking the shirt around them
+        d.ellipse([(x - k) * S, (y - k) * S, (x + k) * S, (y + k) * S], fill=BLOOD)
+        d.ellipse([(x - 1) * S, (y - 1) * S, (x + 1) * S, (y + 1) * S], fill=(40, 2, 6))
+    limb(30, 20, 26, 25, shirt, skin)
+    d.ellipse([17 * S, 8 * S, 27 * S, 17 * S], fill=skin)
+    d.chord([17 * S, 8 * S, 27 * S, 17 * S], 180, 360, fill=cap or hair)
+    save(img, f"{name}_shot", (48, 48))
 
 
 person("player", (30, 160, 90), (40, 30, 20), cap=(220, 60, 40))

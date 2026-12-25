@@ -66,8 +66,43 @@ fn skids_leave_marks_on_the_road_that_fade() {
     let max = game.res::<TrackDefs>().max;
     let mut marks = game.res_mut::<Marks>();
     for i in 0..max + 100 {
-        marks.push(Mark { a: Vec3::ZERO, b: Vec3::X, born: now + i as f32 * 0.001 }, max);
+        marks.push(Mark { a: Vec3::ZERO, b: Vec3::X, born: now + i as f32 * 0.001, colour: [0.0; 4], width: 0.1 }, max);
     }
     assert_eq!(marks.marks.len(), max, "capped");
     assert_eq!(marks.marks[0].born, now + 100.0 * 0.001, "the oldest went first");
+}
+
+/// Through blood: a few bloody prints after it, left and right in turn, fainter every step; and
+/// brown ones out of the mud.
+#[test]
+fn footprints_out_of_blood_and_mud() {
+    use crate::tracks::{Dirt, Puddle};
+    let mut map = maps::ground(16, 6);
+    maps::paint(&mut map, 0..16, 0..6, Surface::Crossing); // hard
+    for x in 9..11 {
+        let b = map.blocks.get_mut(&[x, 0, 3]).unwrap();
+        b.surface = Surface::Ground;
+        b.faces[crate::map::TOP] = Some(crate::map::Tile { index: 15, ..default() });
+    }
+    let mut game = Game::new(map);
+    game.world().spawn((Puddle { of: Dirt::Blood, radius: 0.3 }, Transform::from_xyz(4.5, 1.0, 3.5)));
+    game.place(Vec3::new(3.0, 1.0, 3.5));
+    game.press(KeyCode::KeyD);
+    let to = |g: &mut Game, x: f32| assert!(g.until(20.0, |g| g.player_pos().x > x), "didn't get to {x}");
+    to(&mut game, 4.0);
+    assert_eq!(game.res::<Marks>().marks.len(), 0, "clean soles");
+    to(&mut game, 8.5);
+    // a heel and a sole each
+    let prints: Vec<Mark> = game.res::<Marks>().marks.iter().copied().step_by(2).collect();
+    let d = game.res::<TrackDefs>().prints.clone();
+    assert_eq!(prints.len(), d.steps as usize);
+    assert!(prints[0].a.x > 4.7 && prints[0].b.x > prints[0].a.x, "past the puddle, pointing the way they went");
+    assert_eq!(prints[0].colour, d.blood);
+    for p in prints.windows(2) {
+        assert!((p[0].a.z - 3.5) * (p[1].a.z - 3.5) < 0.0, "left, right");
+        assert!(p[1].colour[3] < p[0].colour[3], "fainter");
+    }
+    to(&mut game, 12.5);
+    let muddy = game.res::<Marks>().marks.iter().find(|m| m.colour == d.mud).copied().expect("prints out of the mud");
+    assert!(muddy.a.x > 10.9, "{muddy:?}");
 }

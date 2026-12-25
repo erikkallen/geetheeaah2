@@ -283,6 +283,18 @@ fn explode(
                 sprite::transform(pos, 0.0, 0.01),
             ));
         }
+        // its oil runs out on one side, for people to step in
+        if let Some(tex) = texture(&assets, "oil") {
+            let r = h.size[0].min(h.size[1]) * 0.5;
+            let at = pos + (crate::common::right(car.heading) * r).extend(0.0).xzy();
+            commands.spawn((
+                InPlay,
+                crate::tracks::Puddle { of: crate::tracks::Dirt::Oil, radius: r * 0.8 },
+                Mesh3d(meshes.add(sprite::quad(r * 2.0, r * 2.0, 0.0, 1.0))),
+                MeshMaterial3d(materials.add(sprite::material(tex))),
+                sprite::transform(at, car.heading, 0.012),
+            ));
+        }
         if let Some(tex) = texture(&assets, "explosion") {
             let r = def.explode_radius * 1.6;
             let frames = sheet(&mut meshes, r, r, 8);
