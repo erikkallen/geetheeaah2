@@ -1,0 +1,16 @@
+{
+  "homes": {
+    "city": [
+      { "name": "West side house", "price": 3000, "door": [-15.5, 25.5], "out": [-1, 0], "bay": [-15.8, 24.5] },
+      { "name": "South side bungalow", "price": 4500, "door": [10.5, 72.5], "out": [0, 1], "bay": [10.5, 73.8] },
+      { "name": "Fisherman's house", "price": 2500, "door": [34.5, 79.5], "out": [0, -1], "bay": [33.5, 78.2] },
+      { "name": "Hotel suite", "price": 12000, "door": [14.5, 13.5], "out": [0, -1], "bay": [16.5, 13.2] }
+    ],
+    "newyork": [
+      { "name": "Brooklyn rowhouse", "price": 5000, "door": [91.5, 34.5], "out": [0, 1], "bay": [92.5, 34.8] },
+      { "name": "West Side brownstone", "price": 8000, "door": [-17.5, -0.5], "out": [0, 1], "bay": [-18.5, -0.2] },
+      { "name": "East Side apartment", "price": 15000, "door": [43.5, 22.5], "out": [1, 0], "bay": [43.8, 21.5] },
+      { "name": "Downtown loft", "price": 20000, "door": [23.5, 60.5], "out": [1, 0], "bay": [23.8, 61.5] }
+    ]
+  }
+}

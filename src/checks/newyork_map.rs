@@ -31,6 +31,7 @@ fn new_york_is_all_there() {
     assert!(roads.iter().filter(|c| c.x > 65).count() > 300, "Brooklyn's roads");
     let on_foot = on_foot_from(map, Vec3::new(24.5, 1.0, 24.5));
     parking_is_in_order(map, &on_foot);
+    safehouses_are_at_doors(map, &on_foot, "newyork");
     assert!(churches_can_be_walked_into(map, &on_foot).len() >= 4);
 
     // as big as the city, and you start near the middle of it

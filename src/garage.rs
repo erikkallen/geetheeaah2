@@ -40,7 +40,8 @@ impl Plugin for GaragePlugin {
 
 /// What a car has had done to it at a garage: upgrade levels and the paint (an index into the
 /// respray colours, 0 = as it came). Stays on the car entity while it exists.
-#[derive(Component, Clone, Copy, Default, Debug, PartialEq)]
+#[derive(Component, serde::Serialize, serde::Deserialize, Clone, Copy, Default, Debug, PartialEq)]
+#[serde(default)]
 pub struct CarUpgrades {
     pub engine: u8,
     pub brakes: u8,

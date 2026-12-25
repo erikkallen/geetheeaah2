@@ -316,11 +316,44 @@ fn parked_cars_stand_in_bays_off_the_road() {
     let city = Vec3::new(24.5, 1.0, 24.5);
     let on_foot = on_foot_from(map, city);
     parking_is_in_order(map, &on_foot);
+    safehouses_are_at_doors(map, &on_foot, "city");
     // here, not a test of its own: loading the map again would cost more than all of this
     let mats = churches_can_be_walked_into(map, &on_foot);
     assert!(mats.len() >= 5, "churches at {mats:?}");
     let in_city = mats.iter().filter(|m| m.distance(city) < 25.0).count();
     assert_eq!(in_city, 1, "churches in the city, of {mats:?}");
+}
+
+/// Every safehouse of the level: its mat before a front door you can walk to, with room to stand
+/// on it and a step outside, and a free bay of its own a few steps away.
+pub fn safehouses_are_at_doors(map: &Map, on_foot: &HashSet<IVec2>, level: &str) {
+    use crate::homes::HomeDefs;
+    let all: std::collections::BTreeMap<String, Vec<crate::homes::Home>> = crate::defs::settings(crate::defs::DEFS_DIR, "homes.json", "homes").unwrap();
+    let mut names: Vec<_> = all.values().flatten().map(|h| &h.name).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), all.values().flatten().count(), "names used once");
+    let _: HomeDefs = crate::defs::settings(crate::defs::DEFS_DIR, "homes.json", "homes").unwrap();
+    let homes = &all[level];
+    assert!(homes.len() >= 3);
+    for h in homes {
+        let (mat, name) = (h.mat(), &h.name);
+        let out = (h.outside() - mat).normalize();
+        assert!(on_foot.contains(&mat.xz().floor().as_ivec2()), "{name}: can't walk there");
+        let wall = map.blocks.get(&(mat - out).floor().as_ivec3().to_array()).unwrap_or_else(|| panic!("{name}: no wall"));
+        assert!(wall.faces.iter().skip(1).flatten().next().is_some(), "{name}: no door");
+        for k in 0..=6 {
+            let p = mat + out * k as f32 * 0.1;
+            let fits = crate::common::person_outline().iter().all(|d| map.ground_at(p.x + d.x, p.y, p.z + d.y, PERSON_HEIGHT, PERSON_STEP).is_some());
+            assert!(fits, "{name}: something in the way at {p}");
+        }
+        let bay = crate::parking::bay_at(map, h.bay.into()).unwrap_or_else(|| panic!("{name}: no bay"));
+        assert!(!map.cars.iter().any(|c| bay.covers(Vec2::new(c.pos[0], c.pos[2]))), "{name}: a car in its bay");
+        let to_bay = Vec2::new(bay.pos[0], bay.pos[2]).distance(mat.xz());
+        assert!((0.6..2.5).contains(&to_bay), "{name}: {to_bay} from its bay");
+        let start = h.outside();
+        assert!(!bay.covers(start.xz()) && !map.is_road((start - Vec3::Y * 0.5).floor().as_ivec3()), "{name}: you'd stand in the bay or on the road after loading");
+    }
 }
 
 /// `on_foot`: what you can walk to from the middle of the map.

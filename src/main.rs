@@ -26,6 +26,7 @@ mod grid;
 mod guards;
 mod guidance;
 mod hints;
+mod homes;
 mod hud;
 mod kerbs;
 mod levels;

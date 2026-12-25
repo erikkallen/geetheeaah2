@@ -1,10 +1,11 @@
-//! Saving and loading. Standing on the mat in a church (the `church` object, tools/gen_map.py)
+//! Saving and loading. Standing on the mat in a church (the `church` object, tools/gen_map.py) or
+//! of a safehouse you own (homes.rs)
 //! saves the game, unless a mission or side job is on or the police want you; what is in the way
 //! is said on screen, and it asks once that's over. There are `SLOTS` saves, in
 //! `$XDG_DATA_HOME/geetheeaah2/`: `save.json` (the first; once the only one), `save-2.json` and on.
 //! In the church you pick which to write, under "Load game" on the title screen (menu.rs) which to
 //! go on from, outside that church's door. "Play" starts over, and leaves the saves alone. Kept: the missions passed and what they unlocked, money, health, armour, guns, the
-//! player's look and the time of day. Not kept: cars, and what was picked up from the map.
+//! player's look, the time of day and the cars in your safehouses. Not kept: other cars, and what was picked up from the map.
 //!
 //! A save knows its level (levels.rs). Each has its own guns, armour and missions (`Kept`), the
 //! other's in `others`; the rest is shared. The ferry (ferry.rs) goes on in the other level from
@@ -17,6 +18,7 @@ use crate::daynight::TimeOfDay;
 use crate::defs::Defs;
 use crate::editor::MapRes;
 use crate::ferry::{self, Ferry};
+use crate::homes::{HomeDefs, HomesPlugin, Stored, StoredCar};
 use crate::levels::{CITY, Edited, GoTo, Level, Levels};
 use crate::map::Map;
 use crate::menu::{self, Item};
@@ -159,6 +161,8 @@ pub struct Save {
     pub here: Kept,
     pub others: BTreeMap<String, Kept>,
     unlocked: BTreeSet<String>,
+    /// In the safehouses of all levels.
+    cars: BTreeMap<String, StoredCar>,
     pub money: u32,
     health: f32,
     look: PlayerLook,
@@ -207,6 +211,7 @@ pub struct Now<'w, 's> {
     money: Res<'w, Money>,
     look: Res<'w, PlayerLook>,
     hours: Res<'w, TimeOfDay>,
+    stored: Res<'w, Stored>,
     player: Single<'w, 's, (&'static Player, &'static Health, Option<&'static Armor>, Option<&'static WeaponBar>)>,
 }
 
@@ -226,6 +231,7 @@ impl Now<'_, '_> {
             },
             others,
             unlocked: self.missions.unlocked.clone(),
+            cars: self.stored.0.clone(),
             money: self.money.0,
             health: health.hp,
             look: self.look.clone(),
@@ -256,7 +262,8 @@ pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SaveFile>()
+        app.add_plugins(HomesPlugin)
+            .init_resource::<SaveFile>()
             .init_resource::<Elsewhere>()
             .init_resource::<InSlot>()
             .add_message::<Item>()
@@ -274,7 +281,7 @@ fn start_game(
     mut commands: Commands,
     mut picked: MessageReader<Item>,
     file: Res<SaveFile>,
-    (mut missions, mut elsewhere, mut slot): (ResMut<Missions>, ResMut<Elsewhere>, ResMut<InSlot>),
+    (mut missions, mut elsewhere, mut slot, mut stored): (ResMut<Missions>, ResMut<Elsewhere>, ResMut<InSlot>, ResMut<Stored>),
     (levels, level, mut edited): (Res<Levels>, Res<Level>, ResMut<Edited>),
     mut next: ResMut<NextState<AppState>>,
 ) {
@@ -293,6 +300,7 @@ fn start_game(
                 missions.unlocked.clear();
                 elsewhere.0.clear();
                 slot.0 = None;
+                stored.0.clear();
                 go(&mut commands, CITY);
             }
             Item::LoadSlot(n) => {
@@ -315,9 +323,11 @@ fn mats(map: &Map) -> impl Iterator<Item = Vec3> {
 
 /// Puts the saved game into the new one. What the game no longer has (a gun, a chain, a church
 /// that moved) is left out or replaced by the nearest. Off the ferry you stand on its pier.
-fn restore(
+#[allow(clippy::too_many_arguments)]
+pub fn restore(
     mut commands: Commands,
     loading: Res<Loading>,
+    (homes, level, mut stored): (Res<HomeDefs>, Res<Level>, ResMut<Stored>),
     (map, defs, ferry): (Res<MapRes>, Res<Defs>, Option<Res<Ferry>>),
     mut elsewhere: ResMut<Elsewhere>,
     (mut missions, mut money, mut look, mut time): (ResMut<Missions>, ResMut<Money>, ResMut<PlayerLook>, ResMut<TimeOfDay>),
@@ -328,6 +338,7 @@ fn restore(
     missions.set_passed(&s.here.missions);
     missions.unlocked = s.unlocked.clone();
     elsewhere.0 = s.others.clone();
+    stored.0 = s.cars.clone();
     money.0 = s.money;
     *look = s.look.clone().valid();
     time.hours = s.hours.rem_euclid(24.0);
@@ -347,20 +358,25 @@ fn restore(
             (p.pos, p.heading) = dock.ashore();
             commands.entity(e).insert(Ferried); // until it's light (ferry.rs)
         }
-    } else if let Some((mat, out)) = mats(&map.map).min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at))).and_then(|m| Some((m, map.map.way_out(m)?))) {
-        p.pos = mat + out * 2.0;
+    } else if let Some((mat, out)) = mats(&map.map)
+        .filter_map(|m| Some((m, map.map.way_out(m)? * 2.0)))
+        // out of a safehouse you're on the street at once
+        .chain(homes.of(&level).iter().filter(|h| h.owned(&missions)).map(|h| (h.mat(), h.outside() - h.mat())))
+        .min_by(|a, b| a.0.distance_squared(at).total_cmp(&b.0.distance_squared(at)))
+    {
+        p.pos = mat + out;
         p.heading = out.x.atan2(-out.z);
     }
     commands.remove_resource::<Loading>();
 }
 
-/// On the mat: asks where to save, or says why not. Once per visit.
+/// On the mat of a church or your own safehouse: asks where to save, or says why not. Once per visit.
 #[allow(clippy::too_many_arguments)]
 fn visit_church(
     mut commands: Commands,
     (time, mut game_time): (Res<Time<Real>>, ResMut<Time<Virtual>>),
     (levels, look, mut slot, mut picked): (Res<Levels>, crate::style::Look, ResMut<InSlot>, MessageReader<Item>),
-    (map, file, driving): (Res<MapRes>, Res<SaveFile>, Res<Driving>),
+    (map, homes, file, driving): (Res<MapRes>, Res<HomeDefs>, Res<SaveFile>, Res<Driving>),
     (now, duty, wanted): (Now, Res<Duty>, Res<Wanted>),
     mut visit: Local<Visit>,
     mut text: Single<(&mut SaveText, &mut Text, &mut Visibility)>,
@@ -389,7 +405,8 @@ fn visit_church(
     }
 
     let on = |m: &Vec3| m.xz().distance(p.pos.xz()) <= REACH && (m.y - p.pos.y).abs() <= LEVEL_REACH;
-    if driving.0.is_some() || health.hp <= 0.0 || !mats(&map.map).any(|m| on(&m)) {
+    let home = || homes.of(&now.level).iter().any(|h| h.has(p.pos) && h.owned(missions));
+    if driving.0.is_some() || health.hp <= 0.0 || !(mats(&map.map).any(|m| on(&m)) || home()) {
         *visit = Visit::Away;
         return;
     }

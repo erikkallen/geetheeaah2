@@ -24,7 +24,7 @@ fn the_map_pauses_play_and_gives_way() {
         app.init_resource::<crate::levels::Level>()
             .init_resource::<crate::character::PlayerLook>()
             .add_message::<bevy::input::keyboard::KeyboardInput>()
-            .add_plugins((crate::missions::MissionsPlugin, DialogPlugin, crate::shops::ShopsPlugin, MenuPlugin, MapScreenPlugin));
+            .add_plugins((crate::missions::MissionsPlugin, DialogPlugin, crate::shops::ShopsPlugin, crate::homes::HomesPlugin, MenuPlugin, MapScreenPlugin));
     });
     let state = |game: &Game| *game.res::<State<AppState>>().get();
 

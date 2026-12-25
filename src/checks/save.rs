@@ -9,6 +9,62 @@ use crate::missions::Missions;
 use crate::save::{Save, SaveFile, SaveText};
 use crate::weapons::WeaponBar;
 
+/// Bought on its mat; saving there keeps the car in its bay.
+fn a_safehouse(game: &mut Game) {
+    use crate::homes::{HomeDefs, HomeText};
+    *game.res_mut::<HomeDefs>() = HomeDefs::one("Hut", 3000, [4.5, 4.5], [0.0, 1.0], [6.5, 4.5]);
+    game.res_mut::<crate::editor::MapRes>().map.parking.push(crate::map::ParkingSpace { pos: [6.5, 1.0, 4.5], angle: 0.0, size: [0.34, 0.8] });
+    game.player = game.all::<Player>()[0];
+    let home = Vec3::new(4.5, 1.0, 4.3);
+    let sign = |game: &mut Game| {
+        let e = game.all::<HomeText>()[0];
+        game.get::<Text>(e).0.clone()
+    };
+    let owned = |game: &Game| game.res::<Missions>().unlocked.contains("home:Hut");
+    // too poor, then not; the save menu opens on the mat you just bought
+    game.res_mut::<Money>().0 = 2999;
+    game.place(home);
+    game.frame();
+    game.tap(KeyCode::Enter);
+    assert!(!owned(game) && sign(game) == "Hut, $3,000: you can't afford it");
+    game.res_mut::<Money>().0 = 3500;
+    game.frame();
+    assert_eq!(sign(game), "Hut, $3,000: Enter buys it");
+    game.tap(KeyCode::Enter);
+    game.frames(2);
+    assert!(owned(game) && game.res::<Money>().0 == 500 && game.all::<Menu>().len() == 1);
+    game.tap(KeyCode::Escape);
+
+    // a car in the bay with work done to it, saved with the game in the second slot
+    let car = game.car("car_blue", Vec3::new(6.5, 1.0, 4.4), 0.0, true);
+    let up = crate::garage::CarUpgrades { engine: 2, paint: 1, ..default() };
+    game.world().entity_mut(car).insert(up);
+    game.frames(2);
+    game.world().write_message(Item::SaveSlot(1));
+    game.frames(2);
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::Play);
+    game.frames(3);
+    assert!(!owned(game) && game.all::<crate::common::Car>().is_empty(), "a new game has neither");
+    game.world().write_message(Item::Title);
+    game.frames(2);
+    game.world().write_message(Item::LoadSlot(1));
+    game.frames(3);
+    game.player = game.all::<Player>()[0];
+    assert!(owned(game) && game.player_pos().distance(home + Vec3::Z * 0.6) < 0.1, "at {}", game.player_pos());
+    let car = game.all::<crate::common::Car>()[0];
+    let c = game.get::<crate::common::Car>(car);
+    assert!(c.pos.distance(Vec3::new(6.5, 1.0, 4.5)) < 0.05 && game.has::<crate::alarms::Stolen>(car), "at {}", c.pos);
+    assert!(*game.get::<crate::garage::CarUpgrades>(car) == up && c.handling.max_speed > game.get::<crate::garage::StockCar>(car).handling.max_speed);
+    let file = game.res::<SaveFile>().slot(1).unwrap();
+    std::fs::remove_file(file).unwrap(); // the first is the last one saved again
+    // driven off: the bay is empty
+    game.world().entity_mut(car).despawn();
+    game.frames(2);
+    assert!(game.res::<crate::homes::Stored>().0.is_empty());
+}
+
 /// One game for all of it: another costs its start-up again (AGENTS.md budget).
 #[test]
 fn saved_in_a_church_and_loaded_from_the_title() {
@@ -113,6 +169,7 @@ fn saved_in_a_church_and_loaded_from_the_title() {
     game.frames(3);
     assert!(game.res::<Missions>().done[jake] == 0 && game.res::<Missions>().unlocked.is_empty() && game.res::<Money>().0 == 0);
     game.res_mut::<PlayerLook>().shirt = 0;
+    a_safehouse(&mut game);
 
     // loading brings it all back, outside the church's door
     game.world().write_message(Item::Title);

@@ -17,6 +17,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/flames.rs`: fire on cars and on the ground, drawn by the shader `assets/shaders/flames.wesl`. A shader's mistakes only show in the log when it's drawn: grep a scenario's log for `shader`.
 - `src/map_screen.rs`: the map of the level (Tab), drawn from its blocks when it opens. A new kind of place: `marks` there (a new shop in shops.json is on it by itself).
 - `src/tracks.rs`: tyre marks and footprints (`assets/defs/tracks.json`). Something new to step in: a `Puddle` on an entity.
+- `src/homes.rs`: safehouses (`assets/defs/homes.json`: a front door and one of the map's parking bays; a test checks the spots). `src/save.rs`: saving, on the mats of churches and owned safehouses.
 - `src/bumps.rs`: cars against people on foot: pushed aside, knocked over (`Fallen` for the player, `Down` for pedestrians) or killed, by speed.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).

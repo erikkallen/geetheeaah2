@@ -86,6 +86,8 @@ part of it; F5 switches between the map you're editing and playing it.
   that leave a fire. Hold the key longer to throw further; a ring on the ground shows where it lands. They are hidden in places that are hard to reach, some only by jumping from
   the roof of a car. Keep your distance: they hurt you too. Ammo boxes don't refill them.
 - **Churches:** white ones with a neon cross; stand on the mat inside to save your game.
+- **Safehouses:** four front doors in each city are for sale, from $2,500 to $20,000. Save on the mat of one you
+  own, and leave a car in its parking bay: it's there again when you load the game, repaired and with its upgrades.
 - **Shops:** a hospital (health, armour, where you wake up after WASTED), a gun shop (better guns after
   missions), a clothes shop (a new look loses you a star) and garages (repairs, upgrades, resprays;
   half price once Lola's on your side).
