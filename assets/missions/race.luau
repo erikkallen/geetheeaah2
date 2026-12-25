@@ -1,12 +1,13 @@
 -- A street race: src/street_jobs.rs starts it at its sign, in the car you race in. The course, the
--- rivals and the prizes are the sign's entry in assets/defs/street_jobs.json.
+-- rivals and the prizes are the sign's entry in assets/defs/street_jobs.json. A mission hands it its own
+-- (`script("race")(entry)`, zeke_1_race.luau): that one can't be given up.
 local LANE = 0.19                               -- from the middle of the road
 local BEHIND = 0.95                             -- a rival on the grid to the next
 local COUNTDOWN = 3
 local LIMIT = 3                                 -- seconds a cell of the course: then it's over anyway
 local PLACES = { "1st", "2nd", "3rd" }
 
-local r = street_job()
+local r = (...) or street_job()
 local course = {}
 for i, p in r.course do course[i] = vec(p[1], 1, p[2]) end
 -- how far it is from each place to the finish: the course is straight in between
@@ -23,7 +24,7 @@ for i, rival in r.rivals do
     rivals[i] = { car = spawn_car(rival.sprite, line + right * LANE - ahead * BEHIND * (i - 1), heading), pace = rival.pace }
 end
 target(course[1])
-objective(string.format("Get ready: past the arrow each time   [%s] give up", r.give_up))
+objective("Get ready: past the arrow each time" .. (if r.give_up then `   [{r.give_up}] give up` else ""))
 wait_seconds(COUNTDOWN)
 for _, rival in rivals do drive_to(rival.car, course, rival.pace) end
 

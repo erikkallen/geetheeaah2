@@ -2061,7 +2061,7 @@ mod app_tests {
         assert_eq!(game.on(), None);
         assert_eq!((game.missions().done[0], game.money() - before), (3, 4000));
         assert!(game.missions().unlocked.contains("gunshop:shotgun"));
-        assert_eq!(game.missions().waiting(), [(0, 3), (1, 0), (2, 0), (3, 0)], "Jake's next one waits, and the others'");
+        assert_eq!(game.missions().waiting(), [(0, 3), (1, 0), (2, 0), (3, 0), (4, 0)], "Jake's next one waits, and the others'");
     }
 
     #[test]

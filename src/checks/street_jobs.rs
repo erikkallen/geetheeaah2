@@ -1,12 +1,13 @@
 //! Street races and rampages (street_jobs.rs, races.rs): started at their sign, won, lost and given
 //! up; and their places on both maps.
 
+use super::lola::{ended, marked, read, start as call};
 use super::*;
 use crate::common::{Car, Money, Wanted, Weapon};
 use crate::events::Damage;
 use crate::missions::{Guidance, Missions};
 use crate::races::Rival;
-use crate::street_jobs::{GIVE_UP_KEY, Race, Rampage, RivalDef, START_KEY, Spots, StreetJobs};
+use crate::street_jobs::{GIVE_UP_KEY, Race, Rampage, RivalDef, START_KEY, Sign, Spots, StreetJobs, UNLOCKS};
 use crate::traffic::CarAi;
 use crate::weapons::WeaponBar;
 use std::collections::HashSet;
@@ -22,7 +23,23 @@ fn street_game(map: Map, spots: Spots) -> Game {
         ));
     });
     game.res_mut::<StreetJobs>().levels = [("city".to_string(), spots)].into();
+    unlock(&mut game);
     game
+}
+
+fn unlock(game: &mut Game) {
+    game.res_mut::<Missions>().unlocked.extend(UNLOCKS.map(String::from));
+}
+
+/// The race and the rampage of Zeke's missions.
+#[derive(serde::Deserialize)]
+struct StoryJobs {
+    race: Race,
+    rampage: Rampage,
+}
+
+fn story() -> StoryJobs {
+    crate::defs::settings(crate::defs::DEFS_DIR, "street_jobs.json", "story_jobs").unwrap()
 }
 
 fn objective(game: &Game) -> String {
@@ -61,8 +78,15 @@ fn a_race() {
     let course: Vec<Vec3> = race.course.iter().map(|&[x, z]| Vec3::new(x, 1.0, z)).collect();
     let mut game = street_game(map, Spots { races: vec![race], ..default() });
     let at = Vec3::new(7.5, 1.0, 1.5);
-    // not on foot, not wanted, and never without the key
+    // nothing there before a mission unlocks it: not a word, not on the map either
     game.place(at);
+    game.res_mut::<Missions>().unlocked = [UNLOCKS[1].to_string()].into();
+    game.tap(START_KEY);
+    let on_map = |g: &Game| g.res::<StreetJobs>().signs("city", &g.res::<Missions>().unlocked).len();
+    assert!(!on(&game) && objective(&game).is_empty() && on_map(&game) == 0, "{}", objective(&game));
+    unlock(&mut game);
+    assert_eq!(on_map(&game), 1);
+    // not on foot, not wanted, and never without the key
     game.tap(START_KEY);
     assert!(!on(&game) && objective(&game).contains("in a car"), "{}", objective(&game));
     let car = game.car("car_red", at, 0.0, true);
@@ -203,6 +227,105 @@ fn a_rampage() {
     assert!(game.until(6.0, |g| objective(g).starts_with("Go: 1")), "{}", objective(&game));
 }
 
+/// Zeke's two missions: the race lost and won, the rampage; each unlocks its kind of street job.
+#[test]
+fn zekes_missions_unlock_them() {
+    let StoryJobs { race, rampage } = story();
+    let corners: Vec<[i32; 2]> = std::iter::once(&race.at).chain(&race.course).map(|p| p.map(|v| v.floor() as i32)).collect();
+    let roads: Vec<[i32; 4]> = corners.windows(2).map(|w| [w[0][0].min(w[1][0]), w[0][1].min(w[1][1]), w[0][0].max(w[1][0]), w[0][1].max(w[1][1])]).collect();
+    let mut game = street_game(super::newyork_missions::streets(&roads, &[]), Spots { races: vec![race.clone()], rampages: vec![rampage.clone()] });
+    game.res_mut::<Missions>().unlocked.clear();
+    // the signs on the ground: the real city's, put there before the spots above
+    let signs = |g: &mut Game| {
+        g.frames(1);
+        g.world().query_filtered::<&Visibility, With<Sign>>().iter(g.app.world()).filter(|&&v| v != Visibility::Hidden).count()
+    };
+    let unlocked = |g: &Game| UNLOCKS.map(|u| g.res::<Missions>().unlocked.contains(u));
+    let done = |g: &Game| g.res::<Missions>().passed()["zeke"];
+    let waits = |g: &Game| g.res::<Missions>().waiting().iter().any(|w| g.res::<Missions>().chains[w.0].name == "zeke");
+
+    let city = &StreetJobs::load().unwrap().levels["city"];
+    let (races, rampages) = (city.races.len(), city.rampages.len());
+    assert_eq!(signs(&mut game), 0);
+
+    // after Jake's first three, like the others
+    assert!(!waits(&game));
+    game.res_mut::<Missions>().set_passed(&[("jake".to_string(), 3)].into());
+    assert!(waits(&game));
+
+    // the race: out of the car loses it, and nothing is unlocked
+    let to_the_line = |game: &mut Game| {
+        call(game, "zeke_1_race");
+        let car = marked(game)[0];
+        game.drive(Some(car));
+        game.frames(3);
+        assert!(objective(game).starts_with("Get ready") && !objective(game).contains("give up"), "{}", objective(game));
+        car
+    };
+    to_the_line(&mut game);
+    game.tap(GIVE_UP_KEY);
+    assert!(on(&game), "a mission isn't given up");
+    game.drive(None);
+    assert_eq!(ended(&mut game, 0.2), Some((false, "You left your car".into())));
+    assert_eq!((done(&game), unlocked(&game)), (0, [false; 2]));
+    for e in game.all::<Car>() {
+        game.world().despawn(e);
+    }
+    // ...first past every place
+    let car = to_the_line(&mut game);
+    game.res_mut::<Missions>().run.as_mut().unwrap().hold = None;
+    assert!(game.until(3.5, |g| g.all::<Rival>().len() == 3), "no start");
+    game.frames(1);
+    for &[x, z] in &race.course {
+        game.get_mut::<Car>(car).pos = Vec3::new(x, 1.0, z);
+        game.frames(3);
+    }
+    read(&mut game);
+    assert_eq!(ended(&mut game, 0.2), Some((true, "1st place, $1500. Street races unlocked".into())));
+    assert_eq!((done(&game), unlocked(&game), game.res::<Money>().0), (1, [true, false], 1500));
+    assert_eq!(signs(&mut game), races, "the races' signs, at once");
+    game.drive(None);
+
+    // the rampage: on the skull the gun is lent and the clock runs
+    call(&mut game, "zeke_2_rampage");
+    let skull = Vec3::new(rampage.at[0], 1.0, rampage.at[1]);
+    assert!(game.res::<Guidance>().target.is_some_and(|t| t.distance(skull) < 0.1));
+    game.place(skull);
+    game.frames(3);
+    let me = game.player;
+    assert_eq!(game.get::<Weapon>(me).kind, "smg");
+    assert!(objective(&game).starts_with("Kill 8 people with an SMG: 0") && !objective(&game).contains("give up"), "{}", objective(&game));
+    for i in 0..8 {
+        let target = game.pedestrian(skull + Vec3::new(0.0, 0.0, 1.0 + 0.5 * i as f32));
+        game.world().write_message(Damage { target, amount: 1e4, source: Some(me) });
+    }
+    game.frames(3);
+    read(&mut game);
+    assert_eq!(ended(&mut game, 0.2), Some((true, "$1500. Rampages unlocked".into())));
+    assert_eq!((done(&game), unlocked(&game), game.res::<Money>().0), (2, [true; 2], 3000));
+    assert_eq!(signs(&mut game), races + rampages);
+    assert!(game.app.world().get::<WeaponBar>(me).is_none_or(|b| b.guns.is_empty()), "the lent gun goes back");
+}
+
+/// No sign within this many cells (you start a job from 1.2 at most) of where you come into play without having walked there.
+const CLEAR: f32 = 3.0;
+
+/// Those places on `map`: a new game, WASTED, BUSTED, off the ferry, and a loaded game (outside a church or
+/// a safehouse).
+fn landings(map: &Map, level: &str) -> Vec<(&'static str, Vec3)> {
+    let middle = map.middle();
+    let mut all = vec![("the start", crate::player::start_spot(map, middle.x, middle.z, 0).unwrap().0)];
+    let signs = |sprite: &'static str| map.objects.iter().filter(move |o| o.sprite == sprite).map(|o| Vec3::from(o.pos));
+    all.extend(signs("shop_hospital").map(|at| ("a hospital", at)));
+    all.extend(signs("shop_police").map(|at| ("a police station", at + map.way_out(at).unwrap() * 2.0)));
+    all.extend(signs("church").map(|at| ("a church's door", at + map.way_out(at).unwrap() * 2.0)));
+    let homes: std::collections::BTreeMap<String, Vec<crate::homes::Home>> = crate::defs::settings(crate::defs::DEFS_DIR, "homes.json", "homes").unwrap();
+    all.extend(homes[level].iter().map(|h| ("a safehouse", h.outside())));
+    all.push(("the pier", crate::ferry::dock(map).unwrap().ashore().0));
+    assert!(all.len() >= 8);
+    all
+}
+
 /// Every spot of a level is where it can be used: signs reached on foot and apart from each other,
 /// grids on a straight open road, courses along roads (straight from place to place, race.luau
 /// counts on it), and what they name exists.
@@ -210,13 +333,21 @@ pub fn spots_are_in_order(map: &Map, level: &str, roads: &HashSet<IVec3>, on_foo
     let jobs = StreetJobs::load().unwrap();
     let spots = &jobs.levels[level];
     assert!(spots.races.len() >= 3 && spots.rampages.len() >= 3);
-    let signs = jobs.signs(level);
+    let signs = jobs.signs(level, &UNLOCKS.map(String::from).into());
+    assert_eq!(signs.len(), spots.races.len() + spots.rampages.len());
+    let mut near = Vec::new();
+    for (what, at) in landings(map, level) {
+        near.extend(signs.iter().filter(|s| s.2.distance(at) < CLEAR).map(|s| format!("the {} sign at {} is {:.1} cells from {what}", s.1, s.2, s.2.distance(at))));
+    }
+    assert!(near.is_empty(), "{level}: {near:#?}");
     for (i, a) in signs.iter().enumerate() {
         assert!(signs[..i].iter().all(|b| a.2.distance(b.2) > 4.0), "{level}: two signs at {}", a.2);
     }
     let cell = |[x, z]: [f32; 2]| IVec3::new(x.floor() as i32, 0, z.floor() as i32);
+    // Zeke's own, too
+    let story = (level == "city").then(story);
     let covered = |c: IVec3| (1..4).any(|y| map.blocks.contains_key(&[c.x, y, c.z]));
-    for r in &spots.races {
+    for r in spots.races.iter().chain(story.as_ref().map(|s| &s.race)) {
         let h = r.heading.to_radians();
         let ahead = IVec3::new(h.sin().round() as i32, 0, -h.cos().round() as i32);
         for i in -3..=1 {
@@ -238,7 +369,7 @@ pub fn spots_are_in_order(map: &Map, level: &str, roads: &HashSet<IVec3>, on_foo
             from = to;
         }
     }
-    for r in &spots.rampages {
+    for r in spots.rampages.iter().chain(story.as_ref().map(|s| &s.rampage)) {
         let c = cell(r.at);
         assert!(on_foot.contains(&c.xz()) && !covered(c) && map.blocks[&[c.x, 0, c.z]].surface != Surface::Road, "{}: {c}", r.goal);
         assert!(map_data::DEFS.weapons.contains_key(&r.gun) && r.ammo > 0 && r.count > 0 && r.seconds > 0.0);
@@ -252,7 +383,10 @@ pub fn spots_are_in_order(map: &Map, level: &str, roads: &HashSet<IVec3>, on_foo
 #[ignore]
 fn races_in_the_real_streets() {
     let levels = crate::levels::Levels::load(&map_data::DEFS);
-    for (name, spots) in StreetJobs::load().unwrap().levels {
+    for (name, mut spots) in StreetJobs::load().unwrap().levels {
+        if name == "city" {
+            spots.races.push(story().race);
+        }
         let level = levels.get(&name).clone();
         let map = Map::load(&level.map).unwrap();
         for (r, mine) in spots.races.iter().flat_map(|r| [(r, 0.01), (r, 1.3), (r, 1.8)]) {
@@ -270,6 +404,8 @@ fn races_in_the_real_streets() {
             let at = |[x, z]: [f32; 2]| Vec3::new(x, 1.0, z);
             let car = game.car("car_sport", at(r.at), 0.0, true);
             game.drive(Some(car));
+            game.res_mut::<StreetJobs>().levels.insert(name.clone(), spots.clone());
+            unlock(&mut game);
             game.seconds(3.0); // the traffic comes
             game.tap(START_KEY);
             assert!(on(&game), "{}: {}", r.name, objective(&game));

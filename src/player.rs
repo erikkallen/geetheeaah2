@@ -156,13 +156,13 @@ const START_RANGE: i32 = 24;
 /// next to a road, nothing overhead) in front of a building's doorway within `DOOR_RANGE`;
 /// then the nearest sidewalk; then the nearest open ground that isn't a roof. Facing the
 /// nearest road cell.
-fn start_spot(map: &Map, x: f32, z: f32, level: i32) -> Option<(Vec3, f32)> {
+pub fn start_spot(map: &Map, x: f32, z: f32, level: i32) -> Option<(Vec3, f32)> {
     let focus = Vec2::new(x, z);
     let sides = Dir::ALL.map(|d| d.step());
     let road = |c: IVec3| map.is_road(c);
     // ground floor gap in a building: an empty cell with blocks over it (a doorway, or any
     // covered spot such as under a bridge; ponytail: good enough for the generated city)
-    let doorway = |c: IVec3| !map.blocks.contains_key(&(c + IVec3::Y).to_array()) && !map.building_above(c.x as f32 + 0.5, level as f32 + 1.0, c.z as f32 + 0.5).is_empty();
+    let doorway = |c: IVec3| !map.blocks.contains_key(&(c + IVec3::Y).to_array()) && map.roof_over(c.x as f32 + 0.5, level as f32 + 1.0, c.z as f32 + 0.5).is_some();
     // (tier, distance, spot): lower tier is better
     let mut best: Option<(u8, f32, Vec3)> = None;
     for dx in -START_RANGE..=START_RANGE {
@@ -173,7 +173,7 @@ fn start_spot(map: &Map, x: f32, z: f32, level: i32) -> Option<(Vec3, f32)> {
             // not on water or a road
             let ground = map.blocks.get(&cell.to_array()).is_some_and(|b| b.surface == Surface::Ground);
             let Some(y) = map.ground_at(p.x, p.y, p.z, PERSON_HEIGHT, PERSON_STEP).filter(|_| ground) else { continue };
-            if !map.building_above(p.x, p.y, p.z).is_empty() {
+            if map.roof_over(p.x, p.y, p.z).is_some() {
                 continue;
             }
             let dist = p.xz().distance(focus);

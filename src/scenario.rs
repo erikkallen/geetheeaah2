@@ -351,6 +351,7 @@ fn map_screen(
     let done = match *step {
         0 | 5 if loaded && *frames > 30 => {
             missions.done[chain] = if new_york { 1 } else { 3 };
+            missions.unlocked.extend(crate::street_jobs::UNLOCKS.map(String::from));
             true
         }
         1 | 6 if *frames > 3 => {
@@ -400,7 +401,7 @@ fn street_jobs(
     (assets, level, levels): (Res<AssetServer>, Res<crate::levels::Level>, Res<crate::levels::Levels>),
     mut edited: ResMut<crate::levels::Edited>,
     mut scenario: ResMut<Scenario>,
-    (missions, jobs): (Res<crate::missions::Missions>, Res<crate::street_jobs::StreetJobs>),
+    (mut missions, jobs): (ResMut<crate::missions::Missions>, Res<crate::street_jobs::StreetJobs>),
     mut driving: ResMut<crate::common::Driving>,
     mut player: Single<&mut Player>,
     mut cars: Query<&mut Car>,
@@ -420,6 +421,9 @@ fn street_jobs(
         return scenario.finish(&time, false, format!("stuck at step {step} in {}", level.title));
     }
     let new_york = level.name != crate::levels::CITY;
+    if *step == 0 && *frames == 1 {
+        missions.unlocked.extend(crate::street_jobs::UNLOCKS.map(String::from));
+    }
     let spots = &jobs.levels[&level.name];
     let at = |[x, z]: [f32; 2]| Vec3::new(x, 1.0, z);
     let loaded = ["textures/race_start.png", "textures/rampage_start.png", "textures/checkpoint.png", &level.atlas].into_iter().all(|p| assets.is_loaded_with_dependencies(&assets.load::<Image>(p.to_string())));

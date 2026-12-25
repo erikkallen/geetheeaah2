@@ -304,7 +304,7 @@ fn fill(
     let Ok(screen) = screen.single() else { return };
     let kit = look.kit();
     let me = driving.0.and_then(|e| cars.get(e).ok()).map_or((player.pos, player.heading), |c| (c.pos, c.heading));
-    let signs = jobs.map(|j| j.signs(&level.name)).unwrap_or_default();
+    let signs = jobs.map(|j| j.signs(&level.name, &missions.unlocked)).unwrap_or_default();
     let marks = marks(&map.map, homes.of(&level), &shops, &guidance, &missions, &callers, &signs, me);
 
     let area = Area::of(&map.map);

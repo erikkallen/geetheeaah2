@@ -51,7 +51,7 @@ fn place(script: &str, name: &str) -> Vec3 {
 
 /// Streets (x0, z0, x1, z1: cells, the last ones too) with two cells of sidewalk either side, and
 /// open ground at `lots`.
-fn streets(roads: &[[i32; 4]], lots: &[[i32; 4]]) -> Map {
+pub(super) fn streets(roads: &[[i32; 4]], lots: &[[i32; 4]]) -> Map {
     let mut map = Map::default();
     for &[x0, z0, x1, z1] in roads {
         maps::paint(&mut map, x0 - 2..x1 + 3, z0 - 2..z1 + 3, Surface::Ground);

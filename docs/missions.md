@@ -10,7 +10,7 @@ until the player has done it, and then the next line runs.
 | What you want | What to do |
 |---|---|
 | A story mission | Add `assets/missions/<chain>_<n>_<name>.luau`, for example `jake_4_boat.luau`. It is mission *n* of that chain. When the one before it is passed, the phone it names with `rings_at` rings for it (see [Which phone rings](#which-phone-rings)). |
-| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`), Ramona's (`ramona_*`) and Vince's (`vince_*`) chains run side by side. |
+| A new story chain | Use the name of who gives the missions as the chain name: `<chain>_1_<name>.luau`, and [give them a colour](#the-callers-colours). Every chain with a mission waiting rings at the same time, each at its own phone, and the player picks one; only one mission runs at a time. Jake's (`jake_*`), Lola's (`lola_*`), Ramona's (`ramona_*`), Vince's (`vince_*`) and Zeke's (`zeke_*`) chains run side by side. |
 | A side job (taxi, ambulance...) | Give the file any other name, for example `taxi.luau`. The feature starts it itself: `missions.start_side("taxi", Some(car))` (see `src/taxis.rs`). |
 | A new game function | See [Adding a game function](#adding-a-game-function). |
 
@@ -74,6 +74,7 @@ arrow moves over to it and hovers above. Side jobs have a green arrow.
 | Lola, who runs the Pink Flamingo on the beach | `lola_1_convertible` (steal one marked white sports car: one star; deliver it across town, $1,200), `lola_2_singer` (get in her marked pink car, drive Candy to the club in time, $900 + time bonus), `lola_3_packages` (four packages to four people all over the city, one across from the police station: a star; $250 each + time bonus), `lola_4_icecream` (steal Big Sal's marked truck, sell to three customers from it in time, lose two stars, deliver it across town; $4,250, unlocks `"garage:lola"`) |
 | Ramona, whose husband Victor Salazar had shot | `ramona_1_bookkeeper` (a bookkeeper with two guards, who runs; $1,500), `ramona_2_brother` (Salazar's brother and three guards, who is driven off; $2,500), `ramona_3_salazar` (Salazar himself, armed, with five guards; $5,000). She gives the gun. |
 | Vince, who plans robberies | `vince_1_stickup` (his wagon, his nephew Eddie robs the video store while you wait at the wheel, two stars, take him home; $1,500, $50 off per bump), `vince_2_bank` (a car with four seats, a crew of three, the bank: the alarm goes early, a guard shoots, three stars and a road block; lose them, then the hideout on the west island; $2,000 for each of the three who makes it, $100 off per bump, at least half) |
+| Zeke, who takes bets, on the west island | `zeke_1_race` (a street race against three others in Zeke's yellow sports car: $1,500, $1,000 or $500, last is lost; unlocks `"street:race"`), `zeke_2_rampage` (on a skull a few blocks on: eight people in 90 s with a lent SMG; $1,500, unlocks `"street:rampage"`). Their numbers: `story_jobs` in `assets/defs/street_jobs.json`; they play `race.luau` and `rampage.luau` |
 
 New York's, in `assets/missions/newyork/`:
 
@@ -202,7 +203,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `timer(seconds or nil)` | starts the countdown shown with the objective; at 0 the mission fails "Out of time". `nil` stops it. |
 | `time_left()` | seconds left on the timer, or nil |
 | `reward(money)` | pays the player |
-| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). `"ferry"`: the ferry between the levels runs (ferry.rs). |
+| `unlock(name)` | unlocks something, e.g. `"gunshop:shotgun"` (shops.rs reads `Missions::unlocked`). `"garage:lola"` (Lola's last mission): garages at half price (garage.rs). `"ferry"`: the ferry between the levels runs (ferry.rs). `"street:race"` and `"street:rampage"` (Zeke's missions): the signs of the street races and of the rampages are there, in both cities (street_jobs.rs). |
 | `wanted(level)` | raises the wanted level to `level` (if it's lower), as if the police were told where the player is. At 2 stars or less a respray at any garage loses them; from 3 on the police shoot. |
 | `road_block()` | from 3 stars the next road block (`src/roadblocks.rs`) comes as soon as there's a place for it ahead of the player's car |
 | `mark(handle)` | a pulsing pink ring on the ground round a car or person, until `unmark`, until it's gone or dead, or until the mission ends. Mark the one that counts when others look the same. The first mark shows the "A marked job" hint. |
@@ -232,7 +233,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `pace(car, speed)` | another pace for a car sent with `drive_to` |
 | `to_go(car)` | road cells left until it is where `drive_to` sent it (past every place), 0 once it was there, or nil: a wreck, gone, or no one drives it |
 | `line_up(pos, heading, seconds)` | puts the mission car at `pos` (in the left lane), clears the other cars off the road there, and holds it still for so many seconds, counted down big on the screen (`src/races.rs`) |
-| `street_job()` | the entry of the street race or rampage that was started, from `assets/defs/street_jobs.json` (`src/street_jobs.rs`), with the key to give up in `give_up` |
+| `street_job()` | the entry of the street race or rampage that was started, from `assets/defs/street_jobs.json` (`src/street_jobs.rs`), with the key to give up in `give_up`. `race.luau` and `rampage.luau` only ask it when a mission didn't hand them an entry (`script`) |
 | `spawn_person(pos, heading, waving, look)` | a pedestrian; `waving = true` keeps them standing and waving (a fare); `look`: as `set_look`, or nil for a random one. Returns its handle. |
 | `spawn_guard(pos, heading, boss)` | an armed guard (dark suit) at the free spot nearest `pos`. With a `boss` (a person's handle) they stay with them, else at that spot. The alarm goes when they see the player with a gun in hand, or very close, hear the player shoot or an explosion, or when one of them or the boss is hurt; it reaches everyone with the same boss and guards nearby. Then they shoot, and come after the player a little. Dead, they drop their gun. Returns their handle. They stop, and go once out of view, when the mission ends. See `src/guards.rs`. |
 | `alarm(guard)` | the alarm goes for that guard (and who is with them) now, wherever the player is |
@@ -242,6 +243,7 @@ Positions are Luau vectors: `vec(x, y, z)`, where `y` is the height (1.0 is stre
 | `lend_gun(kind, ammo)` | puts the player's own guns aside and gives them just this one. Once the mission is over, however it ended, their own are back as they were, with any others they found meanwhile. |
 | `spawn_patient(pos, heading)` | an injured person lying at `pos` (alive, not a body); they get up once no mission is on. Returns its handle. |
 | `defs(name)` | `assets/defs/<name>.json` as a table, to keep numbers out of the script |
+| `script(name)` | another script of the level as a function, to play inside this one: `script("race")(entry)` is a street race with an entry of your own instead of a sign's (`zeke_1_race`), and returns what that script returns |
 
 A script can also `return "text"` at its end: that becomes the MISSION PASSED line. Otherwise
 the banner shows the money earned.

@@ -80,7 +80,7 @@ part of it; F5 switches between the map you're editing and playing it.
   with police cars and officers behind them. Smashing through costs a good part of your speed (a
   motorbike most of it, a truck the least); or slow down and go round over the sidewalk.
 - **Missions:** Jake rings first, and his first three jobs show you how the city works. Do them well and Lola,
-  Ramona and Vince call too, each on their own phone, with an arrow in their colour. Ramona's
+  Ramona, Vince and Zeke call too, each on their own phone, with an arrow in their colour. Ramona's
   are hits: the men she wants dead have armed guards, who shoot when they see your gun, when you
   come too close or when they hear a shot. Jobs get harder as you go: a stolen car goes to
   a garage across town, dents cost money, and owners call the police. Vince plans
@@ -88,9 +88,9 @@ part of it; F5 switches between the map you're editing and playing it.
   stars and road blocks. Missions are Lua scripts
   ([docs/missions.md](docs/missions.md)). Side jobs: taxi fares and ambulance shifts.
   Stop beside someone who needs a lift and they walk over and get in.
-- **Street races,** four in each city: pull up on a chequered flag on the road and race three others
+- **Street races,** four in each city, once you've driven one for Zeke, who takes bets on the west island: pull up on a chequered flag on the road and race three others
   from checkpoint to checkpoint, right through the traffic. The first three in win money.
-- **Rampages,** five in each city: step on a skull on the sidewalk, get a gun, and make so many kills
+- **Rampages,** five in each city, after Zeke's second job: step on a skull on the sidewalk, get a gun, and make so many kills
   or wrecks before the time is up. Your own guns are kept for you; the police don't look away.
 - **Big weapons:** a missile launcher, grenades that bounce before they go off, and petrol bombs
   that leave a fire. Hold the key longer to throw further; a ring on the ground shows where it lands. They are hidden in places that are hard to reach, some only by jumping from

@@ -34,6 +34,8 @@ pub const CALLS: &[&str] = &[
     "walk_to", "position", "set_look", "crashes", "road_block", "spawn_object", "carry", "alarm",
     "rings_after", "drive_to", "remove",
     "street_job", "line_up", "to_go", "pace", "lend_gun",
+    // answered here (`resume`), not by missions.rs
+    "script",
 ];
 
 const PRELUDE: &str = r#"
@@ -120,19 +122,23 @@ impl Scripts {
         self.sources.iter().map(|(n, _)| n.as_str())
     }
 
-    /// A coroutine running `name` in its own environment; a syntax error is an `Err`.
+    /// A coroutine running `name`; a syntax error is an `Err`.
     pub fn start(&self, name: &str) -> Result<Thread, String> {
+        self.lua.create_thread(self.function(name)?).map_err(|e| message(&e))
+    }
+
+    /// `name` as a function, in its own environment.
+    fn function(&self, name: &str) -> Result<Function, String> {
         let source = self.sources.iter().find(|(n, _)| n == name).map(|(_, s)| s).ok_or_else(|| format!("no script {name}"))?;
-        let run = || -> mlua::Result<Thread> {
+        let load = || -> mlua::Result<Function> {
             // writes stay in the run's table, reads fall through to the (read-only) globals
             let env: Table = self.lua.create_table()?;
             let meta = self.lua.create_table()?;
             meta.set("__index", self.lua.globals())?;
             env.set_metatable(Some(meta))?;
-            let f: Function = self.lua.load(source).set_name(format!("@{name}.luau")).set_environment(env).into_function()?;
-            self.lua.create_thread(f)
+            self.lua.load(source).set_name(format!("@{name}.luau")).set_environment(env).into_function()
         };
-        run().map_err(|e| message(&e))
+        load().map_err(|e| message(&e))
     }
 
     /// The phones story mission `name` rings at (`rings_at`), and the missions it waits for
@@ -162,7 +168,23 @@ impl Scripts {
     }
 
     /// Runs `thread` on, handing it `args`, until it calls a game function, ends or fails.
-    pub fn resume(&self, thread: &Thread, args: MultiValue) -> Resumed {
+    /// `script(name)` is answered here: another script, for this one to call.
+    pub fn resume(&self, thread: &Thread, mut args: MultiValue) -> Resumed {
+        loop {
+            match self.step(thread, args) {
+                Resumed::Call(call, a) if call == "script" => {
+                    let name = a.front().and_then(|v| v.as_string()).map(|s| s.to_string_lossy()).unwrap_or_default();
+                    args = match self.function(&name) {
+                        Ok(f) => MultiValue::from_iter([Value::Boolean(true), Value::Function(f)]),
+                        Err(e) => MultiValue::from_iter([Value::Boolean(false), self.lua.create_string(e).map_or(Value::Nil, Value::String)]),
+                    };
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn step(&self, thread: &Thread, args: MultiValue) -> Resumed {
         let out = match thread.resume::<MultiValue>(args) {
             Ok(out) => out,
             Err(e) => return Resumed::Error(message(&e)),
@@ -272,6 +294,15 @@ mod tests {
         }
     }
 
+    fn one_script_calls_another() {
+        let s = Scripts::new(vec![("t".into(), "objective('a')\nreturn script('u')(2)".into()), ("u".into(), "local n = ...\nwait_frame()\nreturn 'got ' .. n".into())]);
+        let (calls, end) = run(&s, 5);
+        assert_eq!(calls, ["objective", "wait_frame"]);
+        assert!(matches!(end, Resumed::Ended(Some(ref l)) if l == "got 2"), "{end:?}");
+        let (_, end) = run(&scripts("\nscript('moon')"), 5);
+        assert!(matches!(end, Resumed::Error(ref m) if m == "t.luau:2: no script moon"), "{end:?}");
+    }
+
     /// In one test: each test costs start-up instructions (tools/test-times.sh).
     #[test]
     fn the_runtime() {
@@ -279,5 +310,6 @@ mod tests {
         errors_name_the_file_and_line();
         the_sandbox();
         the_first_call_names_the_phones();
+        one_script_calls_another();
     }
 }

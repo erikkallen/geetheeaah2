@@ -3,6 +3,8 @@
 //! a rampage on foot), `GIVE_UP_KEY` to give up. Not during a mission or another job, nor while the
 //! police want you. Both are side jobs: assets/missions/race.luau and rampage.luau, which get the
 //! spot's numbers from assets/defs/street_jobs.json (`street_job()`). What races need besides: races.rs.
+//! Neither is there before the mission that shows you what it is (`UNLOCKS`): zeke_1_race.luau and
+//! zeke_2_rampage.luau, which play the same two scripts with an entry of their own (`story_jobs`).
 //! A rampage's gun is lent (`lend_gun`): your own are back once it's over, however it ended.
 
 use crate::AppState;
@@ -17,13 +19,15 @@ use crate::taxis::Duty;
 use crate::weapons::WeaponBar;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const START_KEY: KeyCode = KeyCode::Enter;
 pub const GIVE_UP_KEY: KeyCode = KeyCode::Backspace;
 
 const RACE: &str = "race";
 const RAMPAGE: &str = "rampage";
+/// In `Missions::unlocked` once there are races, and rampages, in both cities.
+pub const UNLOCKS: [&str; 2] = ["street:race", "street:rampage"];
 /// This close to a spot (cells) you can start: in a car, on foot.
 const REACH: [f32; 2] = [1.2, 0.6];
 /// How wide its sign is (cells).
@@ -104,9 +108,9 @@ impl StreetJobs {
         })
     }
 
-    /// The signs of a level: texture, name and place.
-    pub fn signs(&self, level: &str) -> Vec<(&'static str, &'static str, Vec3)> {
-        self.spots(level).map(|(job, at)| (job.sprite(), job.name(), at)).collect()
+    /// The signs of a level that are there with these unlocks: texture, name and place.
+    pub fn signs(&self, level: &str, unlocked: &BTreeSet<String>) -> Vec<(&'static str, &'static str, Vec3)> {
+        self.spots(level).filter(|s| unlocked.contains(s.0.unlock())).map(|(job, at)| (job.sprite(), job.name(), at)).collect()
     }
 }
 
@@ -117,6 +121,10 @@ impl Job<'_> {
 
     fn sprite(self) -> &'static str {
         if let Job::Race(_) = self { "race_start" } else { "rampage_start" }
+    }
+
+    fn unlock(self) -> &'static str {
+        UNLOCKS[matches!(self, Job::Rampage(_)) as usize]
     }
 
     /// Why it can't start now.
@@ -142,21 +150,25 @@ impl Plugin for StreetJobsPlugin {
     }
 }
 
+/// One on the ground, and what must be unlocked for it to show.
 #[derive(Component)]
-pub struct Sign;
+pub struct Sign(&'static str);
 
 fn spawn_signs(mut commands: Commands, jobs: Res<StreetJobs>, level: Res<Level>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     for (job, at) in jobs.spots(&level.name) {
         let size = SIGN[matches!(job, Job::Rampage(_)) as usize];
         // it glows: as bright at night
         let material = StandardMaterial { unlit: true, ..sprite::material(assets.load(format!("textures/{}.png", job.sprite()))) };
-        commands.spawn((InPlay, Sign, Mesh3d(meshes.add(sprite::quad(size, size, 0.0, 1.0))), MeshMaterial3d(materials.add(material)), sprite::transform(at, 0.0, 0.015)));
+        commands.spawn((InPlay, Sign(job.unlock()), Visibility::Hidden, Mesh3d(meshes.add(sprite::quad(size, size, 0.0, 1.0))), MeshMaterial3d(materials.add(material)), sprite::transform(at, 0.0, 0.015)));
     }
 }
 
-fn pulse(time: Res<Time>, mut signs: Query<&mut Transform, With<Sign>>) {
+fn pulse(time: Res<Time>, missions: Res<Missions>, mut signs: Query<(&Sign, &mut Transform, &mut Visibility)>) {
     let scale = Vec3::splat(1.0 + 0.1 * (time.elapsed_secs() * 4.0).sin());
-    signs.iter_mut().for_each(|mut t| t.scale = scale);
+    for (sign, mut t, mut vis) in &mut signs {
+        t.scale = scale;
+        vis.set_if_neq(if missions.unlocked.contains(sign.0) { Visibility::Inherited } else { Visibility::Hidden });
+    }
 }
 
 /// At a spot: what it is on the objective line, and the key that starts it. During such a job: the
@@ -186,7 +198,7 @@ fn visit(
     let me = focus(&player, &driving, &cars);
     let reach = REACH[driving.0.is_none() as usize];
     let near = |at: Vec3| at.xz().distance(me.xz()) < reach && (at.y - me.y).abs() < 0.6;
-    let Some((job, _)) = jobs.spots(&level.name).find(|s| near(s.1)) else { return };
+    let Some((job, _)) = jobs.spots(&level.name).find(|s| near(s.1) && missions.unlocked.contains(s.0.unlock())) else { return };
     let script = if let Job::Race(_) = job { RACE } else { RAMPAGE };
     if settings.enabled {
         hints.first(script);

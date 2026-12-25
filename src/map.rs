@@ -532,13 +532,18 @@ impl Map {
         None
     }
 
+    /// The lowest block over a point at height `y`, up to 15 levels on.
+    pub fn roof_over(&self, x: f32, y: f32, z: f32) -> Option<[i32; 3]> {
+        let level = (y + 0.01).floor() as i32;
+        (level + 1..level + 16).map(|l| [x.floor() as i32, l, z.floor() as i32]).find(|k| self.blocks.contains_key(k))
+    }
+
     /// The building (or bridge) over (x, y, z): every block above level `y` connected to the
     /// first block over that point. Empty in the open.
     pub fn building_above(&self, x: f32, y: f32, z: f32) -> BTreeSet<[i32; 3]> {
         let level = (y + 0.01).floor() as i32;
-        let (cx, cz) = (x.floor() as i32, z.floor() as i32);
         let mut found = BTreeSet::new();
-        let Some(start) = (level + 1..level + 16).map(|l| [cx, l, cz]).find(|k| self.blocks.contains_key(k)) else {
+        let Some(start) = self.roof_over(x, y, z) else {
             return found;
         };
         let mut todo = vec![start];

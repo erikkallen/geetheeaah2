@@ -4,6 +4,40 @@
       "sprite": "checkpoint",
       "size": 0.9,
       "lift": 0.01
+    },
+    "race_start": {
+      "sprite": "race_start",
+      "size": 0.8,
+      "lift": 0.015
+    },
+    "rampage_start": {
+      "sprite": "rampage_start",
+      "size": 0.6,
+      "lift": 0.015
+    }
+  },
+  "story_jobs": {
+    "race": {
+      "name": "West island",
+      "at": [-10.5, 30.5],
+      "heading": 270,
+      "rivals": [
+        { "sprite": "car_teal", "pace": 2.0 },
+        { "sprite": "car_white", "pace": 1.8 },
+        { "sprite": "car_red", "pace": 1.6 }
+      ],
+      "prizes": [1500, 1000, 500],
+      "course": [[-16.5, 30.5], [-16.5, 45.5], [-22.5, 45.5], [-22.5, 23.5], [-16.5, 23.5], [-16.5, 30.5], [-11.5, 30.5]]
+    },
+    "rampage": {
+      "goal": "Kill 8 people with an SMG",
+      "at": [-19.5, 36.5],
+      "gun": "smg",
+      "ammo": 400,
+      "target": "anyone",
+      "count": 8,
+      "seconds": 90,
+      "prize": 1500
     }
   },
   "street_jobs": {
@@ -61,7 +95,7 @@
       "rampages": [
         {
           "goal": "Kill 12 people with an SMG",
-          "at": [25.5, 27.5],
+          "at": [34.5, 31.5],
           "gun": "smg",
           "ammo": 400,
           "target": "anyone",
