@@ -22,6 +22,7 @@ use crate::map::{CarSpawn, Dir, Map};
 use crate::schedule::Stage;
 use crate::sim_area::{Frozen, SimArea};
 use crate::traffic::{CarAi, Destination};
+use crate::camera::View;
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::f32::consts::FRAC_PI_2;
@@ -160,11 +161,14 @@ fn road_beside(map: &Map, pos: Vec3) -> Option<IVec3> {
 }
 
 /// Where a new ambulance for `dest` comes in: a road cell in the area that the road enters from
-/// outside it, at least `unseen` from `player`, the fewest cells from the body; and the way it
+/// outside it, at least `unseen` from `player` and out of view, the fewest cells from the body; and the way it
 /// faces.
-fn entry(map: &Map, area: &SimArea, dest: &Destination, player: Vec2, unseen: f32) -> Option<(IVec3, f32)> {
+fn entry(map: &Map, area: &SimArea, dest: &Destination, player: Vec2, unseen: f32, view: &View) -> Option<(IVec3, f32)> {
     let edge = |c: IVec3| Dir::ALL.iter().map(|d| c - d.step()).any(|o| !area.contains_cell(o.x, o.z) && map.is_road(o));
-    let far = |c: IVec3| Vec2::new(c.x as f32 + 0.5, c.z as f32 + 0.5).distance(player) >= unseen;
+    let far = |c: IVec3| {
+        let p = Vec2::new(c.x as f32 + 0.5, c.z as f32 + 0.5);
+        p.distance(player) >= unseen && !view.shows(player, p)
+    };
     let (cell, n) = dest.cells().filter(|&(c, n)| n > 0 && edge(c) && far(c)).min_by_key(|&(c, n)| (n, c.x, c.z))?;
     // the first step on the way there
     let way = map.exits(cell).into_iter().find(|d| dest.distance(cell + d.step()) == Some(n - 1))?;
@@ -207,7 +211,7 @@ fn cell_of(pos: Vec3) -> IVec3 {
 #[allow(clippy::too_many_arguments)]
 fn dispatch(
     mut commands: Commands,
-    (defs, level): (Res<AmbulanceDefs>, Res<crate::levels::Level>),
+    (defs, level, view): (Res<AmbulanceDefs>, Res<crate::levels::Level>, Res<View>),
     map: Res<MapRes>,
     area: Option<Res<SimArea>>,
     player: Single<&Player>,
@@ -242,7 +246,7 @@ fn dispatch(
     }
     let Some(area) = area else { return };
     let at = driving.0.and_then(|e| cars.get(e).ok()).map_or(player.pos, |c| c.pos).xz();
-    let Some((start, heading)) = entry(map, &area, &dest, at, defs.unseen) else { return };
+    let Some((start, heading)) = entry(map, &area, &dest, at, defs.unseen, &view) else { return };
     let p = Vec2::new(start.x as f32 + 0.5, start.z as f32 + 0.5) + right(heading) * LANE;
     if cars.iter().any(|c| c.pos.xz().distance(p) < 1.0) {
         corpse.next_try = corpse.age; // the way in is blocked: next frame
@@ -363,9 +367,9 @@ pub mod tests {
         assert_eq!(dest.distance(IVec3::new(0, 0, 4)), Some(30));
         assert_eq!(dest.distance(IVec3::new(-1, 0, 4)), None, "out of the area: not searched");
         // the player stands by the east end: it comes in from the west, facing east
-        assert_eq!(entry(&map, &area, &dest, Vec2::new(44.0, 4.5), 12.0), Some((IVec3::new(0, 0, 4), FRAC_PI_2)));
+        assert_eq!(entry(&map, &area, &dest, Vec2::new(44.0, 4.5), 12.0, &View::default()), Some((IVec3::new(0, 0, 4), FRAC_PI_2)));
         // by the west end: from the east (x = 47, facing west)
-        assert_eq!(entry(&map, &area, &dest, Vec2::new(2.0, 4.5), 12.0), Some((IVec3::new(47, 0, 4), 3.0 * FRAC_PI_2)));
+        assert_eq!(entry(&map, &area, &dest, Vec2::new(2.0, 4.5), 12.0, &View::default()), Some((IVec3::new(47, 0, 4), 3.0 * FRAC_PI_2)));
         // then it leaves by the nearest way out
         assert_eq!(way_out(&map, &area, IVec3::new(40, 0, 4), Dir::East), Some(IVec3::new(48, 0, 4)));
         assert_eq!(way_out(&map, &area, IVec3::new(40, 0, 4), Dir::West), Some(IVec3::new(-1, 0, 4)), "no U-turn for a shorter way");

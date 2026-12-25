@@ -34,7 +34,7 @@ pub struct TrafficPlugin;
 impl Plugin for TrafficPlugin {
     fn build(&self, app: &mut App) {
         let defs = TrafficDefs::load(crate::defs::DEFS_DIR).unwrap_or_else(|e| panic!("{e}"));
-        app.insert_resource(defs).add_systems(Update, (keep_traffic, traffic).chain().in_set(Stage::Ai));
+        app.insert_resource(defs).init_resource::<crate::camera::View>().add_systems(Update, (keep_traffic, traffic).chain().in_set(Stage::Ai));
     }
 }
 
@@ -112,7 +112,7 @@ impl RoadCells {
 fn keep_traffic(
     mut commands: Commands,
     settings: Option<Res<SpawnSettings>>,
-    (defs, level): (Res<TrafficDefs>, Res<Level>),
+    (defs, level, view): (Res<TrafficDefs>, Res<Level>, Res<crate::camera::View>),
     area: Option<Res<SimArea>>,
     map: Res<MapRes>,
     mut roads: Local<RoadCells>,
@@ -161,7 +161,7 @@ fn keep_traffic(
         let Some(d) = map.map.exits(cell).into_iter().max_by(|a, b| (forward(heading_of(*a)).dot(at - mid)).total_cmp(&forward(heading_of(*b)).dot(at - mid))) else { continue };
         let heading = heading_of(d);
         let p = mid + right(heading) * LANE;
-        if p.distance(at) < defs.unseen || taken.iter().any(|q| q.distance(p) < 1.0) {
+        if p.distance(at) < defs.unseen || view.shows(at, p) || taken.iter().any(|q| q.distance(p) < 1.0) {
             continue; // in view, or something is there
         }
         taken.push(p);

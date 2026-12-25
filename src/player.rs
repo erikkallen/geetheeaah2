@@ -624,6 +624,7 @@ mod tests {
                 .insert_resource(defs.clone())
                 .init_resource::<Driving>()
                 .init_resource::<crate::editor::MeshView>()
+                .init_resource::<crate::camera::View>()
                 .init_resource::<ButtonInput<KeyCode>>()
                 .add_systems(Update, (walk, crate::camera::follow_camera).chain());
             let player = app.world_mut().spawn((Player { pos: start, heading: 0.0, vy: 0.0 }, Walk { frames: default(), walked: 0.0, moving: false }, Transform::default(), Stamina::full(&defs.player))).id();

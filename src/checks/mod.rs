@@ -109,7 +109,7 @@ impl Game {
                 crate::pickups::PickupsPlugin,
                 crate::garage::GaragePlugin,
             ))
-            .add_plugins((crate::bumps::BumpsPlugin, crate::explosives::ExplosivesPlugin, crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin, crate::tracks::TracksPlugin, crate::water::WaterPlugin))
+            .add_plugins((crate::bumps::BumpsPlugin, crate::explosives::ExplosivesPlugin, crate::alarms::AlarmsPlugin, crate::car_lights::CarLightsPlugin, crate::tracks::TracksPlugin, crate::water::WaterPlugin, crate::cleanup::CleanupPlugin))
             // off unless a test inserts `HintSettings` (checks/hints.rs)
             .add_plugins(crate::hints::HintsPlugin)
             // the same random numbers every run (the game seeds them from the clock): a test

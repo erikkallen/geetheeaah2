@@ -193,7 +193,7 @@ fn fly(
         let flat = |name: &str| damage::texture(&assets, name).map(sprite::material);
         if let Some(scorch) = flat("scorch") {
             // just under a wreck's own scorch mark
-            commands.spawn((InPlay, Mesh3d(meshes.add(sprite::quad(radius, radius, 0.0, 1.0))), MeshMaterial3d(materials.add(scorch)), sprite::transform(ground, s.angle, 0.008)));
+            commands.spawn((InPlay, crate::cleanup::Leftover::default(), Mesh3d(meshes.add(sprite::quad(radius, radius, 0.0, 1.0))), MeshMaterial3d(materials.add(scorch)), sprite::transform(ground, s.angle, 0.008)));
         }
         if let Some(secs) = s.def.burn {
             let fire = commands.spawn((InPlay, Fire { pos: ground, left: secs, radius, damage: s.damage, by: s.by }, Transform::from_translation(ground), Visibility::default())).id();

@@ -30,7 +30,8 @@ fn wanted_brings_police_cars() {
     let desk = Vec3::new(25.5, 1.0, 14.5);
     map.objects.push(crate::map::Object { pos: desk.into(), angle: 0.0, sprite: crate::police::STATION_SIGN.into(), size: [0.4, 0.4], lift: 0.0, radius: 0.0, trunk: 0.0 });
     let mut game = Game::new(map);
-    game.place(Vec3::new(18.5, 1.0, 15.5));
+    // the station just out of view
+    game.place(Vec3::new(14.5, 1.0, 15.5));
     game.res_mut::<Wanted>().level = 2;
     game.until(1.0, |g| !g.all::<Police>().is_empty());
     let first = game.all::<Police>().first().map(|&c| game.get::<Car>(c).pos);
@@ -229,4 +230,27 @@ fn a_sports_car_gets_away() {
     set_unseen(game.world(), 29.9);
     game.seconds(0.2);
     assert_eq!(game.wanted(), 0, "still wanted out of sight");
+}
+
+/// On a long road, the camera high over a fast car: every police car turns up beyond the edge of
+/// the screen, 9 cells to the sides.
+#[test]
+fn police_cars_turn_up_out_of_view() {
+    let mut game = Game::new(maps::strip(40));
+    let at = Vec3::new(20.5, 1.0, 3.5);
+    game.place(at);
+    game.res_mut::<Wanted>().level = 4;
+    set_unseen(game.world(), 0.0);
+    let mut known = Vec::new();
+    game.until(6.0, |g| {
+        for car in g.all::<Police>() {
+            if !known.contains(&car) {
+                known.push(car);
+                let x = g.get::<Car>(car).pos.x;
+                assert!((x - at.x).abs() > 9.5, "a police car came into view at x {x}");
+            }
+        }
+        known.len() >= 3
+    });
+    assert!(known.len() >= 3, "{} police cars", known.len());
 }

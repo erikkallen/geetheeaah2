@@ -273,11 +273,12 @@ fn explode(
             mat.0 = materials.add(sprite::material(tex));
         }
         car.input = default();
-        commands.entity(e).insert(Wreck).remove::<(Burning, crate::traffic::CarAi)>();
+        commands.entity(e).insert((Wreck, crate::cleanup::Leftover::default())).remove::<(Burning, crate::traffic::CarAi)>();
         let size = h.size[0].max(h.size[1]);
         if let Some(tex) = texture(&assets, "scorch") {
             commands.spawn((
                 InPlay,
+                crate::cleanup::Leftover::default(),
                 Mesh3d(meshes.add(sprite::quad(size * 1.5, size * 1.5, 0.0, 1.0))),
                 MeshMaterial3d(materials.add(sprite::material(tex))),
                 sprite::transform(pos, 0.0, 0.01),
@@ -289,6 +290,7 @@ fn explode(
             let at = pos + (crate::common::right(car.heading) * r).extend(0.0).xzy();
             commands.spawn((
                 InPlay,
+                crate::cleanup::Leftover::default(),
                 crate::tracks::Puddle { of: crate::tracks::Dirt::Oil, radius: r * 0.8 },
                 Mesh3d(meshes.add(sprite::quad(r * 2.0, r * 2.0, 0.0, 1.0))),
                 MeshMaterial3d(materials.add(sprite::material(tex))),

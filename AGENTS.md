@@ -23,6 +23,7 @@ The code is split so features can be built in parallel without editing each othe
 - `src/packages.rs`: hidden packages (`assets/defs/packages.json`; the found ones are saved by their place in the list, so only add at its end; a test walks to each).
 - `src/jumps.rs`: stunt jumps (`assets/defs/jumps.json`; both map scripts build the ramps from it, so run them after a change and add new ones at a list's end; a test flies each). A car in the air is `Airborne`, moved there and not by `vehicles.rs`. `src/toast.rs`: a line on screen for a few seconds.
 - `src/bumps.rs`: cars against people on foot: pushed aside, knocked over (`Fallen` for the player, `Down` for pedestrians) or killed, by speed.
+- `src/camera.rs` has `View`: whether the player sees a spot. Cars, police and anything else that isn't scripted come and go only where it doesn't. `src/cleanup.rs`: a `Leftover` (wrecks, oil, scorch marks) goes after a minute, out of view.
 - `src/grid.rs`: a per-cell grid of points for nearby lookups (cars near a car), built per frame by the systems that need it.
 - Features, each a plugin in its own file: `vehicles.rs`, `traffic.rs`, `pedestrians.rs`, `world.rs`, `camera.rs`, `pickups.rs` (items to pick up, money).
 - `src/shapes.rs`: 3D shapes for vehicles (`"shape"` in the vehicle def, `extends` inherits it), people (`walker`, `lying`) and map objects (`object`, by sprite name; one not listed there is a flat sprite). The sprite is laid over the shape from above, so a new texture must keep its parts where the shape expects them.

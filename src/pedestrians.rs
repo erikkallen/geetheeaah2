@@ -157,7 +157,7 @@ fn spawn_pedestrians(
 fn keep_crowd(
     mut commands: Commands,
     settings: Res<SpawnSettings>,
-    defs: Res<CrowdDefs>,
+    (defs, view): (Res<CrowdDefs>, Res<crate::camera::View>),
     area: Option<Res<SimArea>>,
     walks: Option<ResMut<Sidewalks>>,
     map: Res<MapRes>,
@@ -191,7 +191,7 @@ fn keep_crowd(
         let Some(cells) = walks.cells.get(&(area.centre.x + dx, area.centre.y + dz)) else { continue };
         let [x, y, z] = cells[rng.pick(cells.len())];
         let pos = Vec3::new(x as f32 + rng.range(0.2, 0.8), y as f32 + 1.0, z as f32 + rng.range(0.2, 0.8));
-        if (!first && pos.xz().distance(at) < defs.unseen) || map.map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
+        if (!first && (pos.xz().distance(at) < defs.unseen || view.shows(at, pos.xz()))) || map.map.ground_at(pos.x, pos.y, pos.z, PERSON_HEIGHT, PERSON_STEP).is_none() {
             continue; // in view, or a tree trunk
         }
         let heading = rng.range(0.0, TAU);

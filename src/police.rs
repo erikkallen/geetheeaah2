@@ -77,7 +77,7 @@ const OFFICER_SPOT_SECS: f32 = 5.0;
 /// At most this many police cars at once (fewer at low levels: one per star).
 const MAX_POLICE: usize = 4;
 /// Police cars turn up on road cells this far from where the player was last seen (cells),
-/// and at least `SPAWN_NEAR` from where they are: out of view.
+/// and at least `SPAWN_NEAR` from where they are, out of view (`camera::View`).
 const SPAWN_NEAR: f32 = 8.0;
 const SPAWN_FAR: f32 = 14.0;
 /// Seconds between two police cars turning up.
@@ -612,7 +612,7 @@ fn dispatch(
     wanted: Res<Wanted>,
     settings: Res<crate::common::SpawnSettings>,
     // (a pair: a system takes at most 16 parameters)
-    (mut heat, investigate, area, blocks): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>, Option<Res<RoadBlocks>>),
+    (mut heat, investigate, area, blocks, view): (ResMut<Heat>, Res<Investigate>, Option<Res<crate::sim_area::SimArea>>, Option<Res<RoadBlocks>>, Res<crate::camera::View>),
     mut rng: ResMut<Rng>,
     driving: Res<Driving>,
     player: Single<&Player>,
@@ -662,7 +662,7 @@ fn dispatch(
             commands.entity(e).despawn();
         } else if wreck || sinking || block {
             // (road blocks come on top of the chase)
-        } else if active >= needed && !p.out && dist > SPAWN_NEAR {
+        } else if active >= needed && !p.out && dist > SPAWN_NEAR && !view.shows(at, c.pos.xz()) {
             // one too many now the level dropped: gone while out of view
             commands.entity(e).despawn();
         } else {
@@ -691,8 +691,8 @@ fn dispatch(
     }
     heat.spawn_in = SPAWN_EVERY;
     let def = defs.vehicle(&level.police_car);
-    // (and not from beyond a road block: they would drive through it before you get there)
-    let free = |s: &Vec3| cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0) && blocks.as_ref().is_none_or(|b| b.this_side(s.xz(), at));
+    // (out of view, and not from beyond a road block: they would drive through it before you get there)
+    let free = |s: &Vec3| !view.shows(at, s.xz()) && cars.iter().all(|c| c.pos.xz().distance(s.xz()) > 1.0) && blocks.as_ref().is_none_or(|b| b.this_side(s.xz(), at));
     // from the road in front of the police station, while it's simulated and near enough to stay
     let from_station = station_road(&map.map, Vec3::new(known.x, 0.0, known.y)).and_then(|road| {
         spawn_spots(&map.map, road.xz(), 0.0..=1.0, def.handling.height, def.handling.step).into_iter().find(|s| {

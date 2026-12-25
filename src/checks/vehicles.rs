@@ -234,3 +234,28 @@ fn cars_touching_slide_apart() {
         assert!(away, "{lean} {keys:?}: stuck at {}", game.get::<Car>(truck).pos);
     }
 }
+
+/// A burnt-out car, its oil and its scorch mark lie there for a while, and as long as you see them.
+#[test]
+fn wrecks_go_after_a_while_out_of_view() {
+    use crate::cleanup::Leftover;
+    let mut game = Game::new(maps::strip(40));
+    game.place(Vec3::new(5.5, 1.0, 3.5));
+    let car = game.car("car_red", Vec3::new(10.5, 1.0, 2.5), EAST, true);
+    game.frame();
+    game.get_mut::<crate::common::Health>(car).hp = 0.0;
+    assert!(game.until(1.0, |g| g.has::<Wreck>(car)), "no wreck");
+    game.frame();
+    let left = game.all::<Leftover>();
+    assert_eq!(left.len(), 3, "the wreck, its oil and its scorch mark");
+    game.place(Vec3::new(30.5, 1.0, 3.5));
+    game.frames(3);
+    assert_eq!(game.all::<Leftover>().len(), 3, "gone at once");
+    game.place(Vec3::new(5.5, 1.0, 3.5));
+    left.iter().for_each(|&e| game.get_mut::<Leftover>(e).0 = 0.01);
+    game.frames(5);
+    assert_eq!(game.all::<Leftover>().len(), 3, "gone before your eyes");
+    game.place(Vec3::new(30.5, 1.0, 3.5));
+    game.frames(3);
+    assert!(game.all::<Leftover>().is_empty() && game.world().get_entity(car).is_err(), "still there");
+}

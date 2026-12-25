@@ -11,6 +11,7 @@ mod bumps;
 mod camera;
 mod car_lights;
 mod character;
+mod cleanup;
 mod common;
 mod damage;
 mod daynight;
@@ -179,7 +180,7 @@ fn run(start: AppState, level: String) -> AppExit {
             menu::MenuPlugin,
         ))
         .add_plugins((bumps::BumpsPlugin, guards::GuardsPlugin, roadblocks::RoadBlocksPlugin, water::WaterPlugin, flames::FlamesPlugin, weather::WeatherPlugin, newyork::NewYorkPlugin, ferry::FerryPlugin, save::SavePlugin, packages::PackagesPlugin, jumps::JumpsPlugin, map_screen::MapScreenPlugin, style::StylePlugin, scenario::ScenarioPlugin))
-        .add_plugins((races::RacesPlugin, street_jobs::StreetJobsPlugin));
+        .add_plugins((races::RacesPlugin, cleanup::CleanupPlugin, street_jobs::StreetJobsPlugin));
     if fast {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
     }

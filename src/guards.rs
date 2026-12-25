@@ -219,7 +219,7 @@ impl Prey<'_, '_> {
 }
 
 /// The mission is over: they stop caring, and go once out of view. A getaway car is traffic then.
-fn stand_down(mut commands: Commands, missions: Option<Res<Missions>>, prey: Prey, n: Res<Numbers>, mut guards: Query<(Entity, &mut Guard, Option<&Pedestrian>, Option<&Aboard>), Without<Dead>>, mut ais: Query<&mut CarAi>) {
+fn stand_down(mut commands: Commands, missions: Option<Res<Missions>>, prey: Prey, (n, view): (Res<Numbers>, Res<crate::camera::View>), mut guards: Query<(Entity, &mut Guard, Option<&Pedestrian>, Option<&Aboard>), Without<Dead>>, mut ais: Query<&mut CarAi>) {
     let over = missions.is_none_or(|m| m.run.is_none());
     for (e, mut g, p, aboard) in &mut guards {
         if over && !g.off {
@@ -228,7 +228,7 @@ fn stand_down(mut commands: Commands, missions: Option<Res<Missions>>, prey: Pre
                 (ai.dest, ai.leave_area, ai.rush) = (None, false, false);
             }
         }
-        if g.off && p.is_none_or(|p| p.pos.xz().distance(prey.at().xz()) > n.near + 2.0) {
+        if g.off && p.is_none_or(|p| p.pos.xz().distance(prey.at().xz()) > n.near + 2.0 && !view.shows(prey.at().xz(), p.pos.xz())) {
             commands.entity(e).despawn();
         }
     }

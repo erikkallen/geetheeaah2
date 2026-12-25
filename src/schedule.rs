@@ -51,6 +51,7 @@ impl Plugin for CorePlugin {
         )
         // the city; LevelsPlugin puts in the one the game starts in
         .init_resource::<crate::levels::Level>()
+        .init_resource::<crate::camera::View>()
         .init_resource::<Driving>()
         .init_resource::<Rng>()
         .init_resource::<Wanted>()

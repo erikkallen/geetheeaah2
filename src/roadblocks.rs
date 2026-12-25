@@ -206,7 +206,7 @@ fn set_up(
     mut commands: Commands,
     time: Res<Time>,
     mut map: ResMut<MapRes>,
-    (defs, level): (Res<Defs>, Res<crate::levels::Level>),
+    (defs, level, view): (Res<Defs>, Res<crate::levels::Level>, Res<crate::camera::View>),
     settings: Res<RoadBlockDefs>,
     mut blocks: ResMut<RoadBlocks>,
     looks: Res<Looks>,
@@ -234,6 +234,8 @@ fn set_up(
         let (a, b) = (at - f * 0.3, at + f * 2.1);
         let side = f.perp() * 0.5;
         at.distance(me.pos.xz()) >= settings.unseen
+            && !view.shows(me.pos.xz(), at)
+            && !view.shows(me.pos.xz(), b)
             && station.is_none_or(|s| s.distance(at) > STATION)
             && area.as_ref().is_none_or(|area| area.contains(at) && area.contains(b))
             && cars.iter().all(|c| c.pos.xz().distance(at + f * MIDDLE) > CLEAR)
@@ -304,7 +306,7 @@ fn clear_away(
     mut commands: Commands,
     time: Res<Time>,
     mut map: ResMut<MapRes>,
-    settings: Res<RoadBlockDefs>,
+    (settings, view): (Res<RoadBlockDefs>, Res<crate::camera::View>),
     mut blocks: ResMut<RoadBlocks>,
     wanted: Res<Wanted>,
     driving: Res<Driving>,
@@ -320,7 +322,7 @@ fn clear_away(
     blocks.blocks.retain_mut(|b| {
         b.age += time.delta_secs();
         let dist = b.at.distance(me);
-        if dist <= settings.unseen || (wanted.level >= settings.stars && dist <= settings.far && b.age < settings.secs) {
+        if dist <= settings.unseen || view.shows(me, b.at) || (wanted.level >= settings.stars && dist <= settings.far && b.age < settings.secs) {
             return true;
         }
         for &e in &b.entities {
@@ -329,7 +331,7 @@ fn clear_away(
             if dead.contains(e) || taken.contains(e) {
                 continue;
             }
-            if at.is_ok_and(|p| p.xz().distance(me) <= settings.unseen) {
+            if at.is_ok_and(|p| p.xz().distance(me) <= settings.unseen || view.shows(me, p.xz())) {
                 commands.entity(e).remove::<(StandBy, BlockCar)>();
             } else {
                 commands.entity(e).try_despawn();
