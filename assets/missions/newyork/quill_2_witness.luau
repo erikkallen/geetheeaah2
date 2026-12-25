@@ -14,7 +14,7 @@ local WAVES = { -- where they come from
     { vec(29.5, 1, 9.7), vec(43.5, 1, 9.7) },
 }
 local CHURCH = vec(84.5, 1, 59.2) -- in Brooklyn Heights
-local FOUR_DOORS = { ny_sedan = 0, ny_cab = 0, ny_wagon = 0, ny_limo = 0, ny_van = 0 }
+local FOUR_DOORS = { ny_sedan = 0, ny_cab = 0, ny_wagon = 0, ny_limo = 0, ny_brougham = 0, ny_van = 0 }
 
 dialog("Quill", {
     "Quill. I found Krantz's bookkeeper. Abbott. Grey suit, briefcase, shakes a lot. He says he knows you.",

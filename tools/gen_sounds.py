@@ -662,9 +662,9 @@ LOOPS = {"engine", "tyres", "horn", "alarm", "siren_police", "siren_ambulance", 
 
 def make(job):
     out, name, k, takes, db, quality = job
-    if name == "radio":
+    if name.startswith("radio"):
         import radio
-        x, loop = radio.song(k), True
+        x, loop = (radio.song if name == "radio" else radio.outside)(k), True
     else:
         x, loop = globals()[name](k, np.random.default_rng(zlib.crc32(f"{name}{k}".encode()))), name in LOOPS
     write(out, f"{name}_{k + 1}" if takes > 1 else name, finish(x, db, loop), quality)
@@ -676,7 +676,7 @@ if __name__ == "__main__":
     rest = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--only")]
     out = Path(rest[0]) if rest else Path(__file__).parent.parent / "assets/sounds"
     out.mkdir(parents=True, exist_ok=True)
-    table = [(fn.__name__, takes, db, q) for fn, takes, db, q in SOUNDS] + [("radio", 4, -17, 4)]
+    table = [(fn.__name__, takes, db, q) for fn, takes, db, q in SOUNDS] + [("radio", 4, -17, 4), ("radio_out", 4, -25, 3)]
     jobs = [(out, name, k, takes, db, q) for name, takes, db, q in table if only is None or name in only for k in range(takes)]
     with ProcessPoolExecutor(6) as pool:
         list(pool.map(make, jobs))

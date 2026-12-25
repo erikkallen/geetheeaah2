@@ -10,7 +10,7 @@ local CAPTAIN = vec(-41.6, 1, 32.4)
 local CLOSE, FAR = 2, 11 -- cells: nearer he sees you, further off you lose him
 local SEEN, LOST = 4, 8 -- after so many seconds of that
 
-local ANY_CAR = { ny_sedan = 0, ny_cab = 0, ny_wagon = 0, ny_limo = 0, ny_van = 0, ny_truck = 0, ny_muscle = 0, ny_motorbike = 0, ny_ambulance = 0 }
+local ANY_CAR = { ny_sedan = 0, ny_cab = 0, ny_wagon = 0, ny_limo = 0, ny_brougham = 0, ny_van = 0, ny_truck = 0, ny_muscle = 0, ny_motorbike = 0, ny_ambulance = 0 }
 
 dialog("Quill", {
     "Quill, detective, second grade. Twenty-two years. For the record, this call isn't happening.",

@@ -15,11 +15,11 @@ touch. An item that depends on unfinished work says so ("after feat/police").
 ## In progress
 
 - `feat/races-rampages`: street races and timed rampages (an agent).
-- `feat/gangster-cars`: a gangster car per city, and loud radios heard from outside some cars (an agent).
 
 ## Done
 
 - `feat/safehouses`: four front doors for sale in each city; save on the mat of one you own, and a car left in its bay is there again after loading or the ferry, repaired, with its upgrades (`src/homes.rs`, `assets/defs/homes.json`).
+- `feat/gangster-cars`: a gangster car per city (`car_lowrider`, `ny_brougham`; `assets/defs/gangster_cars.json`), and cars with a radio you hear from outside (`loud_radio` in a vehicle def is the chance, `LoudRadio` in `src/audio.rs`; the `radio_out` sounds). Not listened to by the agent: `radio_out`'s dB in `tools/gen_sounds.py` and `outside` in `tools/radio.py` are the knobs.
 - `feat/save-slots`: four saves (`save.json`, the one people had, and `save-2.json` and on); the church and "Load game" ask which, each with the city, money, missions and how long ago (`Slot` in `src/save.rs`).
 - `feat/jake-first`: a new game starts with only Jake's phone; his first three missions are the tutorial, then the others ring because they heard of your good work (`rings_after` in their first missions). A save halfway their stories goes on.
 - `feat/shot-and-footprints`: who is shot or blown up lies on their own sprite (`<look>_shot.png`), only who a car runs over has its tyre print; walking through blood, mud, a garage's oil or the new oil puddle of a burnt-out car leaves footprints that fade (`tread` in `src/tracks.rs`).

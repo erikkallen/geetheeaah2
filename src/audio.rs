@@ -11,7 +11,9 @@
 //!
 //! There is more all around (`ambience`): rain, wind and thunder where the level has them, the
 //! city far off, the sea, gulls and crickets, and a radio in the cars you drive. Those loops have
-//! no place in the world, only a volume (`faint`), and don't count for the limits.
+//! no place in the world, only a volume (`faint`), and don't count for the limits. Nor do the
+//! radios you hear from outside (`LoudRadio`, `Sfx::RadioOut`), the nearest `MAX_RADIOS`: a dull
+//! version of the song, from where the car is.
 //!
 //! Most sounds have several takes (`Sfx::file`): engines and horns by kind of car, one-shots
 //! another one each time, a little higher or lower.
@@ -23,11 +25,12 @@
 
 use crate::ambulance::{Ambulance, Job};
 use crate::character::Action;
-use crate::common::{Car, Driving, InPlay, Pedestrian, Player, Rng, Sinking, Walk, Wanted};
+use crate::common::{Car, Driver, Driving, InPlay, Pedestrian, Player, Rng, Sinking, Walk, Wanted};
 use crate::events::{BrokeIn, Busted, Died, Exploded, Knocked, Punched, ShotFired};
 use crate::menu::{Item, Menu};
 use crate::schedule::Stage;
 use crate::sim_area::Frozen;
+use crate::damage::Wreck;
 use crate::water::{Jaws, RIPPLE_EVERY, Shark, Swimming};
 use crate::weather::{Effects, Weather};
 use bevy::audio::{AudioPlayer, AudioSinkPlayback, AudioSource, PlaybackSettings, SpatialAudioSink, Volume};
@@ -49,6 +52,8 @@ pub const MAX_LOOPS: usize = 6;
 /// Of those, at most this many are traffic's engines, this loud next to the player's own.
 const MAX_TRAFFIC: usize = 3;
 const TRAFFIC_VOLUME: f32 = 0.35;
+/// Cars with their radio on you hear at once, next to the limits.
+const MAX_RADIOS: usize = 2;
 /// Slower than this (cells/s) an AI car's engine isn't heard.
 const TRAFFIC_SPEED: f32 = 0.2;
 /// Cells to the left or right from where a sound comes from that side as much as it can.
@@ -127,8 +132,9 @@ pub enum Sfx {
     FarHorn,
     Subway,
     Thunder,
-    /// Music in the car.
+    /// Music in the car, and that of a `LoudRadio` heard from outside it.
     Radio,
+    RadioOut,
     /// A stroke, something falling into the water, the shark near, its bite.
     Swim,
     Splash,
@@ -163,7 +169,7 @@ impl Sfx {
         if matches!(self, Sfx::Subway | Sfx::FarSiren | Sfx::Thunder) { 12.0 } else { VOICE_SECS }
     }
 
-    const ALL: [Sfx; 41] = [
+    const ALL: [Sfx; 42] = [
         Sfx::Engine,
         Sfx::Traffic,
         Sfx::Tyres,
@@ -192,6 +198,7 @@ impl Sfx {
         Sfx::Subway,
         Sfx::Thunder,
         Sfx::Radio,
+        Sfx::RadioOut,
         Sfx::Swim,
         Sfx::Splash,
         Sfx::Shark,
@@ -246,6 +253,7 @@ impl Sfx {
             Sfx::Thunder => ("thunder", 3),
             // the first two are the first city's songs
             Sfx::Radio => ("radio", 4),
+            Sfx::RadioOut => ("radio_out", 4),
             Sfx::Swim => ("swim", 3),
             Sfx::Splash => ("splash", 2),
             Sfx::Shark => ("shark", 1),
@@ -262,6 +270,11 @@ impl Sfx {
         (1..=takes).map(|k| if takes == 1 { format!("sounds/{name}.ogg") } else { format!("sounds/{name}_{k}.ogg") }).collect()
     }
 }
+
+/// A car whose radio is heard from outside while somebody is in it; for its whole life, put on by
+/// `vehicles::spawn_car` (`VehicleDef::loud_radio` is the chance).
+#[derive(Component)]
+pub struct LoudRadio;
 
 /// What should sound this frame, made fresh each frame.
 #[derive(Resource, Default, Debug)]
@@ -340,15 +353,22 @@ pub fn choose_once(once: &[(Sfx, Option<Vec3>)], ear: Vec3, playing: usize) -> V
 }
 
 /// The loops to keep going, with their volume: the `MAX_LOOPS` loudest audible ones,
-/// traffic's engines (the nearest `MAX_TRAFFIC`) after all others; the ambient ones on top.
+/// traffic's engines (the nearest `MAX_TRAFFIC`) after all others; the ambient ones on top, and the
+/// nearest `MAX_RADIOS` radios. Each of those has its clear song playing along unheard (volume 0),
+/// so the music goes on where it was when you get in.
 pub fn choose_loops(loops: &[Loop], ear: Vec3) -> Vec<(Loop, f32)> {
     let mut out: Vec<(Loop, f32)> = loops.iter().map(|l| (*l, loudness(Some(ear + (l.at - ear) * l.sfx.spread()), ear))).filter(|(_, v)| *v > 0.0).collect();
     let around: Vec<(Loop, f32)> = out.extract_if(.., |(l, _)| l.sfx.ambient()).collect();
+    let mut radios: Vec<(Loop, f32)> = out.extract_if(.., |(l, _)| l.sfx == Sfx::RadioOut).collect();
+    radios.sort_by(|a, b| b.1.total_cmp(&a.1));
+    radios.truncate(MAX_RADIOS);
     let traffic = |l: &Loop| l.sfx == Sfx::Traffic;
     out.sort_by(|a, b| traffic(&a.0).cmp(&traffic(&b.0)).then(b.1.total_cmp(&a.1)));
     let others = out.iter().filter(|(l, _)| !traffic(l)).count();
     out.truncate(MAX_LOOPS.min(others + MAX_TRAFFIC));
     out.extend(around);
+    out.extend(radios.iter().map(|(l, _)| (Loop { sfx: Sfx::Radio, ..*l }, 0.0)));
+    out.extend(radios);
     out
 }
 
@@ -636,7 +656,7 @@ struct Around {
 /// All around you: rain (duller indoors), wind and thunder; far traffic, the sea near the shore,
 /// now and then something in the distance. Where it never rains there are gulls by day and
 /// crickets at night, else sirens and the subway. At the wheel, the radio (not on a motorbike):
-/// each car is on one of the level's two stations.
+/// each car is on one of the level's two stations, also those you hear from outside (`LoudRadio`).
 #[allow(clippy::too_many_arguments)]
 fn ambience(
     mut req: ResMut<Requests>,
@@ -647,13 +667,15 @@ fn ambience(
     map: Res<crate::editor::MapRes>,
     view: Option<Res<crate::editor::MeshView>>,
     tod: Option<Res<crate::daynight::TimeOfDay>>,
-    driving: Res<Driving>,
-    cars: Query<&Car>,
+    (driving, jacking): (Res<Driving>, Query<&crate::player::Jacking>),
+    cars: Query<&Car, (Without<Wreck>, Without<Sinking>)>,
+    loud: Query<(Entity, &Car, Has<Driver>), (With<LoudRadio>, Without<Wreck>, Without<Sinking>, Without<Frozen>)>,
     mut mine: Local<Around>,
 ) {
     let (Some(level), Some(w), Some(effects)) = (level, weather, effects) else { return };
     let ear = req.ear;
     let mine = &mut *mine;
+    let song = |e: Entity| e.to_bits() as usize % 2 + if level.weather.is_empty() { 0 } else { 2 };
     let dt = time.delta_secs();
     let sunny = level.weather.is_empty();
     let night = tod.map_or(0.0, |t| crate::daynight::light_at(t.hours).night);
@@ -680,8 +702,13 @@ fn ambience(
         req.once.push((Sfx::Thunder, Some(faint(ear, 0.9 * indoors))));
     }
     if let Some(e) = driving.0.filter(|&e| cars.get(e).is_ok_and(|c| !c.rider)) {
-        let take = e.to_bits() as usize % 2 + if sunny { 0 } else { 2 };
-        req.loops.push(Loop { owner: e, sfx: Sfx::Radio, at: faint(ear, RADIO_VOLUME), speed: 1.0, take });
+        req.loops.push(Loop { owner: e, sfx: Sfx::Radio, at: faint(ear, RADIO_VOLUME), speed: 1.0, take: song(e) });
+    }
+    for (e, c, driver) in &loud {
+        // (it plays on while you pull the driver out)
+        if driving.0 != Some(e) && (driver || jacking.iter().any(|j| j.car == e)) {
+            req.loops.push(Loop { owner: e, sfx: Sfx::RadioOut, at: c.pos, speed: 1.0, take: song(e) });
+        }
     }
     mine.far -= dt;
     if mine.far <= 0.0 {
@@ -802,7 +829,7 @@ fn play(
     // one-shots get no less room for traffic's engines
     let mut n = 0;
     for (e, l, mut t, sink) in &mut playing {
-        n += (l.1 != Sfx::Traffic && !l.1.ambient()) as usize;
+        n += (!matches!(l.1, Sfx::Traffic | Sfx::RadioOut) && !l.1.ambient()) as usize;
         match wanted.remove(&(l.0, l.1)) {
             Some((v, speed, at, _)) => {
                 t.set_if_neq(at);
@@ -916,6 +943,13 @@ mod tests {
         let mut takes = Takes::default();
         let heard: Vec<usize> = (0..60).map(|_| takes.next(Sfx::Step)).collect();
         assert!(heard.windows(2).all(|w| w[0] != w[1]) && (0..5).all(|k| heard.contains(&k)), "{heard:?}");
+
+        // radios: next to all that, the nearest, each with its clear song unheard
+        let radios: Vec<Loop> = loops.iter().map(|l| Loop { sfx: Sfx::RadioOut, ..*l }).collect();
+        let kept = choose_loops(&[&loops[..], &traffic[..], &radios[..]].concat(), ear);
+        let of = |s: Sfx| kept.iter().filter(|(l, _)| l.sfx == s).map(|(l, v)| (l.at.x as usize, *v)).collect::<Vec<_>>();
+        assert_eq!((of(Sfx::Alarm).len(), of(Sfx::RadioOut)), (MAX_LOOPS, vec![(0, 1.0), (1, falloff(1.0))]));
+        assert_eq!(of(Sfx::Radio), [(0, 0.0), (1, 0.0)]);
 
         // what is all around: at its volume, whatever else goes on
         let rain = Loop { sfx: Sfx::Rain, at: faint(ear, 0.3), ..loops[0] };

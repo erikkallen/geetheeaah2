@@ -49,7 +49,7 @@ const THROW_FORWARD: f32 = 0.25;
 /// door. Walking, punching and E wait meanwhile.
 #[derive(Component)]
 pub struct Jacking {
-    car: Entity,
+    pub car: Entity,
     from: Vec3,
     door: Vec3,
     t: f32,

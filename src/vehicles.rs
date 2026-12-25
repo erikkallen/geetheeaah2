@@ -114,6 +114,9 @@ pub fn spawn_car(commands: &mut Commands, c: CarSpawn) -> Entity {
         if def.service.get(&c.sprite) == Some(&crate::defs::Service::Ambulance) {
             car.insert(crate::ambulance::Ambulance::default());
         }
+        if def.loud_radio > 0.0 && world.resource_mut::<crate::common::Rng>().next() < def.loud_radio {
+            world.entity_mut(e).insert(crate::audio::LoudRadio);
+        }
         crate::car_lights::fit(world, e, &def);
     });
     e

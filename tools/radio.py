@@ -86,6 +86,12 @@ SONGS = [
 ]
 
 
+def outside(k):
+    """The same song, as you hear it standing beside the car: the bass and a body panel buzzing along, hardly any tune."""
+    y = song(k)
+    return band(y, 40, 220) + 0.3 * band(y, 220, 800) + 0.25 * peak_at(y, [(115, 1)], 0.2)
+
+
 def song(k):
     s = SONGS[k]
     rng = np.random.default_rng(1980 + k)

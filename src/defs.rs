@@ -77,6 +77,10 @@ pub struct VehicleDef {
     pub damage: Damage,
     /// Texture left after it explodes.
     pub wreck: String,
+    /// The chance that one has a radio you hear from outside (audio.rs `LoudRadio`), 0 to 1. What
+    /// `extends` it has the same.
+    #[serde(default)]
+    pub loud_radio: f32,
     /// Its 3D shape (shapes.rs); flat when not given.
     #[serde(default)]
     pub shape: crate::shapes::Shape,

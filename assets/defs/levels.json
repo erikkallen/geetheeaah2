@@ -23,6 +23,7 @@
         "ny_truck": 1,
         "ny_limo": 1,
         "ny_muscle": 1,
+        "ny_brougham": 1,
         "ny_motorbike": 1
       },
       "police_car": "ny_police_car",

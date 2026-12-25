@@ -1,0 +1,57 @@
+{
+  "vehicles": {
+    "lowrider": {
+      "extends": "car",
+      "shape": "lowrider",
+      "sprites": ["car_lowrider"],
+      "size": [0.28125, 0.625],
+      "hitbox": [0.25, 0.6],
+      "wreck": "wreck_lowrider",
+      "loud_radio": 0.6,
+      "parts": {
+        "headlights": [[8.5, 4.5], [27.5, 4.5]],
+        "tail_lights": [[8.5, 75], [27.5, 75]],
+        "indicators": [[6.5, 8], [29.5, 8], [6.5, 70], [29.5, 70]],
+        "axles": [16, 62],
+        "track": 28
+      },
+      "damage": { "health": 130 },
+      "handling": {
+        "max_speed": 2.18,
+        "accel": 1.5,
+        "brake": 4.8,
+        "max_steer": 0.64,
+        "steer_speed": 8.0,
+        "grip": 6.0,
+        "handbrake_grip": 1.2
+      }
+    },
+    "ny_brougham": {
+      "extends": "car",
+      "shape": "brougham",
+      "sprites": ["ny_brougham"],
+      "size": [0.3125, 0.625],
+      "hitbox": [0.27, 0.6],
+      "wreck": "ny_wreck_brougham",
+      "loud_radio": 0.6,
+      "parts": {
+        "headlights": [[8.5, 4.5], [31.5, 4.5]],
+        "tail_lights": [[8.5, 75], [31.5, 75]],
+        "indicators": [[6.5, 8], [33.5, 8], [6.5, 70], [33.5, 70]],
+        "axles": [16, 62],
+        "track": 32
+      },
+      "damage": { "health": 200 },
+      "handling": {
+        "max_speed": 2.13,
+        "accel": 1.21,
+        "brake": 4.6,
+        "max_steer": 0.6,
+        "steer_falloff": 0.5,
+        "steer_speed": 6.5,
+        "grip": 6.0,
+        "handbrake_grip": 1.2
+      }
+    }
+  }
+}

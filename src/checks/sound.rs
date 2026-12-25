@@ -136,3 +136,71 @@ fn game_events_ask_for_their_sounds() {
     game.frame();
     assert!(!once(&game).contains(&Sfx::Passed), "the banner once");
 }
+
+/// Radios heard from outside: some gangster cars' and not all, near the player and not far off, only
+/// with somebody in the car, and one song at a time once it's yours.
+#[test]
+fn some_cars_play_loud_music() {
+    use crate::audio::{LoudRadio, choose_loops};
+    use crate::common::Sinking;
+    let mut game = Game::build(maps::strip(40), SpawnSettings::none(), |app| {
+        app.add_plugins((SoundPlugin, crate::weather::WeatherPlugin));
+    });
+    game.place(Vec3::new(5.5, 1.0, 1.5));
+    for (sprite, share) in [("car_lowrider", 0.35..0.85), ("ny_brougham", 0.35..0.85), ("car_sport", 0.0..0.35), ("car_red", 0.0..0.001), ("police_car", 0.0..0.001)] {
+        let cars: Vec<Entity> = (0..40).map(|_| game.car(sprite, Vec3::new(30.5, 1.0, 2.5), EAST, true)).collect();
+        let loud = cars.iter().filter(|&&e| game.has::<LoudRadio>(e)).count() as f32 / 40.0;
+        assert!(share.contains(&loud), "{sprite}: {loud}");
+        for e in cars {
+            game.world().entity_mut(e).despawn();
+        }
+    }
+
+    let mut loud = |x: f32| {
+        let e = game.car("car_lowrider", Vec3::new(x, 1.0, 2.5), EAST, true);
+        game.world().entity_mut(e).insert((LoudRadio, Driver));
+        e
+    };
+    let (near, far) = (loud(7.5), loud(35.5));
+    // what is heard: whose, inside or outside, which song, how loud
+    let music = |g: &Game| -> Vec<(Entity, Sfx, usize, f32)> {
+        let r = g.res::<Requests>();
+        choose_loops(&r.loops, r.ear).into_iter().filter(|(l, v)| *v > 0.0 && matches!(l.sfx, Sfx::Radio | Sfx::RadioOut)).map(|(l, v)| (l.owner, l.sfx, l.take, v)).collect()
+    };
+    game.frame();
+    let heard = music(&game);
+    assert!(matches!(heard[..], [(e, Sfx::RadioOut, _, v)] if e == near && v > 0.5), "{heard:?}, far is {far}");
+    let song = heard[0].2;
+    game.get_mut::<Car>(near).pos.x = 11.5;
+    game.frame();
+    assert!(music(&game)[0].3 < heard[0].3, "it moves off with the car");
+    game.get_mut::<Car>(near).pos.x = 5.5;
+    game.place(Vec3::new(5.5, 1.0, 2.2));
+
+    // taking it: the music doesn't stop on the way in, and it's the same song inside
+    game.press(KeyCode::KeyE);
+    let mut quiet = 0;
+    assert!(game.until(5.0, |g| {
+        quiet += (music(g).len() != 1) as u32;
+        g.res::<crate::common::Driving>().0 == Some(near)
+    }));
+    game.release(KeyCode::KeyE);
+    game.frames(2);
+    assert_eq!(quiet, 0, "one song all the way");
+    let heard = music(&game);
+    assert!(matches!(heard[..], [(e, Sfx::Radio, s, _)] if e == near && s == song), "{heard:?}");
+
+    // nobody in it, burnt out or sinking: silent
+    game.drive(None);
+    game.frame();
+    assert_eq!(music(&game), [], "left standing");
+    game.world().entity_mut(near).insert(Driver);
+    game.frame();
+    assert_eq!(music(&game).len(), 1);
+    game.world().entity_mut(near).insert(Sinking(0.0));
+    game.frame();
+    assert_eq!(music(&game), [], "sinking");
+    game.world().entity_mut(near).remove::<Sinking>().insert(crate::damage::Wreck);
+    game.frame();
+    assert_eq!(music(&game), [], "burnt out");
+}

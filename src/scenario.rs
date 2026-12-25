@@ -825,33 +825,33 @@ fn cars_3d(
     mut row: Local<Vec<Entity>>,
     mut ny: ResMut<NyCast>,
 ) {
-    const SPRITES: [&str; 18] = [
-        "car_blue", "car_yellow", "police_car", "car_sport", "car_old", "truck_cargo", "ambulance", "motorbike_red", // straight
+    const SPRITES: [&str; 20] = [
+        "car_blue", "car_yellow", "police_car", "car_sport", "car_old", "truck_cargo", "ambulance", "motorbike_red", "car_lowrider", // straight
         "car_sport_yellow", "police_car", "car_wagon", "car_old_cream", "truck_blue", "car_white", "car_yellow", // turned; the last two hurt
-        "car_red", "truck_blue", "motorbike", // burnt out
+        "car_red", "truck_blue", "motorbike", "car_lowrider", // burnt out
     ];
     if row.is_empty() {
         for (i, sprite) in SPRITES.iter().enumerate() {
             // the burnt out ones off to the side: they blow up
-            let pos = if i >= 15 { Vec3::new(12.8 + (i - 15) as f32 * 1.9, 1.0, 19.3) } else { Vec3::new(12.8 + (i % 8) as f32 * 0.8, 1.0, 16.5 + (i / 8) as f32 * 1.1) };
-            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 8 { 0.0 } else { i as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: *sprite == "motorbike_red" };
+            let pos = if i >= 16 { Vec3::new(12.8 + (i - 16) as f32 * 1.5, 1.0, 19.3) } else { Vec3::new(12.8 + (i % 9) as f32 * 0.72, 1.0, 16.5 + (i / 9) as f32 * 1.1) };
+            let spawn = crate::map::CarSpawn { pos: pos.into(), angle: if i < 9 { 0.0 } else { (i - 1) as f32 * 0.7 }, sprite: (*sprite).into(), parked: true, driver: *sprite == "motorbike_red" };
             row.push(crate::vehicles::spawn_car(&mut commands, spawn));
         }
-        driving.0 = Some(row[10]);
+        driving.0 = Some(row[11]);
         return;
     }
     if ny.step > 0 {
         return;
     }
     let clock = scenario.clock(&time);
-    for (i, hp) in [(13, 50.0), (14, 24.0), (15, 0.0), (16, 0.0), (17, 0.0)] {
+    for (i, hp) in [(14, 50.0), (15, 24.0), (16, 0.0), (17, 0.0), (18, 0.0), (19, 0.0)] {
         if let Ok((mut h, false)) = cars.get_mut(row[i]) {
             h.hp = hp;
         }
     }
-    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "car_damage", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
+    let loaded = SPRITES.iter().chain(&["wreck_car", "wreck_truck", "wreck_motorbike", "wreck_lowrider", "car_damage", "taxi_sign"]).all(|s| assets.is_loaded_with_dependencies(&assets.load::<Image>(format!("textures/{s}.png"))))
         && assets.is_loaded_with_dependencies(&assets.load::<Image>("tiles.png"));
-    let wrecked = row[15..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
+    let wrecked = row[16..].iter().all(|&e| cars.get(e).is_ok_and(|(_, w)| w));
     // the camera is down and the explosion over
     if loaded && wrecked && clock > 2.0 && (cam.translation.y - 8.0).abs() < 0.1 {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk("target/scenario-cars-3d-city.png"));
@@ -886,10 +886,10 @@ fn cars_3d_ny(
     mut people: Query<&mut crate::common::Pedestrian>,
 ) {
     // straight, some of the first city's next to them; turned, the last dented; burnt out
-    const STRAIGHT: [&str; 14] =
-        ["car_yellow", "ny_cab", "ny_sedan_brown", "ny_sedan_green", "ny_sedan_blue", "ny_wagon", "police_car", "ny_police_car", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike"];
-    const TURNED: [&str; 10] = ["ny_wagon", "ny_police_car", "ny_van", "ny_cab", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike", "ny_ambulance", "ny_sedan_green"];
-    const WRECKS: [&str; 9] = ["ny_cab", "ny_police_car", "ny_wagon", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike"];
+    const STRAIGHT: [&str; 15] =
+        ["car_yellow", "ny_cab", "ny_sedan_brown", "ny_sedan_green", "ny_sedan_blue", "ny_wagon", "police_car", "ny_police_car", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike", "ny_brougham"];
+    const TURNED: [&str; 11] = ["ny_brougham", "ny_wagon", "ny_police_car", "ny_van", "ny_cab", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike", "ny_ambulance", "ny_sedan_green"];
+    const WRECKS: [&str; 10] = ["ny_brougham", "ny_cab", "ny_police_car", "ny_wagon", "ny_van", "ny_ambulance", "ny_limo", "ny_truck", "ny_muscle", "ny_motorbike"];
     const PEOPLE: [&str; 16] = [
         "person_1", "ny_person_1", "ny_person_2", "ny_person_3", "ny_person_4", "ny_person_5", "ny_person_6", "ny_person_7", "ny_person_8", "ny_person_9", "ny_person_10",
         "ny_boss", "ny_fixer", "ny_dealer", "ny_detective", "ny_officer",
@@ -911,7 +911,7 @@ fn cars_3d_ny(
     match ny.step {
         // the wrecks first: they blow up
         1 if waited > 0.2 => {
-            ny.wrecks = WRECKS.iter().enumerate().map(|(i, s)| car(&mut commands, s, 12.0 + i as f32 * 0.9, 26.6, 0.0, false)).collect();
+            ny.wrecks = WRECKS.iter().enumerate().map(|(i, s)| car(&mut commands, s, 12.0 + i as f32 * 0.8, 26.6, 0.0, false)).collect();
             (ny.step, ny.since) = (2, clock);
         }
         2 => {
@@ -923,11 +923,11 @@ fn cars_3d_ny(
             let gone = ny.wrecks.iter().all(|&e| health.get(e).is_ok_and(|h| h.1));
             if gone && waited > 1.0 {
                 for (i, s) in STRAIGHT.iter().enumerate() {
-                    let e = car(&mut commands, s, 11.7 + i as f32 * 0.62, 24.3, 0.0, true);
+                    let e = car(&mut commands, s, 11.7 + i as f32 * 0.58, 24.3, 0.0, true);
                     ny.cars.push(e);
                 }
                 for (i, s) in TURNED.iter().enumerate() {
-                    let e = car(&mut commands, s, 12.0 + i as f32 * 0.85, 25.4, 0.5 + i as f32 * 0.7, true);
+                    let e = car(&mut commands, s, 12.0 + i as f32 * 0.77, 25.4, 0.5 + i as f32 * 0.7, true);
                     ny.cars.push(e);
                 }
                 driving.0 = Some(ny.cars[6]);

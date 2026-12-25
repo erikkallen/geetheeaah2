@@ -37,6 +37,7 @@
       "extends": "ny_sedan",
       "shape": "wagon",
       "sprites": ["ny_wagon"],
+      "loud_radio": 0.1,
       "wreck": "ny_wreck_wagon",
       "damage": { "health": 140 },
       "handling": { "max_speed": 1.72, "accel": 0.98, "steer_speed": 6.0, "grip": 5.0 }
@@ -105,6 +106,7 @@
       "extends": "car",
       "shape": "muscle",
       "sprites": ["ny_muscle"],
+      "loud_radio": 0.1,
       "hitbox": [0.23, 0.48],
       "wreck": "ny_wreck_muscle",
       "parts": {

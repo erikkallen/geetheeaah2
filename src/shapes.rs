@@ -49,6 +49,11 @@ pub enum Shape {
     Garbage,
     /// The muscle car: long bonnet with a scoop, fastback (32x64).
     Muscle,
+    // the gangsters', gangster_cars.py
+    /// Miami's: long and low, the spare wheel on the boot (36x80).
+    Lowrider,
+    /// New York's: wide and square, an upright grille (40x80).
+    Brougham,
 }
 
 impl Shape {
@@ -74,6 +79,8 @@ impl Shape {
             Shape::Delivery => 33.0,
             Shape::Garbage => 36.0,
             Shape::Muscle => 20.5,
+            Shape::Lowrider => 20.0,
+            Shape::Brougham => 25.5,
         };
         h * PX - CAR_LIFT
     }
@@ -197,6 +204,18 @@ impl Shape {
                 f.block([12.0, 20.0], [10.0, 16.0], [11.0, 14.5], None); // the scoop
                 f.block([5.0, 27.0], [60.0, 62.0], [12.0, 16.0], None); // a lip on the boot
                 f.wheels(&[14.0, 50.0], 2.0, v(3.0, 14.0));
+            }
+            Shape::Lowrider => {
+                f.hull(2.0, &[(1.0, 12.5, 7.0), (3.0, 13.0, 9.5), (24.0, 13.0, 11.0), (57.0, 13.0, 11.0), (77.0, 13.0, 9.5), (79.0, 12.5, 7.0)]);
+                f.cabin([24.0, 32.0, 50.0, 57.0], [11.0, 20.0], [11.0, 9.0], v(22.0, 28.5));
+                f.disc(v(18.0, 67.0), v(7.0, 7.0), [9.5, 14.0], 0.9, 10); // the spare wheel
+                f.wheels(&[16.0, 62.0], 2.0, v(3.0, 16.0));
+            }
+            Shape::Brougham => {
+                f.hull(3.0, &[(1.0, 14.5, 10.0), (3.0, 15.0, 13.0), (22.0, 15.0, 15.0), (61.0, 15.0, 15.0), (77.0, 15.0, 14.0), (79.0, 14.5, 10.0)]);
+                f.cabin([22.0, 30.0, 54.0, 61.0], [15.0, 25.5], [12.5, 11.0], v(26.0, 26.5));
+                f.block([13.0, 27.0], [0.5, 5.0], [4.0, 15.5], None); // the grille
+                f.wheels(&[16.0, 62.0], 2.0, v(3.0, 16.0));
             }
         }
         f
