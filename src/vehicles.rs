@@ -20,6 +20,8 @@ pub const HANDBRAKE_KEY: KeyCode = KeyCode::Space;
 /// Sliding sideways faster than this (cells/s), drive-align leaves the heading alone.
 const ALIGN_SLIDE: f32 = 0.1;
 
+/// Between other cars: so often it's pushed out of one (and maybe into the next) before it stops.
+const SLIDE_TRIES: usize = 6;
 /// Of a bump between two cars, how much speed bounces back (0 = none, 1 = all).
 const BOUNCE: f32 = 0.3;
 /// Knocking over a trash can or hydrant keeps this share of the car's speed.
@@ -213,10 +215,44 @@ pub(crate) fn pivot(pos: Vec2, heading: f32, turned: f32, rear: f32) -> Vec2 {
     pos - forward(heading) * rear + forward(turned) * rear
 }
 
-/// Whether two car footprints (position, heading, half size) overlap.
-fn overlap(a: (Vec2, f32, Vec2), b: (Vec2, f32, Vec2)) -> bool {
-    let reach = a.2.y + b.2.y;
-    circles(a.0, a.1, a.2).iter().any(|ca| circles(b.0, b.1, b.2).iter().any(|cb| ca.distance(*cb) < reach))
+/// A car's footprint: position, heading, half size.
+type Print = (Vec2, f32, Vec2);
+
+/// How deep two footprints are in each other where they are deepest (negative: how far apart), and
+/// the way out for `a` there.
+fn contact(a: Print, b: Print) -> (f32, Vec2) {
+    let mut nearest = Vec2::splat(f32::INFINITY);
+    for ca in circles(a.0, a.1, a.2) {
+        for cb in circles(b.0, b.1, b.2) {
+            if (ca - cb).length_squared() < nearest.length_squared() {
+                nearest = ca - cb;
+            }
+        }
+    }
+    (a.2.y + b.2.y - nearest.length(), nearest.try_normalize().or((a.0 - b.0).try_normalize()).unwrap_or(Vec2::X))
+}
+
+/// Whether two footprints overlap.
+#[cfg(test)]
+pub(crate) fn overlap(a: Print, b: Print) -> bool {
+    contact(a, b).0 > 0.0
+}
+
+/// `to` moved along the sides of the `others` it touches, until it's no deeper in any of them than
+/// at `from`; `None`: there's no room.
+fn slide_past(from: Print, to: Print, others: &[Print]) -> Option<Vec2> {
+    let mut to = to;
+    for _ in 0..SLIDE_TRIES {
+        let deeper = others.iter().map(|&o| {
+            let (depth, out) = contact(to, o);
+            (depth - contact(from, o).0.max(0.0), out)
+        });
+        match deeper.max_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((d, out)) if d > 0.0 => to.0 += out * (d + 1e-4),
+            _ => return Some(to.0),
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -343,11 +379,12 @@ pub fn drive(
             let (f, s) = (forward(heading) * c.half.x, right(heading) * c.half.y);
             let outline = [f + s, f - s, -f + s, -f - s, f, -f];
             let floor = car_floor(&map.map, Vec3::new(next.x, c.pos.y, next.y), &outline, &h, &pass);
-            // another car in the way (moving apart from one you already touch is fine)
+            // another car in the way (one you already touch isn't, unless you'd go deeper)
             let here = (c.pos.xz(), c.heading, c.half);
-            let hit = grid.near(next, c.half.x + longest).into_iter().map(|i| &others[i]).find(|o| {
+            let around: Vec<&(Entity, Vec2, f32, Vec2, Vec2, bool, f32)> = grid.near(next, c.half.x + longest).into_iter().map(|i| &others[i]).filter(|o| o.0 != e).collect();
+            let hit = around.iter().find(|o| {
                 let other = (o.1, o.2, o.3);
-                o.0 != e && overlap((next, heading, c.half), other) && !(overlap(here, other) && next.distance(o.1) > here.0.distance(o.1))
+                contact((next, heading, c.half), other).0 > contact(here, other).0.max(0.0)
             });
             match (floor, hit) {
                 // the turn and the move happen together, or neither does
@@ -356,9 +393,22 @@ pub fn drive(
                     c.heading = heading;
                     c.vel = if knock.is_empty() { vel } else { vel * KNOCK_SLOW };
                 }
-                // bump: equal masses, share the speed along the line between them
+                // bump: equal masses, share the speed along the line between them where they touch,
+                // and slide along the other's side; without the turn when only that has no room
                 (Some(_), Some(o)) => {
-                    let n = (o.1 - here.0).normalize_or_zero();
+                    let n = -contact((next, heading, c.half), (o.1, o.2, o.3)).1;
+                    let prints: Vec<Print> = around.iter().map(|o| (o.1, o.2, o.3)).collect();
+                    let y = c.pos.y;
+                    let free = [(next, heading), (here.0 + vel * dt, here.1)].into_iter().find_map(|(at, heading)| {
+                        let at = slide_past(here, (at, heading, here.2), &prints)?;
+                        let (f, s) = (forward(heading) * here.2.x, right(heading) * here.2.y);
+                        let floor = car_floor(&map.map, Vec3::new(at.x, y, at.y), &[f + s, f - s, -f + s, -f - s, f, -f], &h, &pass)?;
+                        Some((at, heading, floor))
+                    });
+                    if let Some((at, heading, floor)) = free {
+                        c.pos = Vec3::new(at.x, settle(y, floor, dt), at.y);
+                        c.heading = heading;
+                    }
                     let closing = (vel - o.4).dot(n);
                     c.vel = vel;
                     if driven && o.5 && vel.dot(n) > RAMMED && closing > RAMMED && let Ok(by) = player.single() {

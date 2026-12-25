@@ -200,3 +200,37 @@ fn ridden_motorbikes_have_a_rider() {
     assert_eq!(game.res::<Driving>().0, None, "still on the bike");
     assert!(!game.has::<Rider>(ridden), "a rider on the bike after getting off");
 }
+
+/// On a bridge one cell wide: a truck askew, its tail all but touching the front of a car at the
+/// rail. It slides off along the car, forwards, steering or backwards, and never into it.
+#[test]
+fn cars_touching_slide_apart() {
+    use crate::vehicles::overlap;
+    let mut map = maps::ground(3, 14);
+    maps::paint(&mut map, 1..2, 0..14, crate::map::Surface::Road);
+    maps::wall(&mut map, 0..1, 0..14);
+    maps::wall(&mut map, 2..3, 0..14);
+    for (lean, keys) in [(210f32, &[KeyCode::KeyW][..]), (210.0, &[KeyCode::KeyW, KeyCode::KeyA]), (210.0, &[KeyCode::KeyS]), (150.0, &[KeyCode::KeyW, KeyCode::KeyD])] {
+        let mut game = Game::new(map.clone());
+        let from = Vec3::new(1.5, 1.0, 7.0);
+        let truck = game.car("truck_cargo", from, lean.to_radians(), true);
+        let car = game.car("car_teal", Vec3::new(1.8, 1.0, 8.0), 0.0, true);
+        // their footprints, `less` narrower each
+        let touch = |g: &Game, less: f32| {
+            let print = |e| { let c = g.get::<Car>(e); (c.pos.xz(), c.heading, c.half - less) };
+            overlap(print(truck), print(car))
+        };
+        while !touch(&game, 0.0) {
+            game.get_mut::<Car>(car).pos.z -= 0.01;
+            assert!(game.get::<Car>(car).pos.z > 6.0, "{lean}: they never touch");
+        }
+        game.get_mut::<Car>(car).pos.z += 0.01;
+        game.drive(Some(truck));
+        keys.iter().for_each(|&k| game.press(k));
+        let away = game.until(2.5, |g| {
+            assert!(!touch(g, 0.01), "{lean} {keys:?}: into the car");
+            g.get::<Car>(truck).pos.distance(from) > 0.6
+        });
+        assert!(away, "{lean} {keys:?}: stuck at {}", game.get::<Car>(truck).pos);
+    }
+}
