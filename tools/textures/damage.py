@@ -84,8 +84,9 @@ def strip(frames, size):
     return sheet
 
 
-def fire():  # 4 looping frames of 32x32
-    save(strip([flame_frame(dmg, 32, i * 6.283 / 4) for i in range(4)], 32), "fire", (128, 32))
+def fire():  # fire.png is drawn by flames.py now; this only draws the same random numbers as ever,
+    for i in range(4):  # for the images after it
+        flame_frame(dmg, 32, i * 6.283 / 4)
 
 
 def explosion_frame(rng, i):  # 64x64; 0 flash, 1-3 fireball, 4-7 smoke fading

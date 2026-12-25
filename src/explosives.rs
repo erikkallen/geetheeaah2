@@ -195,20 +195,11 @@ fn fly(
         }
         if let Some(secs) = s.def.burn {
             let fire = commands.spawn((InPlay, Fire { pos: ground, left: secs, radius, damage: s.damage, by: s.by }, Transform::from_translation(ground), Visibility::default())).id();
-            if let Some(flame) = flat("fire") {
-                let flame = materials.add(flame);
-                let frames = damage::sheet(&mut meshes, radius, radius, 4);
-                // one in the middle, six around it, each at another frame
-                for i in 0..7 {
-                    let out = if i == 0 { Vec2::ZERO } else { forward(i as f32 * std::f32::consts::TAU / 6.0) * radius * 0.6 };
-                    commands.entity(fire).with_child((
-                        Mesh3d(frames[0].clone()),
-                        MeshMaterial3d(flame.clone()),
-                        Transform::from_xyz(out.x, 0.1 + i as f32 * 0.004, out.y),
-                        NotShadowCaster,
-                        Anim::new(frames.clone(), damage::FIRE_FPS, i as f32 * 0.13, false),
-                    ));
-                }
+            if let Some(tex) = damage::texture(&assets, "fire") {
+                // a ring of six, the ones further down the screen over the ones behind, and a big one in the middle
+                let ring = [(0.0, -0.62, 0.8), (-0.55, -0.3, 0.9), (0.55, -0.34, 0.8), (0.0, -0.08, 1.25), (-0.52, 0.3, 0.8), (0.56, 0.26, 0.95), (0.03, 0.55, 0.85)];
+                let flames = damage::flames(&mut commands, &mut meshes, &mut materials, tex, ring.iter().map(|&(x, z, s)| (Vec3::new(x * radius, 0.1, z * radius), s * radius)));
+                commands.entity(fire).add_child(flames);
             }
             continue;
         }

@@ -15,7 +15,7 @@ import importlib, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "textures"))
-GROUPS = ["tiles", "buildings", "cars", "people", "trees", "vehicles", "props", "pickups", "blood", "coast", "damage", "police", "weapons", "hud_icons", "melee", "decorations", "pickups_items", "garage", "crash", "areas", "pills", "character", "building_looks", "shops", "taxis", "ambulance", "police_station", "miami", "church", "candy", "explosives", "guards", "roadblocks", "water", "heist", "newyork", "ny_cars", "ny_people", "weather", "hud_style"]
+GROUPS = ["tiles", "buildings", "cars", "people", "trees", "vehicles", "props", "pickups", "blood", "coast", "damage", "police", "weapons", "hud_icons", "melee", "decorations", "pickups_items", "garage", "crash", "areas", "pills", "character", "building_looks", "shops", "taxis", "ambulance", "police_station", "miami", "church", "candy", "explosives", "guards", "roadblocks", "water", "heist", "newyork", "ny_cars", "ny_people", "weather", "hud_style", "flames"]
 
 for group in GROUPS:
     importlib.import_module(group)
