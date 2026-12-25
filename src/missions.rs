@@ -1912,7 +1912,11 @@ mod app_tests {
         assert_eq!(game.banner(), Some((true, "Jake calls".into())));
         assert_eq!((game.missions().done[0], game.on()), (1, None));
         // the phone rings for the next one, but not while you're still standing at it
-        assert_eq!(game.missions().waiting(), [(0, 1), (1, 0), (2, 0), (3, 0)]);
+        assert_eq!(game.missions().waiting(), [(0, 1)], "nobody else rings before Jake's first three");
+        // a save from before that rule, halfway Lola's story: it goes on
+        game.world().resource_mut::<Missions>().done[1] = 1;
+        assert_eq!(game.missions().waiting(), [(0, 1), (1, 1)]);
+        game.world().resource_mut::<Missions>().done[1] = 0;
         game.frames(30);
         assert_eq!(game.on(), None);
         game.walk_to(AWAY);

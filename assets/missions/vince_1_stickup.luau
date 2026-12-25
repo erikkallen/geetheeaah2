@@ -2,6 +2,7 @@
 -- pick him up, stop in front, wait, two stars, lose them, drop him off. Out of the car, a wreck or
 -- a dead Eddie fails it; every bump costs money.
 rings_at("marina")
+rings_after("jake_3_cop")
 
 local DINER = vec(19.2, 1, 21.5) -- the kerb in front of the diner
 local STORE = vec(31.2, 1, 27.5) -- in front of the video store; its door is east of it
@@ -20,7 +21,7 @@ end
 local clock = defs("mission_timers").mission_timers.vince_1_stickup
 
 dialog("Vince", {
-    "{name}? Vince. I plan things, other people carry them out. I hear you drive.",
+    "{name}? Vince. I plan things, other people carry them out. Word is you do good work for Jake, and that you drive.",
     "My nephew Eddie is going to rob the video store, before it closes. My wagon's around the corner from you, with a ring round it.",
     "Pick him up at the diner and stop right in front of the store. He goes in, you stay at the wheel. You never leave the wheel.",
     { by = "{name}", text = "And the cops?" },

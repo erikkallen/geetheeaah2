@@ -1,12 +1,14 @@
 -- Ramona calls: Salazar's bookkeeper, on a quiet corner with two armed guards. He runs when the
 -- alarm goes; too far away and he's gone.
 rings_at("south side")
+rings_after("jake_3_cop")
 
 dialog("Ramona", {
     "So you're {name}. Ramona Vega. You ate at my husband's restaurant once. Everybody did.",
+    "They tell me what you did for Jake, and that you didn't blink. I need somebody like that.",
     "Last spring Victor Salazar had Hector shot on his own doorstep. I want it paid back, one man at a time.",
     "We start with Salazar's bookkeeper. White suit, a quiet corner, two men with guns next to him. He runs at the first shot, so make it count.",
-    "There's a pistol taped under this phone. Put it away (1) until you're close: they shoot at anyone who has a gun out, or comes too near.",
+    "There's a pistol taped under this phone, too. Put it away (1) until you're close: they shoot at anyone who has a gun out, or comes too near.",
     { by = "{name}", text = "And if I get hit?" },
     "The hospital sells armour, {name}. Hector didn't wear any.",
 })

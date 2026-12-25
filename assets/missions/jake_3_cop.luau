@@ -3,9 +3,12 @@ rings_at("police station")
 
 dialog("Jake", {
     "One of the cops has been poking around my business, {name}. They need a reminder of who runs this town.",
-    "Kill a cop. They look after their own, so expect all of them after you, and they'll shoot. Have a fast car waiting.",
+    "There's a pistol taped under this phone. Kill a cop. They look after their own, so expect all of them after you, and they'll shoot. Have a fast car waiting.",
     "Then lose the heat. Stay out of sight, or get the car painted at a garage. Get caught or get killed and you never heard of me.",
+    "Pull this off and people will hear about you, {name}. The kind who call.",
 })
+
+give_gun("pistol", 36)
 
 objective("Kill a cop")
 wait_kill("cop")

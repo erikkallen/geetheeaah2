@@ -2,6 +2,7 @@
 -- counts (the ring marks it); any other white sports car is just a car. Rico calls the police: one
 -- star, and the garage is across town. The garage takes the car with the police behind it, too.
 rings_at("pond")
+rings_after("jake_3_cop")
 
 -- a kerb `min`-`max` road cells from the player (waits until there is one)
 local function kerb(min, max)
@@ -15,7 +16,7 @@ local function kerb(min, max)
 end
 
 dialog("Lola", {
-    "{name}, sugar. You don't know me, but I know you. Everybody knows who owes Jake.",
+    "{name}, sugar. You don't know me, but I've heard of your good work for Jake. Everybody has.",
     "I'm Lola. I run the Pink Flamingo, down on the beach. Jake isn't the only one on this island who pays for favours.",
     "My ex-husband Rico parked his white convertible a few blocks from you. It was my car before his lawyers got it.",
     "Not any white sports car, sugar. That one. I put a pink ring round it for you.",

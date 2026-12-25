@@ -341,11 +341,11 @@ fn map_screen(
     let mut shot = |name: &str| {
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(format!("target/scenario-map-{}-{name}.png", level.name)));
     };
-    // the first call's chain, and in New York the others call after that one
+    // whose first missions the others call after: Jake's three, in New York Moe's one
     let chain = missions.chains.iter().position(|c| c.name == if new_york { "moe" } else { "jake" }).unwrap();
     let done = match *step {
         0 | 5 if loaded && *frames > 30 => {
-            missions.done[chain] = 1;
+            missions.done[chain] = if new_york { 1 } else { 3 };
             true
         }
         1 | 6 if *frames > 3 => {
@@ -656,6 +656,7 @@ fn arrows_phones(mut map: ResMut<MapRes>, mut missions: ResMut<crate::missions::
     missions.done[jake] = 1; // jake_2_cars waits
     let script = missions.chains[lola].missions[0].clone();
     missions.rings_at.insert(script, vec!["pond".into(), "west side".into()]);
+    missions.rings_after.clear(); // Lola waits for Jake's first three
 }
 
 /// Both callers' phones, then Jake's call answered, then the arrow to the car it asks for.
