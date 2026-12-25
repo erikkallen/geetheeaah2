@@ -82,9 +82,9 @@ const SCENARIOS: [&str; 21] = [
     // (target/scenario-map-city-phones.png, -mission.png), New York's the same (-newyork-phones.png
     // and the screenshot)
     "map",
-    // a race and a rampage in both cities, at their sign and under way
-    // (target/scenario-street-jobs-<city|newyork>-<race|rampage>-<sign|on>.png; New York's rampage
-    // under way is the screenshot)
+    // a race and a rampage in both cities, at their sign, on the start grid and under way (New York's
+    // race only up to the grid): target/scenario-street-jobs-<city|newyork>-<race|rampage>-<sign|count|on>.png;
+    // New York's rampage under way is the screenshot
     "street-jobs",
     // rain and snow where the player starts (`--level newyork --play` for there), by day and by night
     // (target/scenario-weather-<rain|snow>-<day|night>.png)
@@ -428,31 +428,36 @@ fn street_jobs(
     };
     let race = missions.side_job() == Some("race");
     let done = match *step {
-        0 | 8 if loaded && *frames > 30 && new_york == (*step == 8) => {
+        0 | 8 if loaded && *frames > 10 && new_york == (*step == 8) => {
             let r = &spots.races[0];
             let car = crate::map::CarSpawn { pos: at(r.at).into(), angle: r.heading.to_radians(), sprite: if new_york { "ny_muscle" } else { "car_sport" }.into(), parked: true, driver: false };
             driving.0 = Some(crate::vehicles::spawn_car(&mut commands, car));
             true
         }
-        1 | 9 if *frames > 60 => {
+        1 | 9 if *frames > 30 => {
             shot("race-sign");
             type_key(&mut keys, *window, START_KEY, Key::Enter);
             true
         }
         // counting down
-        2 | 10 if race && *frames > 60 => {
+        2 | 10 if race && *frames > 30 => {
             shot("race-count");
+            // under way it's the same race as the city's: on to the rampage
+            if new_york {
+                type_key(&mut keys, *window, GIVE_UP_KEY, Key::Backspace);
+                *step = 11;
+            }
             true
         }
         // the others are off, you just before the first checkpoint
-        3 | 11 if race && *frames == 240 => {
+        3 if race && *frames == 240 => {
             if let Some(mut c) = driving.0.and_then(|e| cars.get_mut(e).ok()) {
                 let to = at(spots.races[0].course[0]);
                 c.pos = to - (to - c.pos).normalize() * 2.0;
             }
             false
         }
-        3 | 11 if race && *frames > 300 => {
+        3 if race && *frames > 300 => {
             shot("race-on");
             type_key(&mut keys, *window, GIVE_UP_KEY, Key::Backspace);
             true
@@ -464,7 +469,7 @@ fn street_jobs(
             player.pos = at(spots.rampages[0].at);
             true
         }
-        5 | 13 if *frames > 60 => {
+        5 | 13 if *frames > 30 => {
             shot("rampage-sign");
             type_key(&mut keys, *window, START_KEY, Key::Enter);
             true

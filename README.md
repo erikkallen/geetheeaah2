@@ -235,7 +235,7 @@ Editor:
 ```sh
 cargo test                  # every check that doesn't need a screen: about 1 s
 tools/scenario.sh smoke     # the real game on a hidden screen, a few seconds
-tools/scenario.sh all       # every screen scenario: about half a minute
+tools/scenario.sh all       # every screen scenario: about a minute and a half
 tools/test-times.sh         # what each test costs, in CPU instructions (needs perf)
 ```
 
